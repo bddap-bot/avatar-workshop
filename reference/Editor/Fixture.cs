@@ -1120,6 +1120,62 @@ namespace AvatarWorkshop.Reference
         // A second chain, JumpBone's fields with `set`, rooted on the first bone of the middle branch.
         static void Nested(VRCPhysBone p, Action<VRCPhysBone> set) => JumpBone(p.transform.GetChild(1).gameObject, set);
 
+        // A long bone and eight short ones after it under full gravity with full falloff, an angle limit and stretch, each
+        // field left out in turn, leading back and a little down, down, or to the side; with a sphere beside the root that
+        // holds it inside, a radius falling to nothing along the chain, a short endpoint, or three branches on the root.
+        static readonly (string, Vector3)[] FalloffWays =
+            { ("Back", new Vector3(0, -0.3f, -1).normalized), ("Down", Quaternion.Euler(10, 0, 0) * Vector3.down), ("Side", new Vector3(1, -0.3f, 0).normalized) };
+        static readonly float[] FalloffBones = { 0.16f, 0.02f, 0.02f, 0.02f, 0.02f, 0.02f, 0.02f, 0.02f, 0.02f };
+        static readonly (string name, Vector3 dir, float[] bones, int branches, Action<VRCPhysBone> set, Action<VRCPhysBone> end)[] FalloffChains =
+            (from way in FalloffWays
+             from field in new (string name, int branches, Action<VRCPhysBone> set)[]
+             {
+                 ("Hair", 1, Hair100),
+                 ("HairNoStretch", 1, p => { Hair100(p); p.maxStretch = 0; p.stretchMotion = 0; }),
+                 ("HairNoLimit", 1, p => { Hair100(p); p.limitType = VRCPhysBoneBase.LimitType.None; }),
+                 ("HairNoFalloff", 1, p => { Hair100(p); p.gravityFalloff = 0; }),
+                 ("Falloff", 1, p => { p.gravity = 1; p.gravityFalloff = 1; }),
+                 ("Stretch", 1, p => { p.maxStretch = 0.5f; p.stretchMotion = 0.1f; }),
+                 ("Plain", 1, p => { }),
+                 ("HairSphere", 1, p => { Hair100(p); FallingRadius(p); Against(p, VRCPhysBoneColliderBase.ShapeType.Sphere, new Vector3(0, 0, 0.05f)); }),
+                 ("HairRadius", 1, p => { Hair100(p); FallingRadius(p); }),
+                 ("HairEndpoint", 1, p => { Hair100(p); p.endpointPosition = new Vector3(0, 0.001f, 0); }),
+                 ("HairBranches", 3, Hair100),
+             }
+             select ($"{field.name}{way.Item1}", way.Item2, FalloffBones, field.branches, field.set,
+                     (Action<VRCPhysBone>)null)).ToArray();
+
+        // FalloffChains' long and short bones bent at each short bone, in the plane they lead out in, out of it, or curling
+        // back, under full gravity with full falloff, an angle limit and stretch, with falloff, the limit or stretch left out,
+        // or under the angle limit alone.
+        static readonly (string name, Vector3 dir, float[] bones, int branches, Action<VRCPhysBone> set, Action<VRCPhysBone> end)[] BentChains =
+            (from way in FalloffWays
+             from bend in new[] { ("In", Quaternion.Euler(12, 0, 0)), ("Out", Quaternion.Euler(12, 0, 12)), ("Curl", Quaternion.Euler(-12, 0, 0)) }
+             from field in new (string name, Action<VRCPhysBone> set)[]
+             {
+                 ("Hair", Hair100),
+                 ("HairNoFalloff", p => { Hair100(p); p.gravityFalloff = 0; }),
+                 ("HairNoLimit", p => { Hair100(p); p.limitType = VRCPhysBoneBase.LimitType.None; }),
+                 ("FalloffAngle", p => { Hair100(p); p.maxStretch = 0; p.stretchMotion = 0; }),
+                 ("Angle", p => { p.limitType = VRCPhysBoneBase.LimitType.Angle; p.maxAngleX = 45; }),
+             }
+             select ($"{field.name}{bend.Item1}{way.Item1}", way.Item2, FalloffBones, 1,
+                     (Action<VRCPhysBone>)(p => { field.set(p); Bend(p.transform, bend.Item2); }), (Action<VRCPhysBone>)null)).ToArray();
+
+        // Turns each bone after the first by `bend` from the one before.
+        static void Bend(Transform root, Quaternion bend)
+        {
+            for (var t = root.GetChild(0); t.childCount > 0; ) { t = t.GetChild(0); t.localRotation = bend; }
+        }
+
+        static void Hair100(VRCPhysBone p)
+        {
+            p.gravity = 1; p.gravityFalloff = 1; p.maxStretch = 0.5f; p.stretchMotion = 0.1f;
+            p.limitType = VRCPhysBoneBase.LimitType.Angle; p.maxAngleX = 45;
+        }
+
+        static void FallingRadius(VRCPhysBone p) { p.radius = 0.02f; p.radiusCurve = Ramp(1, 0); }
+
         static readonly (string name, Vector3 dir)[] JumpWays = { ("Along", Vector3.down), ("Against", Vector3.up), ("Across", Vector3.forward) };
 
         // On the avatar's root, which loading leaves where the file holds it, so a row's parent moves only when the harness
@@ -1130,6 +1186,10 @@ namespace AvatarWorkshop.Reference
             {
                 ("Jump", 1, new Vector3(0, 1.6f, -0.45f), new Vector3(8, 0, 4), new Vector3(0, -0.08f, -0.02f), JumpChains),
                 ("JumpLate", 300, new Vector3(0, 1.6f, -0.8f), new Vector3(8, 0, 4), new Vector3(0, -0.08f, -0.02f), JumpChains),
+                ("Falloff", 1, new Vector3(5, 1.6f, -0.45f), new Vector3(8, 0, 4), new Vector3(0, -0.08f, -0.02f), FalloffChains),
+                ("FalloffLate", 300, new Vector3(5, 1.6f, -1.05f), new Vector3(8, 0, 4), new Vector3(0, -0.08f, -0.02f), FalloffChains),
+                ("Bent", 1, new Vector3(5, 1.6f, -1.65f), new Vector3(8, 0, 4), new Vector3(0, -0.08f, -0.02f), BentChains),
+                ("BentLate", 300, new Vector3(5, 1.6f, -2.25f), new Vector3(8, 0, 4), new Vector3(0, -0.08f, -0.02f), BentChains),
             }.Concat(
                 (from way in JumpWays
                  from size in new[] { 0.03f, 0.08f, 0.2f }

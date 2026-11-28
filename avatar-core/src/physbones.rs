@@ -1254,11 +1254,8 @@ impl Chain {
         let drawn = from + limited((bone.position - from).normalize_or(direction)) * length - bone.position;
         bone.strain = length / rest_length - 1.0;
         momentum += direction * (length - clamped - (weight * (1.0 - q.spring)).dot(direction));
-        let keep = |at: Vec3| {
-            let pushed = at - origin;
-            let kept = if share > 0.0 { pushed.length().clamp(rest_length * low, rest_length * high) } else { rest_length };
-            origin + pushed.normalize_or(direction) * kept
-        };
+        // The SDK's bone held inside a sphere at its root rests against it at the length the stretch above gave it.
+        let keep = |at: Vec3| origin + (at - origin).normalize_or(direction) * length;
         let segment_push = match (self.version, self.integration) {
             (PhysBoneVersion::V1_1, _) => SegmentPush::Plain,
             (PhysBoneVersion::V1_0, IntegrationType::Advanced) => SegmentPush::TurnOver,
@@ -1292,7 +1289,7 @@ impl Chain {
         // The SDK stops a bone a collider pushes at its limit: the push comes after the limit above.
         if pushed_any {
             let pushed = bone.position - origin;
-            bone.position = origin + limit(pushed.normalize_or(direction), local.translation, lag * parent.rotation, q.limit) * pushed.length();
+            bone.position = origin + limit(pushed.normalize_or(direction), local.translation, lag * parent.rotation, q.limit) * length;
         }
         if matches!(self.integration, IntegrationType::Simplified) {
             bone.previous = bone.position - momentum;
