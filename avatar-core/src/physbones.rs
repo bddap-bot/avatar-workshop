@@ -249,11 +249,10 @@ struct Chain {
     /// alone drive its parent's aim), relative to the avatar root. `solve` moves a pinned child before `step` puts it
     /// back, so its simulated position does not keep this.
     pinned: Vec<Vec3>,
-    /// Each bone's direction from its parent at the chain's reset, relative to the avatar root: what gravity falloff
-    /// measures a bone's tilt against. Against its animated direction, a chain whose parent turns after the reset
-    /// settles where the SDK's does not; no trace turns the avatar root, so which of its frame or the world's holds the
-    /// direction is not measured.
-    reset_directions: Vec<Vec3>,
+    /// Each bone's orientation at the chain's reset, relative to the avatar root: what gravity falloff measures a bone
+    /// against. Against its animated orientation, a chain whose parent turns after the reset settles where the SDK's
+    /// does not; no trace turns the avatar root, so which of its frame or the world's holds it is not measured.
+    reset_rotations: Vec<Quat>,
     /// The bones a hand holds this step: the grabbed one and its ancestors below the root.
     held: Vec<bool>,
     parameters: Parameters,
@@ -535,7 +534,7 @@ fn chain(pb: &model::PhysBone, roots: &[usize], nodes: &Nodes) -> Chain {
         stepped_from: vec![Transform::IDENTITY; count],
         drawn_behind: false,
         pinned: vec![Vec3::ZERO; count],
-        reset_directions: vec![Vec3::ZERO; count],
+        reset_rotations: vec![Quat::IDENTITY; count],
         held: vec![false; count],
         parameters: Parameters::default(),
         grab: None,
@@ -551,7 +550,7 @@ impl PhysBones {
         let mut chains: Vec<Chain> = model.physbones.iter().map(|pb| chain(pb, &roots, &nodes)).collect();
         for (i, c) in chains.iter_mut().enumerate() {
             if roots[..i].contains(&roots[i]) {
-                *c = Chain { shadowed: true, bones: vec![], rest: vec![], world: vec![], stepped_from: vec![], pinned: vec![], reset_directions: vec![], held: vec![], ..c.clone() };
+                *c = Chain { shadowed: true, bones: vec![], rest: vec![], world: vec![], stepped_from: vec![], pinned: vec![], reset_rotations: vec![], held: vec![], ..c.clone() };
             }
         }
         let colliders: Vec<ColliderAt> = model
@@ -975,12 +974,7 @@ impl Chain {
         self.drawn_behind = false;
         let unroot = frame.root.rigid().inverse_rigid();
         self.pinned = self.rest.iter().map(|r| unroot.point(r.translation)).collect();
-        self.reset_directions = self
-            .bones
-            .iter()
-            .zip(&self.rest)
-            .map(|(b, r)| b.parent.map_or(Vec3::ZERO, |p| unroot.rotation * (r.translation - self.rest[p].translation).normalize_or_zero()))
-            .collect();
+        self.reset_rotations = self.rest.iter().map(|r| unroot.rotation * r.rotation).collect();
         self.reference = Some(unroot.mul(&self.reference_frame(frame)));
         self.turned = None;
         self.last_root = Some(frame.root.rigid());
@@ -1150,8 +1144,19 @@ impl Chain {
         let rest_direction = rest / rest_length;
         let q = self.bones[i].params;
         let radii = (self.bones[p].params.radius * scale, q.radius * scale);
-        let at_reset = (frame.root.rigid().rotation * self.reset_directions[i]).normalize_or(rest_direction);
-        let gravity = q.gravity * (1.0 - q.gravity_falloff * tilt_cosine((self.bones[i].position - origin).normalize_or(rest_direction), at_reset));
+        // Falloff compares where gravity points in the bone's frame now and at reset, so a turn about the vertical keeps
+        // all of it and a twist about the bone does not; past a quarter turn it keeps none, never adding gravity, which
+        // no recording reaches. A later bone's frame, unless it ends at an endpoint, is its drawn orientation last step
+        // under its parent's this step; a first bone's, or one ending at an endpoint, is aimed at its simulated place.
+        // Aimed at the simulated place, the short bones after a long one swing apart from the SDK's; drawn, a first bone
+        // a sphere holds or an endpoint under a jumping parent does.
+        let now = match self.bones[p].parent {
+            Some(g) if self.bones[i].node.is_some() => self.world[g].rotation * self.stepped_from[g].rotation.inverse() * self.stepped_from[p].rotation,
+            _ => Quat::from_rotation_arc(rest_direction, (self.bones[i].position - origin).normalize_or(rest_direction)) * parent.rotation,
+        };
+        let at_reset = frame.root.rigid().rotation * self.reset_rotations[p];
+        let kept = (now.inverse() * Vec3::NEG_Y).dot(at_reset.inverse() * Vec3::NEG_Y).max(0.0);
+        let gravity = q.gravity * (1.0 - q.gravity_falloff * kept);
         let target = match self.version {
             PhysBoneVersion::V1_0 => origin + rest,
             PhysBoneVersion::V1_1 => {
@@ -1234,10 +1239,14 @@ impl Chain {
             (None, PhysBoneVersion::V1_1, IntegrationType::Advanced) => q.stretch_motion * (1.0 - q.stiffness * STRETCH_STIFFNESS_SHARE),
         };
         let clamped = if share > 0.0 { offset.length().clamp(rest_length * low, rest_length * high) } else { rest_length };
+        // A later bone's stretch motion takes its share of the whole move before the stretch limits hold it, a first
+        // bone's after them: shared after them, the short bones under a long bone pinned to a jumping parent stretch a
+        // third as far as the SDK's; shared before them, the first bones of the stretch jump probes stretch past it.
         let length = if share > 0.0 {
-            let want = clamped / rest_length - 1.0;
+            let reach = if child { offset.length() } else { clamped };
+            let want = reach / rest_length - 1.0;
             let from = if want * bone.strain > 0.0 { bone.strain } else { 0.0 };
-            rest_length * (1.0 + if want.abs() > from.abs() { from + (want - from) * share } else { want })
+            rest_length * (1.0 + if want.abs() > from.abs() { from + (want - from) * share } else { want }).clamp(low, high)
         } else {
             rest_length
         };
@@ -1487,14 +1496,6 @@ const STRETCH_STIFFNESS_SHARE: f32 = 0.8;
 /// the bent chain whose root starts inside a sphere rests several times further from the SDK's at this share, where its
 /// version 1.1 twin rests 0.4 mm from it at this share and 10 mm keeping none.
 const PUSH_OUT_OF_VELOCITY: f32 = 0.8;
-
-/// How much of gravity's falloff applies: the cosine between `bone`'s and `reset`'s tilts from horizontal, 1 while
-/// the bone keeps its tilt at reset whichever way it turns about the vertical. Past a quarter turn it is 0, so falloff
-/// never adds gravity; the traces reach no such tilt.
-fn tilt_cosine(bone: Vec3, reset: Vec3) -> f32 {
-    let level = |d: Vec3| (d.x * d.x + d.z * d.z).sqrt();
-    (level(bone) * level(reset) + bone.y * reset.y).max(0.0)
-}
 
 /// Keeps `direction`, the bone toward its child in the parent's frame `frame`, within the limit. The limit's
 /// axis is the child's rest direction, turned by the limit rotation (Unity's X, then Y, then Z); a hinge swings

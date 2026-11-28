@@ -1162,6 +1162,29 @@ namespace AvatarWorkshop.Reference
              select ($"{field.name}{bend.Item1}{way.Item1}", way.Item2, FalloffBones, 1,
                      (Action<VRCPhysBone>)(p => { field.set(p); Bend(p.transform, bend.Item2); }), (Action<VRCPhysBone>)null)).ToArray();
 
+        // A 10 cm bone, or two 5 cm bones with the second bent 30 degrees from the first, leading forward and level, 45
+        // degrees down or up, or to the side, under gravity and falloff; on rows tilted at load and levelled on frame 300, so
+        // each bone's rest orientation turns from its orientation at reset by the row's tilt.
+        static readonly (string, Vector3)[] SettleWays =
+            { ("Level", Vector3.forward), ("Down45", new Vector3(0, -1, 1).normalized), ("Up45", new Vector3(0, 1, 1).normalized), ("Side", Vector3.right) };
+        static readonly (string name, Vector3 dir, float[] bones, int branches, Action<VRCPhysBone> set, Action<VRCPhysBone> end)[] SettleChains =
+            (from way in SettleWays
+             from shape in new (string name, float[] bones, bool bent)[] { ("One", new[] { 0.1f }, false), ("Bent", new[] { 0.05f, 0.05f }, true) }
+             from field in new (string name, float gravity, float falloff)[] { ("G100F100", 1, 1), ("G50F100", 0.5f, 1), ("G100F50", 1, 0.5f) }
+             select ($"{shape.name}{field.name}{way.Item1}", way.Item2, shape.bones, 1,
+                     (Action<VRCPhysBone>)(p =>
+                     {
+                         p.gravity = field.gravity; p.gravityFalloff = field.falloff;
+                         if (shape.bent) p.transform.GetChild(0).localRotation = Quaternion.Euler(30, 0, 0);
+                     }), (Action<VRCPhysBone>)null)).ToArray();
+
+        static readonly (string name, Vector3 tilt)[] SettleTilts =
+        {
+            ("X10", new Vector3(10, 0, 0)), ("Xm10", new Vector3(-10, 0, 0)), ("X30", new Vector3(30, 0, 0)), ("Xm30", new Vector3(-30, 0, 0)),
+            ("Y10", new Vector3(0, 10, 0)), ("Y30", new Vector3(0, 30, 0)), ("Y60", new Vector3(0, 60, 0)), ("Y90", new Vector3(0, 90, 0)),
+            ("Z10", new Vector3(0, 0, 10)), ("Z30", new Vector3(0, 0, 30)),
+        };
+
         // Turns each bone after the first by `bend` from the one before.
         static void Bend(Transform root, Quaternion bend)
         {
@@ -1222,6 +1245,7 @@ namespace AvatarWorkshop.Reference
             // Tilted about the axis their chains' roots lie along, so leveling them on frame 300 turns each root in place.
             .Concat(new[] { 15, 30, 45 }.Select((deg, i) =>
                 ($"Turn{deg}", 300, new Vector3(2.5f, 1.6f, -1.25f - 0.4f * i), new Vector3(deg, 0, 0), Vector3.zero, Turned)))
+            .Concat(SettleTilts.Select((t, i) => ($"Settle{t.name}", 300, new Vector3(7.5f, 1.6f, -0.45f - 0.4f * i), t.tilt, Vector3.zero, SettleChains)))
             // Never reached, so the harness never levels them.
             .Concat(new[]
             {
