@@ -19,13 +19,7 @@ use super::{canonical, paths, text};
 
 /// The emulator's playable-graph time after each frame's evaluation, from the frame the graph exists.
 pub fn graph_times(dir: &Path) -> BTreeMap<usize, f64> {
-    text(&dir.join("time.tsv"))
-        .lines()
-        .map(|l| {
-            let (f, t) = l.split_once('\t').unwrap();
-            (f.parse().unwrap(), t.parse().unwrap())
-        })
-        .collect()
+    avatar_core::replay::graph_times(&text(&dir.join("time.tsv"))).unwrap()
 }
 
 struct Clocks {
@@ -154,36 +148,9 @@ pub fn steps(dir: &Path) -> Vec<Step> {
         .collect()
 }
 
-fn unescaped(name: &str) -> String {
-    let mut out = String::with_capacity(name.len());
-    let mut chars = name.chars();
-    while let Some(c) = chars.next() {
-        let escaped = if c == '\\' { chars.next() } else { None };
-        out.push(match escaped {
-            Some('t') => '\t',
-            Some('n') => '\n',
-            Some('r') => '\r',
-            Some(other) => other,
-            None => c,
-        });
-    }
-    out
-}
-
 /// The parameters the harness set on each frame, in the order it applied them.
 pub fn inputs(dir: &Path) -> BTreeMap<usize, Vec<(String, f32)>> {
-    text(&dir.join("inputs.tsv"))
-        .lines()
-        .map(|l| {
-            let mut f = l.split('\t');
-            let frame = f.next().unwrap().parse().unwrap();
-            let set = f.skip(2).map(|kv| {
-                let (k, v) = kv.rsplit_once('=').unwrap_or_else(|| panic!("frame {frame}'s input {kv} is not <name>=<value>"));
-                (canonical(&unescaped(k)), v.parse().unwrap())
-            });
-            (frame, set.collect())
-        })
-        .collect()
+    avatar_core::replay::inputs(&text(&dir.join("inputs.tsv"))).unwrap()
 }
 
 /// A recorded value key and the core's target for it, with the component of a multi-value record.

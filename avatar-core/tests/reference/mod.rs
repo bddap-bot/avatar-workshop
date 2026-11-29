@@ -36,61 +36,14 @@ pub fn rows(path: &Path) -> Vec<Vec<String>> {
 }
 
 pub fn floats(s: &str) -> Vec<f32> {
-    s.split(',').map(|x| x.parse().unwrap()).collect()
+    avatar_core::replay::floats(s).unwrap()
 }
 
-/// Unity's left-handed values to glTF's: mirror X.
 pub fn unity(v: &[f32]) -> Transform {
-    Transform {
-        translation: Vec3::new(-v[0], v[1], v[2]),
-        rotation: Quat::from_xyzw(v[3], -v[4], -v[5], v[6]).normalize(),
-        scale: if v.len() >= 10 { Vec3::new(v[7], v[8], v[9]) } else { Vec3::ONE },
-    }
+    avatar_core::replay::unity(v).unwrap()
 }
 
-/// A path with VRCFury's per-build object numbers (`[VF12]`) dropped, so an export and a recording of different
-/// builds name the same objects alike.
-pub fn canonical(path: &str) -> String {
-    let mut out = String::with_capacity(path.len());
-    let mut rest = path;
-    while let Some(at) = rest.find("[VF") {
-        let digits = rest[at + 3..].bytes().take_while(u8::is_ascii_digit).count();
-        let close = at + 3 + digits;
-        out.push_str(&rest[..at]);
-        if digits > 0 && rest[close..].starts_with(']') {
-            out.push_str("[VF]");
-            rest = &rest[close + 1..];
-        } else {
-            out.push_str("[VF");
-            rest = &rest[at + 3..];
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-/// Each node's path from the avatar root as the harness names it, `#n` marking the n-th same-named sibling.
-pub fn paths(avatar: &Avatar, nodes: &Nodes) -> Vec<Option<String>> {
-    let scene = avatar.gltf.get("scene").and_then(|s| s.as_u64()).unwrap_or(0) as usize;
-    let root = avatar.gltf["scenes"][scene]["nodes"][0].as_u64().unwrap() as usize;
-    let name = |i: usize| avatar.gltf["nodes"][i]["name"].as_str().unwrap_or("").to_string();
-    let mut out = vec![None; nodes.children.len()];
-    out[root] = Some(String::new());
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
-        let mut seen = BTreeMap::<String, usize>::new();
-        for &c in &nodes.children[n] {
-            let base = name(c);
-            let twin = seen.entry(base.clone()).or_default();
-            let own = if *twin == 0 { base.clone() } else { format!("{base}#{twin}") };
-            *twin += 1;
-            let prefix = out[n].clone().unwrap();
-            out[c] = Some(if prefix.is_empty() { own } else { format!("{prefix}/{own}") });
-            stack.push(c);
-        }
-    }
-    out.into_iter().map(|p| p.map(|p| canonical(&p))).collect()
-}
+pub use avatar_core::replay::{canonical, paths};
 
 pub struct Grab {
     pub node: usize,
@@ -502,13 +455,11 @@ pub fn window(dir: &Path) -> Range<usize> {
     motion..settle + frames
 }
 
-/// The frames the avatar in the recording in `dir` stood loaded before a replay that starts on `first`: the harness counts
-/// frames from the editor's first and records from the one the emulator attaches on, `time.tsv`'s first (a checked-in
-/// recording without one attached on frame 0), and a replay that starts later finds the avatar already animated.
+/// [`avatar_core::replay::standing`] for the recording in `dir`; one without a `time.tsv` attached on frame 0.
 pub fn standing(dir: &Path, first: usize) -> u32 {
     let timed = dir.join("time.tsv").exists() || dir.join("time.tsv.gz").exists();
     let attached = if timed { *animator::graph_times(dir).keys().next().expect("time.tsv holds no frames") } else { 0 };
-    if first == attached { attached as u32 } else { 0 }
+    avatar_core::replay::standing(attached, first)
 }
 
 /// Each tip's RMS error over its rest chain length in `window`, a tip the replay lacks counting as unmoving, as
