@@ -731,7 +731,9 @@ A runtime replays the recording from `track.tsv`, `poses.tsv`, `values.tsv`, `gr
 in the same layout; `reference/compare.py REFERENCE RUNTIME` (Python 3 with numpy and Pillow) scores
 it: PhysBone tip RMS error over chain length (a leaf or frame the runtime lacks counts as unmoving; tips compare with
 VRCFury's per-build object numbers dropped, as the export and the recording may come from different builds), the
-fraction of menu controls that match, and mean image error. A control matches when the runtime's
+fraction of menu controls that match, mean image error, and rest overlap: the intersection over union of covered pixels
+in the two rest renders, a pixel covered when it differs from `camera.json`'s background by more than 24/255 or lies in a
+hole its render's silhouette encloses. A control matches when the runtime's
 `menu.tsv` lists its name path in the first column, before a tab (names compare with runs of whitespace
 collapsed, so a name may span lines), and each of its swept renders changes the same region from the
 control's base render as the reference's (intersection over union of changed pixels at least 0.5, or both unchanged); a control

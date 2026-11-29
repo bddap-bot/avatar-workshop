@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 sys.dont_write_bytecode = True
 from names import names
@@ -56,6 +56,25 @@ def changed(a, b):
     return np.abs(a - b).max(axis=2) > CHANGED
 
 
+def silhouette(image, background):
+    """Pixels that differ from the background, and the holes their silhouette encloses: a surface near the background's
+    colour reads as uncovered by colour alone."""
+    # floodfill leaves an image fromarray made unchanged; its copy takes the fill.
+    outside = Image.fromarray(np.pad(~changed(image, np.asarray(background, dtype=np.float32)), 1, constant_values=True).astype(np.uint8) * 255).copy()
+    ImageDraw.floodfill(outside, (0, 0), 128)
+    return np.asarray(outside)[1:-1, 1:-1] != 128
+
+
+def overlap(a, b):
+    union = np.logical_or(a, b).sum()
+    return float(np.logical_and(a, b).sum() / union) if union else None
+
+
+def rest_overlap(reference, ref_rest, run_rest):
+    background = json.loads((reference / "camera.json").read_text())["background"]
+    return overlap(silhouette(ref_rest, background), silhouette(run_rest, background))
+
+
 def main(reference, runtime):
     reference, runtime = Path(reference), Path(runtime)
     if not (reference / "menu.tsv").exists():
@@ -82,6 +101,7 @@ def main(reference, runtime):
     renders = {int(r[2]): r[0] for r in rows(reference / "renders.tsv")}
     rest_name = renders[next(i for i, s in steps.items() if s["label"] == "settle")]
     ref_rest, run_rest = image(reference / rest_name), image(runtime / rest_name)
+    rest_comparable = ref_rest is not None and run_rest is not None and ref_rest.shape == run_rest.shape
     bases = {steps[i]["control"]: name for i, name in renders.items() if steps[i]["label"] == "base"}
     table, controls, errors = [], {}, []
     for index, name in sorted(renders.items()):
@@ -105,8 +125,7 @@ def main(reference, runtime):
             if ref_area < VISIBLE and run_area < VISIBLE:
                 iou, ok = None, True
             else:
-                union = np.logical_or(ref_mask, run_mask).sum()
-                iou = float(np.logical_and(ref_mask, run_mask).sum() / union) if union else 0.0
+                iou = overlap(ref_mask, run_mask)
                 ok = ref_area >= VISIBLE and run_area >= VISIBLE and iou >= MATCH_IOU
         controls.setdefault(step["control"], []).append(ok)
         table.append([step["control"], step["label"], name, f"{ref_area:.4f}", "-" if run_area is None else f"{run_area:.4f}",
@@ -157,7 +176,8 @@ def main(reference, runtime):
         "menu_match_fraction": sum(menu.values()) / len(menu) if menu else None,
         "builtin_inputs": len(builtin),
         "builtin_inputs_matching": sum(builtin.values()),
-        "image_error_rest": None if ref_rest is None or run_rest is None or ref_rest.shape != run_rest.shape else float(np.abs(run_rest - ref_rest).mean()),
+        "image_error_rest": float(np.abs(run_rest - ref_rest).mean()) if rest_comparable else None,
+        "rest_overlap": rest_overlap(reference, ref_rest, run_rest) if rest_comparable else None,
         "image_error_mean": statistics.fmean(errors) if errors else None,
         "renders_compared": len(errors),
         "renders_expected": len(renders),
