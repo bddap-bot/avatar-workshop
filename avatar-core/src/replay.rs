@@ -105,6 +105,33 @@ impl Replay {
     }
 }
 
+/// A PhysBone tip a reference run records: a point in a node's frame, named `root|bone` by [`paths`].
+pub struct Tip {
+    pub name: String,
+    pub node: usize,
+    pub at: Vec3,
+}
+
+/// Every simulated bone below each chain root, and a root with no simulated children, at the chain's endpoint on
+/// leaves.
+pub fn tips(avatar: &Avatar, nodes: &Nodes, names: &[Option<String>], ev: &Evaluator) -> Vec<Tip> {
+    let mut tips = Vec::new();
+    for (c, model) in avatar.model.physbones.iter().enumerate() {
+        let bones: Vec<usize> = ev.physbones().bones(c).collect();
+        let endpoint = Vec3::from(model.endpoint_position);
+        let name = |n: usize| names[n].as_deref().expect("a chain's node is under the avatar root");
+        let root = name(model.root.0 as usize);
+        for (k, &n) in bones.iter().enumerate() {
+            let leaf = !nodes.children[n].iter().any(|c| bones.contains(c));
+            if k == 0 && !leaf {
+                continue;
+            }
+            tips.push(Tip { name: format!("{root}|{}", name(n)), node: n, at: if leaf { endpoint } else { Vec3::ZERO } });
+        }
+    }
+    tips
+}
+
 fn frame_number(s: &str) -> Result<usize, String> {
     s.trim().parse().map_err(|_| format!("not a frame: {s:?}"))
 }

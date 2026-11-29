@@ -355,24 +355,12 @@ fn outside_hands(dir: &Path, end: usize) -> (Vec<HandCollider>, BTreeMap<usize, 
     (hands, poses)
 }
 
-/// Every simulated bone below each root, and a root with no simulated children, with the endpoint on leaves, in
-/// metres from the root along Unity's axes.
+/// [`avatar_core::replay::tips`] where `out` leaves them, in metres from the root along Unity's axes.
 pub fn tips(avatar: &Avatar, nodes: &Nodes, names: &[Option<String>], ev: &Evaluator, out: &Output) -> BTreeMap<String, Vec3> {
-    let pb = ev.physbones();
     let mut tips = BTreeMap::new();
-    for (c, model) in avatar.model.physbones.iter().enumerate() {
-        let bones: Vec<usize> = pb.bones(c).collect();
-        let endpoint = Vec3::from(model.endpoint_position);
-        let root = names[model.root.0 as usize].clone().unwrap();
-        for (k, n) in bones.iter().enumerate() {
-            let leaf = !nodes.children[*n].iter().any(|c| bones.contains(c));
-            if k == 0 && !leaf {
-                continue;
-            }
-            let s = out.space[*n];
-            let p = if leaf && endpoint != Vec3::ZERO { s.point(endpoint) } else { s.translation };
-            tips.insert(format!("{root}|{}", names[*n].clone().unwrap()), Vec3::new(-p.x, p.y, p.z));
-        }
+    for tip in avatar_core::replay::tips(avatar, nodes, names, ev) {
+        let p = out.space[tip.node].point(tip.at);
+        tips.insert(tip.name, Vec3::new(-p.x, p.y, p.z));
     }
     tips
 }
