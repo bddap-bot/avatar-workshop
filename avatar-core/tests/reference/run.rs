@@ -19,6 +19,10 @@ pub struct Run<W = String> {
     pub parameters: W,
     pub states: W,
     pub output: W,
+    /// What each frame fed the core, for a runtime to feed its own the same: a `stand` line first, then per frame
+    /// `set name value builtin`, `head pose` and `pose node pose` lines and a `frame dt animator_dt root` line, each
+    /// value the hex of its f32 bits.
+    pub script: W,
 }
 
 fn log(out: &mut impl Write, last: &mut BTreeMap<String, String>, frame: usize, key: String, value: String) {
@@ -31,6 +35,11 @@ fn log(out: &mut impl Write, last: &mut BTreeMap<String, String>, frame: usize, 
 fn pose(t: &Transform) -> String {
     let (p, q, s) = (t.translation, t.rotation, t.scale);
     [p.x, p.y, p.z, q.x, q.y, q.z, q.w, s.x, s.y, s.z].iter().map(|v| format!("{v:?}")).collect::<Vec<_>>().join(",")
+}
+
+fn bits(t: &Transform) -> String {
+    let (p, q, s) = (t.translation, t.rotation, t.scale);
+    [p.x, p.y, p.z, q.x, q.y, q.z, q.w, s.x, s.y, s.z].iter().map(|v| format!("{:08x}", v.to_bits())).collect::<Vec<_>>().join(",")
 }
 
 fn output(out: &Output, frame: usize, file: &mut impl Write, last: &mut BTreeMap<String, String>) {
@@ -72,17 +81,17 @@ pub fn run(avatar: &Avatar, dir: &Path, frames: Option<usize>) -> Run {
     let mut run = Run::<Vec<u8>>::default();
     record(avatar, dir, frames, &mut run);
     let text = |log: Vec<u8>| String::from_utf8(log).unwrap();
-    Run { tips: text(run.tips), parameters: text(run.parameters), states: text(run.states), output: text(run.output) }
+    Run { tips: text(run.tips), parameters: text(run.parameters), states: text(run.states), output: text(run.output), script: text(run.script) }
 }
 
-/// Runs as [`run`] does, writing the logs to `tips.tsv`, `params.tsv`, `states.tsv` and `output.tsv` in `out`; the
-/// frames it ran.
+/// Runs as [`run`] does, writing the logs to `tips.tsv`, `params.tsv`, `states.tsv`, `output.tsv` and `script.tsv` in
+/// `out`; the frames it ran.
 pub fn write(avatar: &Avatar, dir: &Path, frames: Option<usize>, out: &Path) -> usize {
     std::fs::create_dir_all(out).unwrap();
     let file = |name: &str| BufWriter::new(std::fs::File::create(out.join(name)).unwrap());
-    let mut run = Run { tips: file("tips.tsv"), parameters: file("params.tsv"), states: file("states.tsv"), output: file("output.tsv") };
+    let mut run = Run { tips: file("tips.tsv"), parameters: file("params.tsv"), states: file("states.tsv"), output: file("output.tsv"), script: file("script.tsv") };
     let ran = record(avatar, dir, frames, &mut run);
-    for log in [&mut run.tips, &mut run.parameters, &mut run.states, &mut run.output] {
+    for log in [&mut run.tips, &mut run.parameters, &mut run.states, &mut run.output, &mut run.script] {
         log.flush().unwrap();
     }
     ran
@@ -94,8 +103,21 @@ fn record(avatar: &Avatar, dir: &Path, frames: Option<usize>, run: &mut Run<impl
     let mut replay = replay(avatar, dir);
     let (mut params, mut states, mut outputs) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
     let (mut ran, mut found) = (0, None);
+    writeln!(run.script, "0\tstand\t{}", replay.standing()).unwrap();
     for _ in 0..frames.unwrap_or(usize::MAX) {
-        let Some((f, ev)) = replay.step().unwrap() else { break };
+        let Some((f, _)) = replay.step().unwrap() else { break };
+        let fed = replay.fed();
+        for (name, value, builtin) in &fed.set {
+            writeln!(run.script, "{f}\tset\t{name}\t{:08x}\t{}", value.to_bits(), *builtin as u8).unwrap();
+        }
+        if let Some(h) = &fed.head {
+            writeln!(run.script, "{f}\thead\t{}", bits(h)).unwrap();
+        }
+        for (n, p) in &fed.poses {
+            writeln!(run.script, "{f}\tpose\t{n}\t{}", bits(p)).unwrap();
+        }
+        writeln!(run.script, "{f}\tframe\t{:08x}\t{:08x}\t{}", fed.dt.to_bits(), fed.animator_dt.to_bits(), bits(&fed.root)).unwrap();
+        let ev = replay.evaluator();
         ran += 1;
         for tip in found.get_or_insert_with(|| tips(avatar, &nodes, &names, ev)).iter() {
             let p = point(ev.output(), tip);

@@ -71,6 +71,7 @@ pub struct AvatarEvaluator {
     physbones: usize,
     poses: Vec<(usize, Transform)>,
     scene: Option<Scene>,
+    evaluated: bool,
 }
 
 struct Scene {
@@ -131,6 +132,7 @@ impl AvatarEvaluator {
                 physbones: m.avatar.model.physbones.len(),
                 poses: vec![],
                 scene: None,
+                evaluated: false,
             })
             .to_variant(),
             Err(e) => GString::from(e.to_string().as_str()).to_variant(),
@@ -262,23 +264,35 @@ impl AvatarEvaluator {
         self.poses.push((n, parts(position, rotation, scale)));
     }
 
-    /// `evaluate` with the root from the parts of its pose, as given.
+    /// `evaluate` with the root from the parts of its pose, as given, the animator advancing `animator_dt` seconds while
+    /// PhysBones and contacts advance `dt`, as a replay of a recording whose animator clock runs apart.
     #[func]
-    fn evaluate_parts(&mut self, dt: f32, position: Vector3, rotation: Quaternion, hands: VarArray) {
-        self.frame(dt, parts(position, rotation, Vector3::ONE), hands)
+    fn evaluate_parts(&mut self, dt: f32, animator_dt: f32, position: Vector3, rotation: Quaternion, hands: VarArray) {
+        self.frame(dt, animator_dt, parts(position, rotation, Vector3::ONE), hands)
+    }
+
+    /// Before the first frame: the avatar stood loaded `frames` PhysBones steps already, as a recording's did.
+    #[func]
+    fn stand(&mut self, frames: i64) {
+        if self.evaluated {
+            godot_error!("avatar: the avatar has already been evaluated");
+            return;
+        }
+        self.evaluator.stand(frames.clamp(0, u32::MAX as i64) as u32);
     }
 
     /// Evaluates a frame `dt` seconds after the last, the avatar root at `root` in the world, with the poses set
     /// since the last frame and the other avatars' `hands`.
     #[func]
     fn evaluate(&mut self, dt: f32, root: Transform3D, hands: VarArray) {
-        self.frame(dt, from_godot(root), hands)
+        self.frame(dt, dt, from_godot(root), hands)
     }
 
-    fn frame(&mut self, dt: f32, root: Transform, hands: VarArray) {
+    fn frame(&mut self, dt: f32, animator_dt: f32, root: Transform, hands: VarArray) {
+        self.evaluated = true;
         let poses = std::mem::take(&mut self.poses);
         let others: Vec<HandCollider> = hands.iter_shared().filter_map(|h| h.try_to::<Gd<AvatarHands>>().ok()).flat_map(|h| h.bind().hands.clone()).collect();
-        self.evaluator.evaluate(&Input { dt, root, poses: &poses, held: &[], senders: &[], hands: &others });
+        self.evaluator.evaluate_clocked(&Input { dt, root, poses: &poses, held: &[], senders: &[], hands: &others }, animator_dt);
     }
 
     /// This avatar's hand and finger colliders after the last frame, named `player` for the avatars around it.

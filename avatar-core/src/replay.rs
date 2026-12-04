@@ -32,6 +32,26 @@ pub struct Replay {
     frames: RangeInclusive<usize>,
     root: Transform,
     poses: Vec<(usize, Transform)>,
+    standing: u32,
+    fed: Fed,
+}
+
+/// What a step fed the evaluator, in the order it fed it, for another runtime to feed its own the same.
+#[derive(Clone, Debug)]
+pub struct Fed {
+    /// Each input as set, and whether it is a built-in.
+    pub set: Vec<(String, f32, bool)>,
+    pub head: Option<Transform>,
+    pub poses: Vec<(usize, Transform)>,
+    pub root: Transform,
+    pub dt: f32,
+    pub animator_dt: f32,
+}
+
+impl Default for Fed {
+    fn default() -> Fed {
+        Fed { set: Vec::new(), head: None, poses: Vec::new(), root: Transform::IDENTITY, dt: 0.0, animator_dt: 0.0 }
+    }
 }
 
 impl Replay {
@@ -67,13 +87,24 @@ impl Replay {
         let time = graph_times(&file("time.tsv")?)?;
         let attached = *time.keys().next().ok_or("time.tsv holds no frames")?;
         let mut evaluator = Evaluator::new(avatar).map_err(|e| format!("{e:?}"))?;
-        evaluator.stand(standing(attached, first));
+        let standing = standing(attached, first);
+        evaluator.stand(standing);
         let head = avatar.model.humanoid.bones.get(&HumanBodyBone::Head).map(|b| b.node.0 as usize);
-        Ok(Replay { evaluator, head, roots, stood, inputs, time, attached, frames: first..=last, root: Transform::IDENTITY, poses: Vec::new() })
+        Ok(Replay { evaluator, head, roots, stood, inputs, time, attached, frames: first..=last, root: Transform::IDENTITY, poses: Vec::new(), standing, fed: Fed::default() })
     }
 
     pub fn evaluator(&self) -> &Evaluator {
         &self.evaluator
+    }
+
+    /// The PhysBones steps the avatar stood loaded before the first frame ([`Evaluator::stand`]).
+    pub fn standing(&self) -> u32 {
+        self.standing
+    }
+
+    /// What the last step fed the evaluator.
+    pub fn fed(&self) -> &Fed {
+        &self.fed
     }
 
     /// Plays the script's next frame: its parameters, the head where the last frame left it, the root and the body's
@@ -92,15 +123,21 @@ impl Replay {
             }
         }
         let ev = &mut self.evaluator;
+        let mut fed = Fed { poses: self.poses.clone(), root: self.root, dt: FRAME_DT, animator_dt, ..Fed::default() };
         for (name, value) in self.inputs.get(&f).into_iter().flatten() {
-            if !ev.set_builtin(name, *value) {
+            let builtin = ev.set_builtin(name, *value);
+            if !builtin {
                 ev.set(name, *value);
             }
+            fed.set.push((name.clone(), *value, builtin));
         }
         if let Some(head) = self.head {
-            ev.set_head(Transform { scale: Vec3::ONE, ..ev.output().space[head] });
+            let h = Transform { scale: Vec3::ONE, ..ev.output().space[head] };
+            ev.set_head(h);
+            fed.head = Some(h);
         }
         ev.evaluate_clocked(&Input { dt: FRAME_DT, root: self.root, poses: &self.poses, held: &[], senders: &[], hands: &[] }, animator_dt);
+        self.fed = fed;
         Ok(Some((f, &self.evaluator)))
     }
 }
