@@ -221,6 +221,40 @@ impl AvatarEvaluator {
         self.poses.push((n, from_godot(at)));
     }
 
+    /// `pose` for each of `nodes`, at the pose of the same index.
+    #[func]
+    fn pose_all(&mut self, nodes: PackedInt32Array, poses: Array<Transform3D>) {
+        if nodes.len() != poses.len() {
+            godot_error!("avatar: {} nodes for {} poses", nodes.len(), poses.len());
+            return;
+        }
+        for (node, at) in nodes.as_slice().iter().zip(poses.iter_shared()) {
+            if let Some(n) = self.node(*node) {
+                self.poses.push((n, from_godot(at)));
+            }
+        }
+    }
+
+    /// `pose` for each of `nodes`, at `frame` times the global pose of the `skeleton` bone of the same index: the
+    /// bones are read here, so a host poses many in one call rather than reading each across the boundary itself.
+    #[func]
+    fn pose_bones(&mut self, skeleton: Gd<Skeleton3D>, frame: Transform3D, bones: PackedInt32Array, nodes: PackedInt32Array) {
+        if nodes.len() != bones.len() {
+            godot_error!("avatar: {} nodes for {} bones", nodes.len(), bones.len());
+            return;
+        }
+        let count = skeleton.get_bone_count();
+        for (bone, node) in bones.as_slice().iter().zip(nodes.as_slice()) {
+            if !(0..count).contains(bone) {
+                godot_error!("avatar: no bone {bone}");
+                continue;
+            }
+            if let Some(n) = self.node(*node) {
+                self.poses.push((n, from_godot(frame * skeleton.get_bone_global_pose(*bone))));
+            }
+        }
+    }
+
     /// `pose` from the parts of its pose, as given.
     #[func]
     fn pose_parts(&mut self, node: i32, position: Vector3, rotation: Quaternion, scale: Vector3) {

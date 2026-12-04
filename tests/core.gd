@@ -100,6 +100,17 @@ func _init() -> void:
 			ev.pose(hand, folded)
 			ev.evaluate(1.0 / 60.0, Transform3D.IDENTITY, [])
 			check(near(ev.space(hand), folded, 1e-6), "%s: a hand shrunk to a thousandth crosses the boundary" % file)
+			var scale := ev.space(hand).basis.get_scale()
+			var batched := Transform3D(Basis(Vector3.UP, 0.2).scaled_local(scale), Vector3(0.25, 1.05, 0.15))
+			ev.pose_all(PackedInt32Array([hand]), [batched] as Array[Transform3D])
+			ev.evaluate(1.0 / 60.0, Transform3D.IDENTITY, [])
+			check(near(ev.space(hand), batched, 1e-4), "%s: a batch of poses places the hand" % file)
+			var sk := root.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
+			var frame := Transform3D(Basis(Vector3.UP, 0.7), Vector3(0.3, 0.1, -0.2))
+			var bone := sk.get_bone_count() - 1
+			ev.pose_bones(sk, frame, PackedInt32Array([bone]), PackedInt32Array([hand]))
+			ev.evaluate(1.0 / 60.0, Transform3D.IDENTITY, [])
+			check(near(ev.space(hand), frame * sk.get_bone_global_pose(bone), 1e-4), "%s: a skeleton bone's pose, in the frame given, places the hand" % file)
 			var flat := Transform3D(Basis(Vector3.UP, 0.4).scaled_local(Vector3(1, 0, 1)), Vector3(0.2, 1.0, 0.1))
 			ev.pose(hand, flat)
 			ev.evaluate(1.0 / 60.0, Transform3D.IDENTITY, [])

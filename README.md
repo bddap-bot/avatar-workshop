@@ -171,7 +171,8 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
   main thread; the root is outside the tree.
 - `AvatarEvaluator` drives `Evaluator`: `set_parameter`, `set_builtin`, `set_eyes`, `set_head`, `pose(node,
   root_space)` for the bones the host moves, `evaluate(dt, root, hands)` with other avatars' `hands(player)` (and
-  `pose_parts`, `set_head_parts` and `evaluate_parts`, which take a pose's position, rotation and scale as given),
+  `pose_parts`, `set_head_parts` and `evaluate_parts`, which take a pose's position, rotation and scale as given;
+  `pose_all` and `pose_bones`, which pose many nodes in one call, the latter from a skeleton's bones),
   `grab`, `hold`, `release`, then `apply()` writes node poses, renderer visibility (each renderer alone, its node and every ancestor active), blendshapes and
   material slots onto the bound scene; call it each frame once the scene is in the tree, since Godot resets a renderer's visibility as it enters. `bind` gives each renderer its own slots. `shown`, `space`, `local`,
   `parameters`, `saved`, `states`, `physbone_bones`, `parent` (a top node, -1, is the core's avatar root) and `materials` (the animated material properties, which a
