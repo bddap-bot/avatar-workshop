@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use super::hash::HashMap;
 
 use crate::model::{
     AnimatorLayer, AnimatorParameterValue, BehaviourIndex, Condition, ConditionMode, Controller, Destination,
@@ -44,10 +44,10 @@ struct Flat {
 impl Flat {
     fn new(root: &StateMachine) -> Flat {
         let mut f = Flat {
-            states: HashMap::new(),
-            paths: HashMap::new(),
-            machines: HashMap::new(),
-            parent: HashMap::new(),
+            states: HashMap::default(),
+            paths: HashMap::default(),
+            machines: HashMap::default(),
+            parent: HashMap::default(),
             root: root.id,
             any: Vec::new(),
         };
@@ -157,11 +157,11 @@ impl ControllerRt {
                 Param { name: p.name.clone(), kind, value, default: value }
             })
             .collect();
-        let mut index = HashMap::new();
+        let mut index = HashMap::default();
         for (i, p) in params.iter().enumerate() {
             index.entry(p.name.clone()).or_insert(i);
         }
-        let mut names = HashMap::new();
+        let mut names = HashMap::default();
         let layers: Vec<LayerRt> = controller
             .layers
             .iter()
@@ -278,12 +278,12 @@ impl ControllerRt {
     }
 
     /// A state's motion as this layer plays it, a synced layer's own motion replacing its source's.
-    pub fn motion(&self, layer: usize, state: StateId) -> Option<Motion> {
+    pub fn motion(&self, layer: usize, state: StateId) -> Option<&Motion> {
         let l = &self.layers[layer];
         if let Some((_, map)) = &l.synced {
-            return map.get(&state).and_then(|m| m.0.clone());
+            return map.get(&state).and_then(|m| m.0.as_ref());
         }
-        l.flat.as_ref()?.states.get(&state)?.motion.clone()
+        l.flat.as_ref()?.states.get(&state)?.motion.as_ref()
     }
 
     pub fn state(&self, layer: usize, id: StateId) -> Option<&State> {

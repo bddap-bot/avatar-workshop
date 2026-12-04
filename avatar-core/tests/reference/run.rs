@@ -53,11 +53,9 @@ fn output(out: &Output, frame: usize, file: &mut String, last: &mut BTreeMap<Str
     }
 }
 
-/// Runs `avatar` under the script in `dir` for at most `frames` frames.
-pub fn run(avatar: &Avatar, dir: &Path, frames: Option<usize>) -> Run {
-    let nodes = Nodes::read(avatar).unwrap();
-    let names = paths(avatar, &nodes);
-    let mut replay = Replay::new(avatar, |name| {
+/// `avatar` under the script of the recording in `dir`.
+pub fn replay(avatar: &Avatar, dir: &Path) -> Replay {
+    Replay::new(avatar, |name| {
         let path = dir.join(name);
         if path.exists() || path.with_extension("tsv.gz").exists() {
             Ok(text(&path))
@@ -65,7 +63,14 @@ pub fn run(avatar: &Avatar, dir: &Path, frames: Option<usize>) -> Run {
             Err(format!("the recording holds no {name}"))
         }
     })
-    .unwrap();
+    .unwrap()
+}
+
+/// Runs `avatar` under the script in `dir` for at most `frames` frames.
+pub fn run(avatar: &Avatar, dir: &Path, frames: Option<usize>) -> Run {
+    let nodes = Nodes::read(avatar).unwrap();
+    let names = paths(avatar, &nodes);
+    let mut replay = replay(avatar, dir);
     let mut run = Run::default();
     let (mut params, mut states, mut outputs) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
     for _ in 0..frames.unwrap_or(usize::MAX) {

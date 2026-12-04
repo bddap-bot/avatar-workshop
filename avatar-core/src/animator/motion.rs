@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use super::hash::HashMap;
 use crate::curve::frame_spaced;
 
 use glam::{EulerRot, Quat, Vec2};
@@ -125,6 +125,8 @@ pub struct CompiledClip {
     /// The generic properties this clip has curves for that its reference pose leaves out, at their identity: Unity
     /// measures them from nothing, as the generic probe shows. A filled component adds nothing either way.
     pub unreferenced: Vec<(u32, f32)>,
+    /// Whether every sample gives the same bits whenever it is taken.
+    pub(crate) still: bool,
 }
 
 /// The rest value of a node's local rotation as Unity's Euler angles (ZXY order), in degrees, in glTF axes.
@@ -189,7 +191,7 @@ impl CompiledClip {
             _ => None,
         };
         let times = |c: &crate::model::Curve| c.curve.keys.iter().map(|k| k.time).collect::<Vec<_>>();
-        let mut grouped: HashMap<_, Vec<f32>> = HashMap::new();
+        let mut grouped: HashMap<_, Vec<f32>> = HashMap::default();
         for c in &clip.curves {
             if let Some(g) = group(c) {
                 grouped.entry(g).or_default().extend(times(c));
@@ -277,6 +279,12 @@ impl CompiledClip {
             }
         }
         let resting = resting(&writes, targets);
+        // Loop Pose drift is a turn and its inverse composed, an exact identity only where glam's quaternion product
+        // pairs its terms.
+        let still = clip.humanoid.as_ref().is_none_or(|h| !h.loop_pose)
+            && curves.iter().all(|(_, c)| c.still())
+            && euler.iter().flat_map(|g| g.axes.iter().flatten()).all(|c| c.still())
+            && stepped.iter().all(|s| s.keys.windows(2).all(|w| w[0].1.to_bits() == w[1].1.to_bits()));
         CompiledClip {
             length: clip.length,
             looping: clip.looping,
@@ -295,6 +303,7 @@ impl CompiledClip {
             cycle_offset: clip.cycle_offset,
             reference: clip.additive_reference_pose.as_ref().map(|r| (r.clip.0, r.time)),
             unreferenced: Vec::new(),
+            still,
         }
     }
 

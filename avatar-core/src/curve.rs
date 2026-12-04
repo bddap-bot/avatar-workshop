@@ -18,6 +18,20 @@ impl AnimationCurve {
         segment(&keys[i - 1], &keys[i], time)
     }
 
+    /// Whether [`evaluate`](Self::evaluate) gives the same bits at every time: one finite value, and between keys
+    /// either a step or a flat unweighted segment, whose Hermite terms vanish exactly unless the span's inverse cube
+    /// overflows, but turn a negative zero positive.
+    pub fn still(&self) -> bool {
+        self.keys.windows(2).all(|w| {
+            let (a, b) = (&w[0], &w[1]);
+            let stepped = b.time <= a.time || !a.out_tangent.is_finite() || !b.in_tangent.is_finite();
+            let weighted = matches!(a.weighted_mode, WeightedMode::Out | WeightedMode::Both) || matches!(b.weighted_mode, WeightedMode::In | WeightedMode::Both);
+            let inv = 1.0 / (b.time - a.time);
+            let flat = !weighted && a.out_tangent == 0.0 && b.in_tangent == 0.0 && a.value.to_bits() != (-0.0f32).to_bits() && inv != 0.0 && (inv * inv * inv).is_finite();
+            a.value.is_finite() && a.value.to_bits() == b.value.to_bits() && (stepped || flat)
+        })
+    }
+
     /// Whether every key's tangents are finite: a stepped key keeps a curve off the frames.
     pub fn smooth(&self) -> bool {
         self.keys.iter().all(|k| k.in_tangent.is_finite() && k.out_tangent.is_finite())

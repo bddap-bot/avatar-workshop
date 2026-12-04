@@ -1666,3 +1666,40 @@ const WEIGHT_HELD: [(&str, usize, usize); 18] = [
     ("playable action w50 under_partial", 0, 0),
     ("playable action w75 under_partial", 0, 0),
 ];
+
+/// A step that finds everything its blend reads as a blend that changed nothing left it takes that blend again, and
+/// gives the bits a step blending anew gives, through parameter changes, transitions and settling.
+#[test]
+fn a_settled_blend_is_the_blend_anew() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures");
+    let mut settled = Vec::new();
+    for entry in std::fs::read_dir(&root).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "glb") {
+            continue;
+        }
+        let avatar = avatar_core::read(&std::fs::read(&path).unwrap()).unwrap();
+        let (mut reused, mut anew) = (Animator::new(&avatar), Animator::new(&avatar));
+        anew.settle(false);
+        let names: Vec<(String, f32)> = reused.parameters().iter().filter(|p| p.expression).map(|p| (p.name.clone(), p.value)).collect();
+        let mut count = 0;
+        for f in 0..1200 {
+            if f % 120 == 60 && !names.is_empty() {
+                let (name, was) = &names[(f / 120) % names.len()];
+                let to = if (f / 120 / names.len()) % 2 == 0 { 1.0 - was } else { *was };
+                reused.set(name, to);
+                anew.set(name, to);
+            }
+            reused.step(1.0 / 60.0);
+            anew.step(1.0 / 60.0);
+            count += reused.settled() as usize;
+            assert!(!anew.settled());
+            let bits = |a: &Animator| a.values().iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+            assert!(bits(&reused) == bits(&anew), "{path:?} frame {f}: a settled blend differs from blending anew");
+        }
+        settled.push((path.file_name().unwrap().to_string_lossy().into_owned(), count));
+    }
+    // A fixture's controllers rest between its parameter changes unless a layer loops through transitions.
+    let total: usize = settled.iter().map(|s| s.1).sum();
+    assert!(total * 4 > settled.len() * 1200, "frames settled per fixture: {settled:?}");
+}
