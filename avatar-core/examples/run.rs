@@ -18,7 +18,6 @@ fn main() {
     let args = reference::args();
     let frames = args.iter().position(|a| a == "--frames").map(|i| args[i + 1].parse().unwrap());
     let avatar = avatar_core::read(&std::fs::read(&args[2]).unwrap()).unwrap();
-    let run = reference::run::run(&avatar, Path::new(&args[1]), frames);
-    run.write(Path::new(&args[3]));
-    println!("{} frames", run.tips.lines().map(|l| l.split('\t').next().unwrap()).collect::<std::collections::BTreeSet<_>>().len());
+    let ran = reference::run::write(&avatar, Path::new(&args[1]), frames, Path::new(&args[3]));
+    println!("{ran} frames");
 }

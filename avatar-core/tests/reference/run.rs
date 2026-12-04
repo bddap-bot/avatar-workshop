@@ -2,7 +2,7 @@
 //! every PhysBone tip, and as change logs the animator's parameters and states and the frame output.
 
 use std::collections::BTreeMap;
-use std::fmt::Write;
+use std::io::{BufWriter, Write};
 use std::path::Path;
 
 use avatar_core::evaluate::Output;
@@ -10,17 +10,18 @@ use avatar_core::physbones::{Nodes, Transform};
 use avatar_core::replay::Replay;
 use avatar_core::Avatar;
 
-use super::{paths, text, tips};
+use super::{paths, point, text, tips};
 
+/// The run's four logs, each in `W`: a long recording's run writes gigabytes.
 #[derive(Default, PartialEq, Eq, Debug)]
-pub struct Run {
-    pub tips: String,
-    pub parameters: String,
-    pub states: String,
-    pub output: String,
+pub struct Run<W = String> {
+    pub tips: W,
+    pub parameters: W,
+    pub states: W,
+    pub output: W,
 }
 
-fn log(out: &mut String, last: &mut BTreeMap<String, String>, frame: usize, key: String, value: String) {
+fn log(out: &mut impl Write, last: &mut BTreeMap<String, String>, frame: usize, key: String, value: String) {
     if last.get(&key) != Some(&value) {
         writeln!(out, "{frame}\t{key}\t{value}").unwrap();
         last.insert(key, value);
@@ -32,7 +33,7 @@ fn pose(t: &Transform) -> String {
     [p.x, p.y, p.z, q.x, q.y, q.z, q.w, s.x, s.y, s.z].iter().map(|v| format!("{v:?}")).collect::<Vec<_>>().join(",")
 }
 
-fn output(out: &Output, frame: usize, file: &mut String, last: &mut BTreeMap<String, String>) {
+fn output(out: &Output, frame: usize, file: &mut impl Write, last: &mut BTreeMap<String, String>) {
     for (n, t) in out.locals.iter().enumerate() {
         log(file, last, frame, format!("local:{n}"), pose(t));
     }
@@ -68,15 +69,37 @@ pub fn replay(avatar: &Avatar, dir: &Path) -> Replay {
 
 /// Runs `avatar` under the script in `dir` for at most `frames` frames.
 pub fn run(avatar: &Avatar, dir: &Path, frames: Option<usize>) -> Run {
+    let mut run = Run::<Vec<u8>>::default();
+    record(avatar, dir, frames, &mut run);
+    let text = |log: Vec<u8>| String::from_utf8(log).unwrap();
+    Run { tips: text(run.tips), parameters: text(run.parameters), states: text(run.states), output: text(run.output) }
+}
+
+/// Runs as [`run`] does, writing the logs to `tips.tsv`, `params.tsv`, `states.tsv` and `output.tsv` in `out`; the
+/// frames it ran.
+pub fn write(avatar: &Avatar, dir: &Path, frames: Option<usize>, out: &Path) -> usize {
+    std::fs::create_dir_all(out).unwrap();
+    let file = |name: &str| BufWriter::new(std::fs::File::create(out.join(name)).unwrap());
+    let mut run = Run { tips: file("tips.tsv"), parameters: file("params.tsv"), states: file("states.tsv"), output: file("output.tsv") };
+    let ran = record(avatar, dir, frames, &mut run);
+    for log in [&mut run.tips, &mut run.parameters, &mut run.states, &mut run.output] {
+        log.flush().unwrap();
+    }
+    ran
+}
+
+fn record(avatar: &Avatar, dir: &Path, frames: Option<usize>, run: &mut Run<impl Write>) -> usize {
     let nodes = Nodes::read(avatar).unwrap();
     let names = paths(avatar, &nodes);
     let mut replay = replay(avatar, dir);
-    let mut run = Run::default();
     let (mut params, mut states, mut outputs) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+    let (mut ran, mut found) = (0, None);
     for _ in 0..frames.unwrap_or(usize::MAX) {
         let Some((f, ev)) = replay.step().unwrap() else { break };
-        for (tip, p) in tips(avatar, &nodes, &names, ev, ev.output()) {
-            writeln!(run.tips, "{f}\t{tip}\t{:?}\t{:?}\t{:?}", p.x, p.y, p.z).unwrap();
+        ran += 1;
+        for tip in found.get_or_insert_with(|| tips(avatar, &nodes, &names, ev)).iter() {
+            let p = point(ev.output(), tip);
+            writeln!(run.tips, "{f}\t{}\t{:?}\t{:?}\t{:?}", tip.name, p.x, p.y, p.z).unwrap();
         }
         for p in ev.animator().parameters() {
             log(&mut run.parameters, &mut params, f, p.name.clone(), format!("{:?}", p.value));
@@ -90,14 +113,5 @@ pub fn run(avatar: &Avatar, dir: &Path, frames: Option<usize>) -> Run {
         }
         output(ev.output(), f, &mut run.output, &mut outputs);
     }
-    run
-}
-
-impl Run {
-    pub fn write(&self, out: &Path) {
-        std::fs::create_dir_all(out).unwrap();
-        for (file, s) in [("tips.tsv", &self.tips), ("params.tsv", &self.parameters), ("states.tsv", &self.states), ("output.tsv", &self.output)] {
-            std::fs::write(out.join(file), s).unwrap();
-        }
-    }
+    ran
 }

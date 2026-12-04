@@ -9,26 +9,36 @@ mod names;
 pub use names::{args, names};
 
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::ops::Range;
 use std::path::Path;
 
 use avatar_core::contacts::Sender;
 use avatar_core::evaluate::{Animated, Evaluator, Field, Input, Output};
 use avatar_core::physbones::{Frame, HandCollider, Nodes, Toucher, Transform};
+use avatar_core::replay::Tip;
 use avatar_core::Avatar;
 use glam::{Quat, Vec3};
 
 /// A recording file, or its gzipped copy beside it.
-pub fn text(path: &Path) -> String {
-    if let Ok(s) = std::fs::read_to_string(path) {
-        return s;
+fn open(path: &Path) -> Box<dyn Read> {
+    if let Ok(file) = std::fs::File::open(path) {
+        return Box::new(file);
     }
     let gz = path.with_extension("tsv.gz");
     let file = std::fs::File::open(&gz).unwrap_or_else(|e| panic!("{}: {e}", gz.display()));
+    Box::new(flate2::read::GzDecoder::new(file))
+}
+
+pub fn text(path: &Path) -> String {
     let mut s = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut s).unwrap();
+    open(path).read_to_string(&mut s).unwrap();
     s
+}
+
+/// [`text`]'s lines, read as they are used: a probe's tips are hundreds of megabytes.
+pub fn lines(path: &Path) -> impl Iterator<Item = String> {
+    BufReader::new(open(path)).lines().map(Result::unwrap)
 }
 
 pub fn rows(path: &Path) -> Vec<Vec<String>> {
@@ -59,9 +69,12 @@ pub struct Replay {
     pub first: usize,
     /// [`standing`] for `first`.
     pub standing: u32,
-    /// What the host gives the core each recorded frame: the root, every node's root-space pose (those the
+    /// What the host gives the core on the first recorded frame: the root, every node's root-space pose (those the
     /// recording does not hold at rest), its animated local pose, and the active and PhysBone enabled flags.
-    pub frames: Vec<Frame>,
+    first_frame: Frame,
+    /// What changes from each recorded frame to the next: a frame of the probe holds every one of its nodes, and only a
+    /// few of them move.
+    steps: Vec<Step>,
     /// The nodes whose root-space pose the recording holds, and the root node, which it holds at the origin
     /// unscaled: its poses are metres from the root whatever its scale.
     pub posed: Vec<usize>,
@@ -74,12 +87,105 @@ pub struct Replay {
     pub hand_track: Vec<Vec<Transform>>,
 }
 
+struct Step {
+    root: Transform,
+    moves: Moves,
+}
+
+#[derive(Default)]
+struct Moves {
+    nodes: Vec<(usize, Transform)>,
+    locals: Vec<(usize, Transform)>,
+    active: Vec<(usize, bool)>,
+    enabled: Vec<(usize, bool)>,
+}
+
+impl Step {
+    fn apply(&self, frame: &mut Frame) {
+        frame.root = self.root;
+        let m = &self.moves;
+        for &(n, t) in &m.nodes {
+            frame.nodes[n] = t;
+        }
+        for &(n, t) in &m.locals {
+            frame.locals[n] = t;
+        }
+        for &(n, a) in &m.active {
+            frame.active[n] = a;
+        }
+        for &(i, e) in &m.enabled {
+            frame.enabled[i] = e;
+        }
+    }
+}
+
 /// Per host frame (a fractional recording frame at other rates): tips in metres from the root along Unity's
 /// axes, as `tips.tsv` holds them, and each PhysBone's `{parameter}_…` values.
 pub struct Trace {
     pub frames: Vec<f64>,
-    pub tips: Vec<BTreeMap<String, Vec3>>,
+    /// Every tip, sorted, once: the probe has thousands, each named by its path.
+    names: Vec<String>,
+    /// Each frame's tips in the order of `names`.
+    points: Vec<Vec3>,
     pub parameters: Vec<BTreeMap<String, f32>>,
+}
+
+/// One frame's tips by name.
+#[derive(Clone, Copy)]
+pub struct Tips<'a> {
+    names: &'a [String],
+    points: &'a [Vec3],
+}
+
+impl<'a> Tips<'a> {
+    fn position(&self, name: &str) -> Option<usize> {
+        self.names.binary_search_by(|n| n.as_str().cmp(name)).ok()
+    }
+
+    pub fn get(&self, name: &str) -> Option<Vec3> {
+        self.position(name).map(|i| self.points[i])
+    }
+
+    pub fn contains_key(&self, name: &str) -> bool {
+        self.get(name).is_some()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&'a str, Vec3)> + 'a {
+        self.names.iter().map(String::as_str).zip(self.points.iter().copied())
+    }
+}
+
+impl<S: AsRef<str>> std::ops::Index<S> for Tips<'_> {
+    type Output = Vec3;
+
+    fn index(&self, name: S) -> &Vec3 {
+        let name = name.as_ref();
+        &self.points[self.position(name).unwrap_or_else(|| panic!("no tip {name}"))]
+    }
+}
+
+impl Trace {
+    /// A trace of `tips` by frame, each frame holding the same tips.
+    pub fn new(frames: Vec<f64>, tips: Vec<BTreeMap<String, Vec3>>, parameters: Vec<BTreeMap<String, f32>>) -> Trace {
+        let names: Vec<String> = tips.first().map_or(vec![], |t| t.keys().cloned().collect());
+        let points = tips
+            .iter()
+            .flat_map(|t| {
+                assert!(t.keys().eq(names.iter()), "every frame holds the same tips");
+                t.values().copied()
+            })
+            .collect();
+        Trace { frames, names, points, parameters }
+    }
+
+    pub fn tips(&self, frame: usize) -> Tips<'_> {
+        let n = self.names.len();
+        Tips { names: &self.names, points: &self.points[frame * n..(frame + 1) * n] }
+    }
+
+    pub fn all_tips(&self) -> impl Iterator<Item = Tips<'_>> {
+        (0..self.frames.len()).map(|f| self.tips(f))
+    }
 }
 
 impl Replay {
@@ -128,7 +234,7 @@ impl Replay {
             .collect();
         let start = changes.keys().next().copied().unwrap_or(0).min(frames.start);
         let end = roots.keys().next_back().map_or(start, |f| f + 1);
-        let mut out = vec![];
+        let (mut first, mut first_frame, mut steps, mut moves) = (None, None, vec![], Moves::default());
         for f in start..end {
             for r in changes.get(&f).into_iter().flatten() {
                 match (r[1].as_str(), r.len()) {
@@ -138,8 +244,10 @@ impl Replay {
                             if r[1] == "root" {
                                 space[n] = t;
                                 posed.insert(n);
+                                moves.nodes.push((n, t));
                             } else {
-                                locals[n] = t
+                                locals[n] = t;
+                                moves.locals.push((n, t));
                             }
                         }
                     }
@@ -147,19 +255,27 @@ impl Replay {
                         if let Some(path) = key.strip_prefix("active:") {
                             if let Some(&n) = index.get(canonical(path).as_str()) {
                                 active[n] = r[2] == "1";
+                                moves.active.push((n, active[n]));
                             }
                         } else if let Some(&i) = physbones.get(&canonical(key)) {
                             enabled[i] = r[2] == "1";
+                            moves.enabled.push((i, enabled[i]));
                         }
                     }
                     _ => {}
                 }
             }
             if let Some(&root) = roots.get(&f) {
-                out.push((f, Frame { root, nodes: space.clone(), locals: locals.clone(), active: active.clone(), enabled: enabled.clone(), hands: vec![] }));
+                let moves = std::mem::take(&mut moves);
+                if first_frame.is_none() {
+                    first = Some(f);
+                    first_frame = Some(Frame { root, nodes: space.clone(), locals: locals.clone(), active: active.clone(), enabled: enabled.clone(), hands: vec![] });
+                } else {
+                    steps.push(Step { root, moves });
+                }
             }
         }
-        let first = out.first().map_or(frames.start, |(f, _)| *f);
+        let first = first.unwrap_or(frames.start);
         let mut grabs = BTreeMap::new();
         if dir.join("grabs.tsv").exists() || dir.join("grabs.tsv.gz").exists() {
             for r in rows(&dir.join("grabs.tsv")) {
@@ -178,7 +294,8 @@ impl Replay {
             names,
             first,
             standing: standing(dir, first),
-            frames: out.into_iter().map(|(_, fr)| fr).collect(),
+            first_frame: first_frame.expect("a recorded frame in range"),
+            steps,
             posed: posed.into_iter().collect(),
             fields: BTreeMap::new(),
             grabs,
@@ -192,7 +309,7 @@ impl Replay {
                 at[*i] = *t;
             }
         }
-        replay.hand_track = (replay.first..replay.first + replay.frames.len())
+        replay.hand_track = (replay.first..replay.first + replay.len())
             .map(|f| {
                 for (i, t) in poses.get(&f).into_iter().flatten() {
                     at[*i] = *t;
@@ -232,7 +349,8 @@ impl Replay {
         for (_, changes) in self.fields.range(..self.first) {
             change(&mut fields, changes);
         }
-        let span = (self.frames.len() - 1) as f64 / 60.0;
+        let last = self.len() - 1;
+        let span = last as f64 / 60.0;
         let (mut starts, mut firsts) = (BTreeMap::new(), BTreeMap::new());
         let physbones = &self.avatar.model.physbones;
         let mut holding = BTreeMap::<usize, Transform>::new();
@@ -241,19 +359,34 @@ impl Replay {
         }
         let mut outside = vec![];
         let mut hands = vec![];
+        let mut frames = self.frames();
+        let mut this = frames.next().unwrap();
+        let mut next = frames.next().unwrap_or_else(|| this.clone());
+        let mut i = 0;
+        let mut blended;
         for k in 0.. {
             let t = k as f64 / rate;
             if t > span + 1e-9 {
                 break;
             }
             let x = t * 60.0;
-            let i = (x.floor() as usize).min(self.frames.len() - 1);
+            while i < (x.floor() as usize).min(last) {
+                i += 1;
+                this = match frames.next() {
+                    Some(after) => std::mem::replace(&mut next, after),
+                    None => next.clone(),
+                };
+            }
             let whole = (x - x.round()).abs() < 1e-6;
             let at = self.first + x.round() as usize;
-            let frame = match (whole, i + 1 < self.frames.len()) {
-                (true, _) => self.frames[(at - self.first).min(self.frames.len() - 1)].clone(),
-                (false, true) => blend(&self.frames[i], &self.frames[i + 1], (x - i as f64) as f32),
-                (false, false) => self.frames[i].clone(),
+            let frame = match (whole, i < last) {
+                (true, _) if (at - self.first).min(last) == i => &this,
+                (true, _) => &next,
+                (false, true) => {
+                    blended = blend(&this, &next, (x - i as f64) as f32);
+                    &blended
+                }
+                (false, false) => &this,
             };
             if whole {
                 change(&mut fields, self.fields.get(&at).map_or(&[][..], Vec::as_slice));
@@ -261,9 +394,9 @@ impl Replay {
                 outside = senders(at, &frame.root);
             }
             let rigid = Transform { scale: glam::Vec3::ONE, ..frame.root };
-            let next = (i + 1).min(self.frames.len() - 1);
+            let next = (i + 1).min(last);
             let s = if whole { 0.0 } else { (x - i as f64) as f32 };
-            let held = if whole { (at - self.first).min(self.frames.len() - 1) } else { i };
+            let held = if whole { (at - self.first).min(last) } else { i };
             hands.clear();
             hands.extend(self.hands.iter().enumerate().map(|(h, hand)| {
                 let (a, b) = (self.hand_track[held][h], self.hand_track[if whole { held } else { next }][h]);
@@ -303,19 +436,36 @@ impl Replay {
         }
     }
 
+    /// The recorded frames replayed.
+    pub fn len(&self) -> usize {
+        self.steps.len() + 1
+    }
+
+    /// Each recorded frame replayed, in order.
+    pub fn frames(&self) -> impl Iterator<Item = Frame> + '_ {
+        let mut frame = self.first_frame.clone();
+        std::iter::once(frame.clone()).chain(self.steps.iter().map(move |s| {
+            s.apply(&mut frame);
+            frame.clone()
+        }))
+    }
+
     /// The PhysBone tips and parameters at `rate` Hz.
     pub fn run(&self, rate: f64) -> Trace {
-        let mut trace = Trace { frames: vec![], tips: vec![], parameters: vec![] };
+        let mut trace = Trace { frames: vec![], names: vec![], points: vec![], parameters: vec![] };
+        let mut found = None;
         self.drive(rate, &self.posed, &BTreeMap::new(), &mut |_, _| vec![], &mut |f, ev| {
+            let found = found.get_or_insert_with(|| {
+                let tips = tips(&self.avatar, &self.nodes, &self.names, ev);
+                trace.names = tips.iter().map(|t| t.name.clone()).collect();
+                tips
+            });
+            let out = ev.output();
             trace.frames.push(f);
-            trace.tips.push(self.tips(ev, ev.output()));
+            trace.points.extend(found.iter().map(|t| point(out, t)));
             trace.parameters.push(physbone_parameters(&self.avatar, ev));
         });
         trace
-    }
-
-    pub fn tips(&self, ev: &Evaluator, out: &Output) -> BTreeMap<String, Vec3> {
-        tips(&self.avatar, &self.nodes, &self.names, ev, out)
     }
 }
 
@@ -355,14 +505,19 @@ fn outside_hands(dir: &Path, end: usize) -> (Vec<HandCollider>, BTreeMap<usize, 
     (hands, poses)
 }
 
-/// [`avatar_core::replay::tips`] where `out` leaves them, in metres from the root along Unity's axes.
-pub fn tips(avatar: &Avatar, nodes: &Nodes, names: &[Option<String>], ev: &Evaluator, out: &Output) -> BTreeMap<String, Vec3> {
-    let mut tips = BTreeMap::new();
-    for tip in avatar_core::replay::tips(avatar, nodes, names, ev) {
-        let p = out.space[tip.node].point(tip.at);
-        tips.insert(tip.name, Vec3::new(-p.x, p.y, p.z));
-    }
+/// [`avatar_core::replay::tips`] sorted by name, the last of a repeated name kept.
+pub fn tips(avatar: &Avatar, nodes: &Nodes, names: &[Option<String>], ev: &Evaluator) -> Vec<Tip> {
+    let mut tips = avatar_core::replay::tips(avatar, nodes, names, ev);
+    tips.reverse();
+    tips.sort_by(|a, b| a.name.cmp(&b.name));
+    tips.dedup_by(|a, b| a.name == b.name);
     tips
+}
+
+/// Where `out` leaves `tip`, in metres from the root along Unity's axes.
+pub fn point(out: &Output, tip: &Tip) -> Vec3 {
+    let p = out.space[tip.node].point(tip.at);
+    Vec3::new(-p.x, p.y, p.z)
 }
 
 /// Each PhysBone's `{parameter}_…` values.
@@ -454,25 +609,37 @@ pub fn standing(dir: &Path, first: usize) -> u32 {
 /// `compare.py` scores it; sorted by error.
 pub fn errors(dir: &Path, trace: &Trace, window: Range<usize>) -> Vec<(f32, String)> {
     let lengths: BTreeMap<String, f32> = rows(&dir.join("chains.tsv"))[1..].iter().map(|r| (canonical(&r[0]), r[1].parse().unwrap())).collect();
-    let mut reference = BTreeMap::<String, BTreeMap<usize, Vec3>>::new();
-    for line in text(&dir.join("tips.tsv")).lines() {
+    let ours: BTreeMap<usize, Tips> =
+        trace.frames.iter().zip(trace.all_tips()).filter(|(f, _)| (*f - f.round()).abs() < 1e-6).map(|(f, t)| (f.round() as usize, t)).collect();
+    let mut sums = BTreeMap::<String, (Vec3, f64, usize)>::new();
+    let mut score = |f: usize, recorded: BTreeMap<String, Vec3>| {
+        for (tip, p) in recorded {
+            let ours = ours.get(&f).and_then(|t| t.get(&tip));
+            let (rest, sum, n) = sums.entry(tip).or_insert((p, 0.0, 0));
+            *sum += (ours.unwrap_or(*rest) - p).length_squared() as f64;
+            *n += 1;
+        }
+    };
+    let (mut at, mut recorded) = (window.start, BTreeMap::new());
+    for line in lines(&dir.join("tips.tsv")) {
         let r: Vec<&str> = line.split('\t').collect();
         let f: usize = r[0].parse().unwrap();
         if f >= window.end {
             break;
         }
         if window.contains(&f) {
-            reference.entry(canonical(r[1])).or_default().insert(f, Vec3::new(r[2].parse().unwrap(), r[3].parse().unwrap(), r[4].parse().unwrap()));
+            if f != at {
+                score(at, std::mem::take(&mut recorded));
+                at = f;
+            }
+            recorded.insert(canonical(r[1]), Vec3::new(r[2].parse().unwrap(), r[3].parse().unwrap(), r[4].parse().unwrap()));
         }
     }
-    let ours: BTreeMap<usize, &BTreeMap<String, Vec3>> =
-        trace.frames.iter().zip(&trace.tips).filter(|(f, _)| (*f - f.round()).abs() < 1e-6).map(|(f, t)| (f.round() as usize, t)).collect();
+    score(at, recorded);
     let mut errors = vec![];
     for (tip, length) in &lengths {
-        let Some(r) = reference.get(tip).filter(|r| !r.is_empty() && *length > 0.0) else { continue };
-        let rest = *r.values().next().unwrap();
-        let sum: f64 = r.iter().map(|(f, p)| (ours.get(f).and_then(|t| t.get(tip)).copied().unwrap_or(rest) - *p).length_squared() as f64).sum();
-        errors.push(((sum / r.len() as f64).sqrt() as f32 / length, tip.clone()));
+        let Some((_, sum, n)) = sums.get(tip).filter(|_| *length > 0.0) else { continue };
+        errors.push(((sum / *n as f64).sqrt() as f32 / length, tip.clone()));
     }
     errors.sort_by(|a, b| a.0.total_cmp(&b.0));
     errors

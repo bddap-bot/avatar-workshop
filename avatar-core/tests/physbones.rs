@@ -3875,7 +3875,7 @@ fn grabs_poses_and_their_filters() {
         }
     }
     let tips = |id: &str, frames: std::ops::Range<usize>| -> Vec<glam::Vec3> {
-        frames.map(|f| trace.tips[f - replay.first][id]).collect()
+        frames.map(|f| trace.tips(f - replay.first)[id]).collect()
     };
     let recorded_tips = |id: &str, frames: std::ops::Range<usize>| -> Vec<glam::Vec3> {
         let text = reference::text(&dir.join("tips.tsv"));
@@ -3992,15 +3992,15 @@ fn host_rates_agree() {
             .map(|(t, l)| (t.to_string(), l.parse().unwrap()))
             .collect();
         let base = replay.run(60.0);
-        let at60: BTreeMap<usize, &BTreeMap<String, glam::Vec3>> = base.frames.iter().zip(&base.tips).map(|(f, t)| (f.round() as usize, t)).collect();
+        let at60: BTreeMap<usize, reference::Tips> = base.frames.iter().zip(base.all_tips()).map(|(f, t)| (f.round() as usize, t)).collect();
         for rate in [72.0, 90.0, 120.0] {
             let run = replay.run(rate);
             let mut sums = BTreeMap::<&str, (f32, usize)>::new();
-            for (f, tips) in run.frames.iter().zip(&run.tips) {
+            for (f, tips) in run.frames.iter().zip(run.all_tips()) {
                 if (f - f.round()).abs() > 1e-6 || !window.contains(&(f.round() as usize)) {
                     continue;
                 }
-                for (tip, p) in tips {
+                for (tip, p) in tips.iter() {
                     let Some(length) = lengths.get(tip) else { continue };
                     let d = p.distance(at60[&(f.round() as usize)][tip]) / length;
                     let s = sums.entry(tip).or_default();
@@ -4036,7 +4036,7 @@ fn filters_decide_by_toucher() {
     let start = reference::step(&path("fixtures/reference/fixture-grabs"), "grab Tail") - 103;
     let replay = Replay::load(&path("fixtures/reference/fixture-grabs"), avatar, start..start + 10);
     let mut pb = avatar_core::physbones::PhysBones::new(&replay.avatar).unwrap();
-    pb.advance(0.0, &replay.frames[0]);
+    pb.advance(0.0, &replay.frames().next().unwrap());
     let node = pb.bones(tail).last().unwrap();
     let at = glam::Vec3::new(0.0, 0.6, -0.3);
     assert!(!pb.grab(tail, node, at, avatar_core::physbones::Toucher::Other));
@@ -4065,13 +4065,17 @@ fn hands_push_only_chains_their_filter_admits() {
     let run = |collision: Permission, toucher: Option<Toucher>| -> Vec<Vec<Transform>> {
         let mut avatar = base.clone();
         avatar.model.physbones[tail].collision = collision;
-        let mut replay = Replay::load(&dir, avatar, start..start + 40);
+        let replay = Replay::load(&dir, avatar, start..start + 40);
         let placed = Transform { translation: glam::Vec3::new(1.0, 0.0, 2.0), rotation: glam::Quat::from_rotation_y(1.2), scale: glam::Vec3::ONE };
-        for frame in &mut replay.frames {
-            frame.root = placed.mul(&frame.root);
-        }
+        let frames: Vec<_> = replay
+            .frames()
+            .map(|mut frame| {
+                frame.root = placed.mul(&frame.root);
+                frame
+            })
+            .collect();
         let mut pb = PhysBones::new(&replay.avatar).unwrap();
-        let first = &replay.frames[0];
+        let first = &frames[0];
         let tip = pb.bones(tail).last().unwrap();
         let rigid = Transform { scale: glam::Vec3::ONE, ..first.root };
         let beside = rigid.mul(&first.nodes[tip]).translation + glam::Vec3::new(0.02, 0.0, 0.0);
@@ -4079,7 +4083,7 @@ fn hands_push_only_chains_their_filter_admits() {
         let shift = rigid.rotation.inverse() * (beside - own.at.point(own.position));
         pb.advance(0.0, first);
         let mut poses = vec![];
-        for frame in &replay.frames[1..] {
+        for frame in &frames[1..] {
             let mut frame = frame.clone();
             match toucher {
                 Some(Toucher::Wearer) => frame.nodes[hand].translation += shift,
@@ -4146,7 +4150,7 @@ fn hands_push_each_chain_their_filter_admits() {
     for r in reference::rows(&dir.join("tips.tsv")) {
         recorded.entry(r[1].clone()).or_default().insert(r[0].parse().unwrap(), glam::Vec3::new(r[2].parse().unwrap(), r[3].parse().unwrap(), r[4].parse().unwrap()));
     }
-    let ours: BTreeMap<usize, &BTreeMap<String, glam::Vec3>> = trace.frames.iter().zip(&trace.tips).map(|(f, t)| (f.round() as usize, t)).collect();
+    let ours: BTreeMap<usize, reference::Tips> = trace.frames.iter().zip(trace.all_tips()).map(|(f, t)| (f.round() as usize, t)).collect();
     let mut failed = vec![];
     for (tip, length) in lengths.iter().filter(|(t, _)| t.starts_with("HandRow/")) {
         let errors: Vec<(f32, usize)> = recorded[tip].iter().map(|(f, p)| (ours[f][tip].distance(*p) / length, *f)).collect();
@@ -4201,7 +4205,8 @@ fn the_scripted_run_meets_the_bar_on_the_fixture() {
         let r: Vec<&str> = line.split('\t').collect();
         tips.entry(r[0].parse().unwrap()).or_default().insert(r[1].to_string(), glam::Vec3::new(r[2].parse().unwrap(), r[3].parse().unwrap(), r[4].parse().unwrap()));
     }
-    let trace = reference::Trace { frames: tips.keys().map(|&f| f as f64).collect(), parameters: vec![BTreeMap::new(); tips.len()], tips: tips.into_values().collect() };
+    let (frames, parameters) = (tips.keys().map(|&f| f as f64).collect(), vec![BTreeMap::new(); tips.len()]);
+    let trace = reference::Trace::new(frames, tips.into_values().collect(), parameters);
     let motion = errors(&dir, &trace, window.clone());
     for (e, tip) in &motion {
         eprintln!("{e:.4} {tip}");
@@ -4222,7 +4227,7 @@ fn the_scripted_run_meets_the_bar_on_the_fixture() {
         assert!(far.is_empty(), "tips over 5% of their chain length from the recording's at {label}: {far:?}");
     }
     let held = errors(&dir, &trace, first..first + 1);
-    assert!(held.len() >= 10 && held.iter().all(|(_, tip)| trace.tips[0].contains_key(tip)), "{} tips held to 1%, each from the run", held.len());
+    assert!(held.len() >= 10 && held.iter().all(|(_, tip)| trace.tips(0).contains_key(tip)), "{} tips held to 1%, each from the run", held.len());
     let off: Vec<_> = held.iter().filter(|(e, _)| *e > 0.01).collect();
     assert!(off.is_empty(), "tips over 1% of their chain length from the recording's at the first frame: {off:?}");
 }
@@ -4266,7 +4271,7 @@ fn wearer_hands_push_chains_from_whichever_bone_they_hang() {
     let dir = path("fixtures/reference/hands");
     let end = reference::step(&dir, "self sweep");
     let trace = replay("fixtures/reference/hands", "fixtures/unity-hands.glb", 0..end).run(60.0);
-    let ours: BTreeMap<usize, &BTreeMap<String, glam::Vec3>> = trace.frames.iter().map(|f| f.round() as usize).zip(&trace.tips).collect();
+    let ours: BTreeMap<usize, reference::Tips> = trace.frames.iter().map(|f| f.round() as usize).zip(trace.all_tips()).collect();
     let lengths: BTreeMap<String, f32> = reference::rows(&dir.join("chains.tsv"))[1..].iter().map(|r| (r[0].clone(), r[1].parse().unwrap())).collect();
     let mut recorded = BTreeMap::<String, BTreeMap<usize, glam::Vec3>>::new();
     for r in reference::rows(&dir.join("tips.tsv")) {
@@ -4360,7 +4365,7 @@ fn a_standing_frame_steps_at_the_files_pose() {
     let mut replay = replay("fixtures/reference/probe", "fixtures/unity-probe.glb", 0..1);
     assert_eq!(replay.standing, 0);
     let tips = |trace: &reference::Trace, chain: &str| -> Vec<glam::Vec3> {
-        trace.tips[0].iter().filter(|(t, _)| t.split('|').next().is_some_and(|r| r.ends_with(&format!("/{chain}")))).map(|(_, p)| *p).collect()
+        trace.tips(0).iter().filter(|(t, _)| t.split('|').next().is_some_and(|r| r.ends_with(&format!("/{chain}")))).map(|(_, p)| p).collect()
     };
     let loaded = replay.run(60.0);
     replay.standing = 1;

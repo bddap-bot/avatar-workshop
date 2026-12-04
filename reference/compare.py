@@ -37,12 +37,15 @@ def plain(name):
     return " ".join(name.split())
 
 
-def tips(path):
+def tips(path, window):
+    """The tips in `window` by frame, read line by line: a long replay's tips run to gigabytes."""
     out = {}
     if not path.exists():
         return out
-    for frame, tip, x, y, z in rows(path):
-        out.setdefault(canonical(tip), {})[int(frame)] = np.array([float(x), float(y), float(z)])
+    with open(path, newline="") as f:
+        for frame, tip, x, y, z in csv.reader(f, delimiter="\t", quoting=csv.QUOTE_NONE):
+            if int(frame) in window:
+                out.setdefault(canonical(tip), {})[int(frame)] = np.array([float(x), float(y), float(z)])
     return out
 
 
@@ -84,7 +87,7 @@ def main(reference, runtime):
     window = range(by_label["motion"]["start"], by_label["settle"]["start"] + by_label["settle"]["frames"])
 
     lengths = {canonical(r[0]): float(r[1]) for r in rows(reference / "chains.tsv")[1:]}
-    ref_tips, run_tips = tips(reference / "tips.tsv"), tips(runtime / "tips.tsv")
+    ref_tips, run_tips = tips(reference / "tips.tsv", window), tips(runtime / "tips.tsv", window)
     per_tip = {}
     for tip, length in lengths.items():
         ref = ref_tips.get(tip, {})

@@ -28,12 +28,12 @@ fn main() {
     let trace = replay.run(rate);
     if let Some(out) = flag("--out") {
         let (mut tips, mut params, mut last) = (String::new(), String::new(), BTreeMap::new());
-        for ((f, t), p) in trace.frames.iter().zip(&trace.tips).zip(&trace.parameters) {
+        for ((f, t), p) in trace.frames.iter().zip(trace.all_tips()).zip(&trace.parameters) {
             if (f - f.round()).abs() > 1e-6 {
                 continue;
             }
             let f = f.round() as usize;
-            for (tip, x) in t {
+            for (tip, x) in t.iter() {
                 writeln!(tips, "{f}\t{tip}\t{}\t{}\t{}", x.x, x.y, x.z).unwrap();
             }
             for (name, value) in p {
