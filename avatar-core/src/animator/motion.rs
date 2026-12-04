@@ -893,9 +893,9 @@ pub fn leaves(motion: &Motion, param: &dyn Fn(&str) -> f32, scale: Leaf, out: &m
 }
 
 fn leaf_count(motion: &Motion) -> u32 {
-    let mut ids = Vec::new();
-    super::machine::clip_ids(motion, &mut ids);
-    ids.len() as u32
+    let mut n = 0;
+    super::machine::each_clip(motion, &mut |_| n += 1);
+    n
 }
 
 fn walk(motion: &Motion, param: &dyn Fn(&str) -> f32, scale: Leaf, next: &mut u32, out: &mut Vec<Leaf>) {

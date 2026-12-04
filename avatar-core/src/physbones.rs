@@ -1591,6 +1591,14 @@ fn touch_segment(origin: Vec3, position: Vec3, (at_origin, at_end): (f32, f32), 
     if length <= 0.0 {
         return position;
     }
+    // A capsule whose axis lies farther from every point of the bone than it and the bone's radius reach pushes nothing,
+    // and most pairs are that far apart.
+    if at_origin >= 0.0 && at_end >= 0.0 {
+        let gap = ((origin + position) * 0.5).distance((a + b) * 0.5) - (length + a.distance(b)) * 0.5;
+        if gap > r + at_origin.max(at_end) + FAR_MARGIN {
+            return position;
+        }
+    }
     let inside = origin.distance(closest_on_segments(origin, origin, a, b).1) < r;
     let deep = matches!(rule, SegmentPush::TurnOverOrMeetInside) && inside;
     let (_, core) = closest_on_segments(position, position, a, b);
@@ -1610,6 +1618,9 @@ fn touch_segment(origin: Vec3, position: Vec3, (at_origin, at_end): (f32, f32), 
     let away = if !matches!(rule, SegmentPush::Plain) && nearest > lowest && !inside { (position - core).normalize_or(away) } else { away };
     position + away * (reach - d.length()) * if deep { INSIDE_PUSH } else { 1.0 }
 }
+
+/// Metres beyond a capsule's reach past which a bone counts as clear of it without measuring, well above rounding.
+const FAR_MARGIN: f32 = 1e-3;
 
 /// How far immobile's `share` of the turn in `moved` carries `x` about `origin`.
 fn immobile_turn(moved: Transform, origin: Vec3, x: Vec3, share: f32) -> Vec3 {

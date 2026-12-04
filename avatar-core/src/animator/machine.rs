@@ -140,6 +140,45 @@ pub struct ControllerRt {
     /// Parameters an animator curve of this controller drives.
     pub curve_controlled: Vec<bool>,
     pub names: HashMap<StateId, String>,
+    /// Each state's leaves as last walked, with the bits of the parameters its tree read: a walk that would read the
+    /// same takes them again.
+    leaf_memo: std::cell::RefCell<HashMap<(usize, StateId), LeafMemo>>,
+    /// Each state's pose as last sampled, by whether it was the reference pose and for an additive layer, with the
+    /// bits of everything it was sampled from but the clips and the defaults, which forgetting covers.
+    pose_memo: std::cell::RefCell<HashMap<(usize, StateId, bool, bool), (Vec<u32>, std::rc::Rc<super::Pose>)>>,
+    /// Each layer's last pose outside a transition, which the same sample and the same values read give again.
+    pub(crate) layer_memo: std::cell::RefCell<Vec<Option<LayerMemo>>>,
+    pub(crate) layer_generation: std::cell::Cell<u64>,
+    walks: std::cell::Cell<u64>,
+    /// Each state's clips, in the order its layer pose fills from them.
+    state_clips: std::cell::RefCell<HashMap<(usize, StateId), std::rc::Rc<Vec<u32>>>>,
+    /// Each additive layer's offsets outside a transition, with the reference and the sample they came from.
+    #[allow(clippy::type_complexity)]
+    pub(crate) additive_memo: std::cell::RefCell<Vec<Option<(std::rc::Rc<super::Pose>, std::rc::Rc<super::Pose>, std::rc::Rc<super::Offsets>)>>>,
+}
+
+pub(crate) struct LayerMemo {
+    pub sampled: std::rc::Rc<super::Pose>,
+    pub lag: bool,
+    /// The walk of the state's leaves it was blended under: their weights decide what a direct tree leaves uncovered.
+    pub walked: Option<u64>,
+    /// Which value was read, of which target, and its bits.
+    pub reads: Vec<(u8, u32, u32)>,
+    pub pose: Vec<(u32, f32, f32)>,
+    /// Counts the poses remembered, so a reader can tell one from the next.
+    pub generation: u64,
+}
+
+pub(crate) struct LeafMemo {
+    /// Counts the walks, so a reader can tell one from the next.
+    walked: u64,
+    reads: Vec<usize>,
+    key: Vec<u32>,
+    pub leaves: Vec<Leaf>,
+    /// The leaves' duration, once asked.
+    duration: Option<f32>,
+    /// What a write-defaults state's direct-tree leaves leave uncovered, once asked.
+    pub uncovered: Option<std::rc::Rc<super::Uncovered>>,
 }
 
 impl ControllerRt {
@@ -217,7 +256,7 @@ impl ControllerRt {
                 }
             }
         }
-        ControllerRt { params, index, layers, layer_defs: controller.layers.clone(), curve_controlled, names }
+        ControllerRt { params, index, layers, layer_defs: controller.layers.clone(), curve_controlled, names, leaf_memo: Default::default(), pose_memo: Default::default(), layer_memo: std::cell::RefCell::new((0..controller.layers.len()).map(|_| None).collect()), layer_generation: Default::default(), walks: Default::default(), state_clips: Default::default(), additive_memo: std::cell::RefCell::new((0..controller.layers.len()).map(|_| None).collect()) }
     }
 
     pub fn clip_ids(&self) -> Vec<u32> {
@@ -303,10 +342,85 @@ impl ControllerRt {
 
     /// The leaves of a state's motion with the state's own time settings applied.
     pub fn state_leaves(&self, layer: usize, id: StateId, out: &mut Vec<Leaf>) {
-        let Some(m) = self.motion(layer, id) else { return };
+        self.with_leaves(layer, id, |m| out.extend_from_slice(&m.leaves));
+    }
+
+    /// Calls `f` with a state's leaves as remembered, walking its motion again only when what the walk reads changed;
+    /// nothing for a state without a motion.
+    pub(crate) fn with_leaves<R>(&self, layer: usize, id: StateId, f: impl FnOnce(&mut LeafMemo) -> R) -> Option<R> {
+        let m = self.motion(layer, id)?;
         let mirror = self.state_mirrors(layer, id);
-        let get = |n: &str| self.get(n);
-        leaves(&m, &get, Leaf { clip: 0, weight: 1.0, time_scale: 1.0, cycle_offset: 0.0, direct: false, id: 0, mirror, gate: 1.0, branch: 0 }, out);
+        let mut memo = self.leaf_memo.borrow_mut();
+        let entry = memo.entry((layer, id)).or_insert_with(|| {
+            let mut names = Vec::new();
+            motion_parameters(m, &mut names);
+            let mut reads: Vec<usize> = names.iter().filter_map(|n| self.index.get(*n).copied()).collect();
+            reads.sort_unstable();
+            reads.dedup();
+            LeafMemo { walked: 0, reads, key: vec![u32::MAX; 1], leaves: Vec::new(), duration: None, uncovered: None }
+        });
+        let fresh = entry.key.len() == entry.reads.len() + 1
+            && entry.key[0] == mirror as u32
+            && entry.reads.iter().zip(&entry.key[1..]).all(|(&i, &k)| self.params[i].value.to_bits() == k);
+        if !fresh {
+            entry.key.clear();
+            entry.key.push(mirror as u32);
+            entry.key.extend(entry.reads.iter().map(|&i| self.params[i].value.to_bits()));
+            entry.leaves.clear();
+            entry.duration = None;
+            entry.walked = self.walks.get() + 1;
+            self.walks.set(entry.walked);
+            entry.uncovered = None;
+            let get = |n: &str| self.get(n);
+            leaves(m, &get, Leaf { clip: 0, weight: 1.0, time_scale: 1.0, cycle_offset: 0.0, direct: false, id: 0, mirror, gate: 1.0, branch: 0 }, &mut entry.leaves);
+        }
+        Some(f(entry))
+    }
+
+    /// The pose sampled under `key`: the last one sampled under the same key, else `anew`'s.
+    pub(crate) fn pose_memo(&self, at: (usize, StateId, bool, bool), key: Vec<u32>, anew: impl FnOnce() -> super::Pose) -> std::rc::Rc<super::Pose> {
+        if let Some((k, pose)) = self.pose_memo.borrow().get(&at) {
+            if *k == key {
+                return pose.clone();
+            }
+        }
+        let anew = anew();
+        let mut memo = self.pose_memo.borrow_mut();
+        // A resample that gives what the last one gave keeps its identity, so a layer memo over it still holds.
+        let pose = match memo.get(&at) {
+            Some((_, old)) if old.bits_eq(&anew) => old.clone(),
+            _ => std::rc::Rc::new(anew),
+        };
+        memo.insert(at, (key, pose.clone()));
+        pose
+    }
+
+    /// Which walk of a state's leaves is current, walking again if what it reads changed; none without a motion.
+    pub(crate) fn leaves_walked(&self, layer: usize, id: StateId) -> Option<u64> {
+        self.with_leaves(layer, id, |m| m.walked)
+    }
+
+    /// The clips a state's motion plays, ordered once by `order`.
+    pub(crate) fn state_clips(&self, layer: usize, id: StateId, order: impl FnOnce(&mut Vec<u32>)) -> std::rc::Rc<Vec<u32>> {
+        self.state_clips
+            .borrow_mut()
+            .entry((layer, id))
+            .or_insert_with(|| {
+                let mut ids = Vec::new();
+                if let Some(m) = self.motion(layer, id) {
+                    clip_ids(m, &mut ids);
+                }
+                order(&mut ids);
+                std::rc::Rc::new(ids)
+            })
+            .clone()
+    }
+
+    /// Drops every remembered pose, which the defaults they were sampled with no longer give.
+    pub(crate) fn forget_poses(&mut self) {
+        self.pose_memo.get_mut().clear();
+        self.layer_memo.get_mut().iter_mut().for_each(|m| *m = None);
+        self.additive_memo.get_mut().iter_mut().for_each(|m| *m = None);
     }
 
     pub fn state_mirrors(&self, layer: usize, id: StateId) -> bool {
@@ -315,10 +429,12 @@ impl ControllerRt {
 
     /// Seconds of the state's motion at speed 1.
     pub fn duration(&self, layer: usize, id: StateId, clips: &[CompiledClip]) -> f32 {
-        let mut ls = Vec::new();
-        self.state_leaves(layer, id, &mut ls);
+        self.with_leaves(layer, id, |m| *m.duration.get_or_insert_with(|| Self::leaves_duration(&m.leaves, clips))).unwrap_or_else(|| Self::leaves_duration(&[], clips))
+    }
+
+    fn leaves_duration(ls: &[Leaf], clips: &[CompiledClip]) -> f32 {
         let mut d = 0.0;
-        for l in &ls {
+        for l in ls {
             if l.time_scale != 0.0 {
                 d += l.weight * clips[l.clip as usize].length / l.time_scale.abs();
             }
@@ -523,19 +639,14 @@ impl ControllerRt {
         self.try_start(li, prev, clips, entered);
     }
 
-    fn candidates_from(&self, li: usize, state: StateId) -> Vec<(Owner, Transition)> {
+    fn candidates_from(&self, li: usize, state: StateId) -> Vec<(Owner, &Transition)> {
         let f = self.layers[li].flat.as_ref().unwrap();
-        let mut out = Vec::new();
-        let s = &f.states[&state];
-        for (i, t) in pick(&s.transitions) {
-            out.push((Owner::State(state, i), t.clone()));
-        }
-        out
+        pick(&f.states[&state].transitions).into_iter().map(|(i, t)| (Owner::State(state, i), t)).collect()
     }
 
-    fn any_candidates(&self, li: usize) -> Vec<(Owner, Transition)> {
+    fn any_candidates(&self, li: usize) -> Vec<(Owner, &Transition)> {
         let f = self.layers[li].flat.as_ref().unwrap();
-        pick(&f.any).into_iter().map(|(i, t)| (Owner::Any(i), t.clone())).collect()
+        pick(&f.any).into_iter().map(|(i, t)| (Owner::Any(i), t)).collect()
     }
 
     /// Whether a transition fires now, given the state's normalized time before and after this update; returns
@@ -571,16 +682,18 @@ impl ControllerRt {
         let rate = self.rate(li, cur.state, clips);
         let mut cands = self.any_candidates(li);
         cands.extend(self.candidates_from(li, cur.state));
-        for (owner, t) in cands {
-            let Some(spent) = self.fires(&t, prev, cur.time, rate) else { continue };
+        let fired = cands.into_iter().find_map(|(owner, t)| {
+            let spent = self.fires(t, prev, cur.time, rate)?;
             let flat = self.layers[li].flat.as_ref().unwrap();
             let machine = *flat.paths[&cur.state].last().unwrap();
-            let Some(dest) = self.resolve(flat, &t.destination, machine) else { continue };
+            let dest = self.resolve(flat, &t.destination, machine)?;
             if matches!(owner, Owner::Any(_)) && !t.can_transition_to_self && dest == cur.state {
-                continue;
+                return None;
             }
+            Some((owner, t.clone(), dest, spent))
+        });
+        if let Some((owner, t, dest, spent)) = fired {
             self.start(li, owner, &t, From::State(cur.clone()), cur.state, dest, spent, clips, entered);
-            return;
         }
     }
 
@@ -664,21 +777,19 @@ impl ControllerRt {
                 cands.extend(source_list());
             }
         }
-        for (owner, t) in cands {
-            if t.mute || (t.exit_time.is_none() && t.conditions.is_empty()) || !self.all_hold(&t.conditions) {
-                continue;
-            }
-            if t.exit_time.is_some() {
-                continue;
+        let fired = cands.into_iter().find_map(|(owner, t)| {
+            if t.mute || (t.exit_time.is_none() && t.conditions.is_empty()) || !self.all_hold(&t.conditions) || t.exit_time.is_some() {
+                return None;
             }
             let flat = self.layers[li].flat.as_ref().unwrap();
             let machine = *flat.paths[&dst].last().unwrap();
-            let Some(dest) = self.resolve(flat, &t.destination, machine) else { continue };
-            let pose = frozen(self, li);
-            self.start(li, owner, &t, From::Frozen(pose), src, dest, 0.0, clips, entered);
-            return true;
-        }
-        false
+            let dest = self.resolve(flat, &t.destination, machine)?;
+            Some((owner, t.clone(), dest))
+        });
+        let Some((owner, t, dest)) = fired else { return false };
+        let pose = frozen(self, li);
+        self.start(li, owner, &t, From::Frozen(pose), src, dest, 0.0, clips, entered);
+        true
     }
 }
 
@@ -714,21 +825,46 @@ fn collect_motions(m: &StateMachine, out: &mut Vec<Motion>) {
     }
 }
 
-pub fn clip_ids(m: &Motion, out: &mut Vec<u32>) {
-    match m {
-        Motion::Clip(c) => out.push(c.0),
-        Motion::BlendTree(t) => {
-            use crate::model::BlendAlgorithm::*;
-            let kids: Vec<&Option<Motion>> = match &t.algorithm {
-                Simple1D { children, .. } => children.iter().map(|c| &c.motion).collect(),
-                SimpleDirectional2D { children, .. }
-                | FreeformDirectional2D { children, .. }
-                | FreeformCartesian2D { children, .. } => children.iter().map(|c| &c.motion).collect(),
-                Direct { children, .. } => children.iter().map(|c| &c.motion).collect(),
-            };
-            for k in kids.into_iter().flatten() {
-                clip_ids(k, out);
-            }
+/// The parameters a motion's blend trees read.
+fn motion_parameters<'a>(m: &'a Motion, out: &mut Vec<&'a str>) {
+    use crate::model::BlendAlgorithm::*;
+    let Motion::BlendTree(t) = m else { return };
+    let kids: Vec<&Option<Motion>> = match &t.algorithm {
+        Simple1D { blend_parameter, children } => {
+            out.push(blend_parameter);
+            children.iter().map(|c| &c.motion).collect()
         }
+        SimpleDirectional2D { blend_parameter, blend_parameter_y, children }
+        | FreeformDirectional2D { blend_parameter, blend_parameter_y, children }
+        | FreeformCartesian2D { blend_parameter, blend_parameter_y, children } => {
+            out.extend([blend_parameter.as_str(), blend_parameter_y]);
+            children.iter().map(|c| &c.motion).collect()
+        }
+        Direct { children, .. } => {
+            out.extend(children.iter().map(|c| c.direct_blend_parameter.as_str()));
+            children.iter().map(|c| &c.motion).collect()
+        }
+    };
+    for k in kids.into_iter().flatten() {
+        motion_parameters(k, out);
+    }
+}
+
+pub fn clip_ids(m: &Motion, out: &mut Vec<u32>) {
+    each_clip(m, &mut |c| out.push(c));
+}
+
+/// Calls `f` with each clip a motion plays, in order.
+pub fn each_clip(m: &Motion, f: &mut impl FnMut(u32)) {
+    use crate::model::BlendAlgorithm::*;
+    match m {
+        Motion::Clip(c) => f(c.0),
+        Motion::BlendTree(t) => match &t.algorithm {
+            Simple1D { children, .. } => children.iter().filter_map(|c| c.motion.as_ref()).for_each(|k| each_clip(k, f)),
+            SimpleDirectional2D { children, .. } | FreeformDirectional2D { children, .. } | FreeformCartesian2D { children, .. } => {
+                children.iter().filter_map(|c| c.motion.as_ref()).for_each(|k| each_clip(k, f))
+            }
+            Direct { children, .. } => children.iter().filter_map(|c| c.motion.as_ref()).for_each(|k| each_clip(k, f)),
+        },
     }
 }

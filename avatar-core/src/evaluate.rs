@@ -82,6 +82,8 @@ pub enum Field {
 
 pub struct Evaluator {
     nodes: Nodes,
+    /// Every node, each after its parent.
+    order: Vec<usize>,
     animator: Animator,
     constraints: Constraints,
     physbones: PhysBones,
@@ -152,6 +154,7 @@ impl Evaluator {
                 active: vec![true; count],
                 ..Output::default()
             },
+            order: parents_first(&nodes.parent),
             nodes,
             animator,
         };
@@ -206,7 +209,7 @@ impl Evaluator {
         e.transforms = transforms.into_iter().enumerate().filter_map(|(n, t)| t.map(|t| (n, t))).collect();
         e.output.active.clone_from(&e.authored_active);
         e.output.renderers.clone_from(&e.authored_renderers);
-        e.output.space = space(&e.nodes.parent, &e.output.locals, &[]);
+        e.output.space = space(&e.nodes.parent, &e.order, &e.output.locals, &[]);
         e.write_bound();
         Ok(e)
     }
@@ -408,7 +411,7 @@ impl Evaluator {
         let before = locals.clone();
         self.constraints.solve_before_physbones(&mut Scene { root: rigid, locals: &mut locals, active: &active });
         let moved: Vec<bool> = before.iter().zip(&locals).map(|(a, b)| a != b).collect();
-        let nodes = space(parent, &locals, &unmoved(parent, &posed, &moved));
+        let nodes = space(parent, &self.order, &locals, &unmoved(parent, &posed, &moved));
         let frame = Frame { root: input.root, nodes, locals: locals.clone(), active: active.clone(), enabled: enabled.to_vec(), hands: input.hands.to_vec() };
         self.root = input.root;
         self.physbones.advance(input.dt, &frame);
@@ -421,7 +424,7 @@ impl Evaluator {
         place(parent, &mut locals, input.held);
         self.constraints.solve_after_physbones(&mut Scene { root: rigid, locals: &mut locals, active: &active });
         place(parent, &mut locals, input.held);
-        let world: Vec<Transform> = worlds(parent, &rigid, &locals);
+        let world: Vec<Transform> = worlds(parent, &self.order, &rigid, &locals);
         let local = self.animator.builtin("IsLocal").is_none_or(|v| v != 0.0);
         self.contacts.advance(input.dt, &world, &active, input.senders, local);
         for (c, names) in self.physbone_parameters.iter().enumerate() {
@@ -442,17 +445,26 @@ impl Evaluator {
         for (n, v) in received {
             self.animator.set(n, v);
         }
-        self.output.space = space(parent, &locals, &[]);
+        self.output.space = space(parent, &self.order, &locals, &[]);
         self.output.locals = locals;
         self.output.active = active;
     }
 
     fn write_bound(&mut self) {
         let values = self.animator.values();
-        self.output.blendshapes = self.blendshapes.iter().map(|(i, n, s)| (*n, s.clone(), values[*i])).collect();
-        self.output.materials = self.materials.iter().map(|(i, n, p)| (*n, p.clone(), values[*i])).collect();
-        self.output.particles = self.particles.iter().map(|(i, n, p)| (*n, p.clone(), values[*i])).collect();
+        refill(&mut self.output.blendshapes, &self.blendshapes, values);
+        refill(&mut self.output.materials, &self.materials, values);
+        refill(&mut self.output.particles, &self.particles, values);
         self.output.slots = self.slots.iter().filter(|(i, ..)| values[*i] >= 0.0).map(|(i, n, s)| (*n, *s, values[*i] as u32)).collect();
+    }
+}
+
+/// Writes each bound value into `out`, keeping the names already there when they are the bound ones.
+fn refill(out: &mut Vec<(u32, String, f32)>, bound: &[(usize, u32, String)], values: &[f32]) {
+    if out.len() == bound.len() && out.iter().zip(bound).all(|(o, b)| o.0 == b.1 && o.1 == b.2) {
+        out.iter_mut().zip(bound).for_each(|(o, b)| o.2 = values[b.0]);
+    } else {
+        *out = bound.iter().map(|(i, n, s)| (*n, s.clone(), values[*i])).collect();
     }
 }
 
@@ -506,43 +518,46 @@ fn unmoved(parent: &[Option<usize>], posed: &[Option<Transform>], moved: &[bool]
 }
 
 /// Every node's pose in the avatar's root space.
-fn space(parent: &[Option<usize>], locals: &[Transform], posed: &[Option<Transform>]) -> Vec<Transform> {
-    let mut out: Vec<Option<Transform>> = vec![None; locals.len()];
-    for n in 0..locals.len() {
-        fill(parent, locals, posed, n, &mut out);
+fn space(parent: &[Option<usize>], order: &[usize], locals: &[Transform], posed: &[Option<Transform>]) -> Vec<Transform> {
+    let mut out = vec![Transform::IDENTITY; locals.len()];
+    for &n in order {
+        out[n] = match (posed.get(n).copied().flatten(), parent[n]) {
+            (Some(t), _) => t,
+            (None, Some(p)) => out[p].mul(&locals[n]),
+            (None, None) => Transform { translation: Vec3::ZERO, rotation: Quat::IDENTITY, scale: locals[n].scale },
+        };
     }
-    out.into_iter().map(Option::unwrap).collect()
-}
-
-fn fill(parent: &[Option<usize>], locals: &[Transform], posed: &[Option<Transform>], n: usize, out: &mut [Option<Transform>]) -> Transform {
-    if let Some(t) = out[n] {
-        return t;
-    }
-    let t = match (posed.get(n).copied().flatten(), parent[n]) {
-        (Some(t), _) => t,
-        (None, Some(p)) => fill(parent, locals, posed, p, out).mul(&locals[n]),
-        (None, None) => Transform { translation: Vec3::ZERO, rotation: Quat::IDENTITY, scale: locals[n].scale },
-    };
-    out[n] = Some(t);
-    t
+    out
 }
 
 /// Every node's pose in the world, from the avatar root's.
-fn worlds(parent: &[Option<usize>], root: &Transform, locals: &[Transform]) -> Vec<Transform> {
-    let mut out: Vec<Option<Transform>> = vec![None; locals.len()];
-    fn at(parent: &[Option<usize>], root: &Transform, locals: &[Transform], n: usize, out: &mut [Option<Transform>]) -> Transform {
-        if let Some(t) = out[n] {
-            return t;
-        }
-        let t = match parent[n] {
-            Some(p) => at(parent, root, locals, p, out).mul(&locals[n]),
+fn worlds(parent: &[Option<usize>], order: &[usize], root: &Transform, locals: &[Transform]) -> Vec<Transform> {
+    let mut out = vec![Transform::IDENTITY; locals.len()];
+    for &n in order {
+        out[n] = match parent[n] {
+            Some(p) => out[p].mul(&locals[n]),
             None => Transform { scale: locals[n].scale, ..*root },
         };
-        out[n] = Some(t);
-        t
     }
-    for n in 0..locals.len() {
-        at(parent, root, locals, n, &mut out);
+    out
+}
+
+/// Every node, each after its parent.
+fn parents_first(parent: &[Option<usize>]) -> Vec<usize> {
+    let mut order = Vec::with_capacity(parent.len());
+    let mut placed = vec![false; parent.len()];
+    for start in 0..parent.len() {
+        if placed[start] {
+            continue;
+        }
+        let mut path = vec![start];
+        while let Some(p) = parent[*path.last().unwrap()].filter(|&p| !placed[p]) {
+            path.push(p);
+        }
+        for &n in path.iter().rev() {
+            placed[n] = true;
+            order.push(n);
+        }
     }
-    out.into_iter().map(Option::unwrap).collect()
+    order
 }
