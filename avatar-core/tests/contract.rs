@@ -93,6 +93,14 @@ fn unity_export_writes_textures_at_their_import_size() {
 }
 
 #[test]
+fn image_size_of_a_malformed_view_is_none() {
+    let mut avatar = read(&std::fs::read(path("fixtures/unity-synthetic.glb")).unwrap()).unwrap();
+    let view = avatar.gltf["images"][0]["bufferView"].as_u64().unwrap() as usize;
+    avatar.gltf.get_mut("bufferViews").unwrap()[view]["byteOffset"] = u64::MAX.into();
+    assert_eq!(avatar.image_size(0), None);
+}
+
+#[test]
 fn unknown_fields_are_refused() {
     let mut avatar = fixture::avatar();
     avatar.model.source.importer = "x".repeat(4);

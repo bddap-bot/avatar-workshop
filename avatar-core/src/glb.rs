@@ -32,7 +32,7 @@ impl Avatar {
         let view = &self.gltf.get("images")?[image]["bufferView"];
         let view = &self.gltf.get("bufferViews")?[view.as_u64()? as usize];
         let start = view["byteOffset"].as_u64().unwrap_or(0) as usize;
-        let b = self.bin.get(start..start + view["byteLength"].as_u64()? as usize)?;
+        let b = self.bin.get(start..start.checked_add(view["byteLength"].as_u64()? as usize)?)?;
         let be = |at: usize, n: usize| b.get(at..at + n).map(|s| s.iter().fold(0u32, |a, &x| a << 8 | x as u32));
         if b.starts_with(b"\x89PNG\r\n\x1a\n") {
             return Some([be(16, 4)?, be(20, 4)?]);
