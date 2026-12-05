@@ -47,6 +47,11 @@ material slot unlit in a colour naming its index into `OUT_DIR/id` with the mode
 extension built (`avatar-godot/install.sh`), Godot 4.6 (`GODOT`, default `godot4`) and Vulkan; a software driver
 (`VK_ICD_FILENAMES` naming lavapipe) draws the same images on any host.
 
+Before drawing, `godot.gd` draws white at alpha 0.5 over black and reads it back: an engine whose scene buffer mixes
+square roots reads sRGB 137 where linear light reads 188, and the script prints which it found and sets
+`avatar_workshop/rendering/square_root_scene_buffer` to match, so blended materials are drawn as a project on that
+engine draws them.
+
 `compare.py REFERENCE_ROOT OUT_ROOT DEST` scores every avatar with both: per view the silhouette's intersection over
 union and the mean CIELAB distance (CIE76) over the pixels both cover and over those only the reference covers, an
 outline's ring; per MToon feature the mean distance over its materials' pixels in the views that show it (the ramp

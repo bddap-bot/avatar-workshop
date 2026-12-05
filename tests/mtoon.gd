@@ -57,6 +57,12 @@ func _init() -> void:
 	check(m.get_shader_parameter("normal_scale") == 2.0, "the normal scale reaches the shader")
 	var cut: ShaderMaterial = MToon.materials([record("0.x", {"_BlendMode": f(1), "_OutlineWidthMode": f(1), "_OutlineWidth": f(1), "_OutlineColorMode": f(0), "_OutlineLightingMix": f(0.5)}, {"renderQueue": 2450})], textures)[0]
 	check(cut.shader.code.contains("#define CUTOUT") and cut.next_pass.get_shader_parameter("outline_lighting_mix") == 0.0, "0.x cut-out by its blend mode; a fixed outline colour mixes in no light")
+	check(not m.shader.code.contains("SQUARE_ROOT_BLEND") and not m.shader.code.contains("blend_premul_alpha"), "blended materials mix in linear light by default")
+	var setting: Variant = ProjectSettings.get_setting(MToon.SQUARE_ROOT_SCENE_BUFFER, false)
+	ProjectSettings.set_setting(MToon.SQUARE_ROOT_SCENE_BUFFER, true)
+	var root_mixed: Array = MToon.materials([v0, record("0.x", {"_BlendMode": f(1)}, {"renderQueue": 2450})], textures)
+	ProjectSettings.set_setting(MToon.SQUARE_ROOT_SCENE_BUFFER, setting)
+	check(root_mixed[0].shader.code.contains("blend_premul_alpha") and root_mixed[0].shader.code.contains("#define SQUARE_ROOT_BLEND") and root_mixed[0].next_pass.shader.code.contains("blend_premul_alpha") and root_mixed[0].next_pass.shader.code.contains("#define SQUARE_ROOT_BLEND") and not root_mixed[1].shader.code.contains("SQUARE_ROOT_BLEND"), "over a square-root scene buffer, blended materials and their outlines fit linear mixing; cut-outs do not blend")
 	check(m.render_priority < both[0].render_priority and m.next_pass.render_priority == m.render_priority + 1 and both[0].render_priority <= 0, "blended materials draw in their queues' order, each outline right after its own material")
 	check(m.next_pass is ShaderMaterial and m.next_pass.shader.code.contains("cull_front") and m.next_pass.shader.code.contains("#define OUTLINE") and not m.next_pass.shader.code.contains("cull_disabled"), "an outline is a front-culled next pass")
 	var again: ShaderMaterial = MToon.materials([v0], textures)[0]

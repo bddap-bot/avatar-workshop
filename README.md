@@ -275,6 +275,15 @@ with the same features share one shader. Global illumination equalization and MT
 shadow receiving and shading grade texture are not applied; scene ambient light reaches the lit colour. Malformed
 values fall back to MToon's defaults. [`vrm-reference/mtoon`](vrm-reference/mtoon) measures it against UniVRM.
 
+UniVRM blends in linear light, as stock Godot's renderers do. An engine patched to store the square root of linear
+light in its scene buffer blends square roots instead, darkening a light blended layer over a dark one and a dark
+layer over a light one (an outline is a blended material's second pass, drawn over the material itself). A project on
+such an engine sets the project setting `avatar_workshop/rendering/square_root_scene_buffer`
+(`MToon.SQUARE_ROOT_SCENE_BUFFER`) to `true` before building materials: each blended material and its outline then
+blend premultiplied, with the alpha and per-channel colour scale of a least-squares line fitting the linear mix over
+stored values 0-1, exact for black layers. The fit takes the material's unlit colour, so it is closest where the
+light leaves a colour about as bright as its albedo.
+
 ## Tests
 
 `godot4 --headless --path . --script tests/core.gd` checks the Godot extension (above) and

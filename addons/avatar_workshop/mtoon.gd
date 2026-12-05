@@ -5,6 +5,8 @@ extends RefCounted
 ## compatibility plugin converts them (LICENSE-three-vrm).
 
 const INCLUDE := "res://addons/avatar_workshop/mtoon.gdshaderinc"
+## A project whose scene buffer stores the square root of linear light sets this, so blended materials mix as UniVRM's.
+const SQUARE_ROOT_SCENE_BUFFER := "avatar_workshop/rendering/square_root_scene_buffer"
 
 static var _shaders := {}
 static var _lock := Mutex.new()
@@ -43,6 +45,9 @@ static func _material_of(record: Dictionary, textures: Array, priority: int) -> 
 	var blended: bool = record.get("blend") is Dictionary
 	if blended:
 		defines.append("BLEND")
+		if ProjectSettings.get_setting(SQUARE_ROOT_SCENE_BUFFER, false):
+			defines.append("SQUARE_ROOT_BLEND")
+			modes.append("blend_premul_alpha")
 		if record.get("depthWrite") is bool and record.depthWrite:
 			modes.append("depth_draw_always")
 	elif _float(p, "_BlendMode" if v0 else "_AlphaMode", 0.0) == 1.0:
