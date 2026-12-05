@@ -19,7 +19,7 @@ static func materials(records: Array, textures: Array) -> Array:
 		if _mtoon(r) and r.get("blend") is Dictionary and not queues.has(_queue(r)):
 			queues.append(_queue(r))
 	queues.sort()
-	return records.map(func(r: Variant) -> Variant: return _material_of(r, textures, 2 * queues.find(_queue(r)) - 2 * queues.size()) if _mtoon(r) else null)
+	return records.map(func(r: Variant) -> Variant: return _material_of(r, textures, maxi(2 * queues.find(_queue(r)) - 2 * queues.size(), -128)) if _mtoon(r) else null)
 
 
 static func _mtoon(r: Variant) -> bool:

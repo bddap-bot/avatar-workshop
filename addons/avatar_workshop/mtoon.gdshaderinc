@@ -32,10 +32,8 @@ uniform sampler2D uv_animation_mask : hint_default_white, filter_linear, repeat_
 uniform vec3 uv_animation_speed = vec3(0.0);
 
 #ifdef V0
-#define WIDTH_CHANNEL r
 #define MASK_CHANNEL r
 #else
-#define WIDTH_CHANNEL g
 #define MASK_CHANNEL b
 #endif
 
@@ -54,7 +52,11 @@ void vertex() {
 #ifdef OUTLINE
 	float width = outline_width;
 #ifdef OUTLINE_TEXTURE
-	width *= textureLod(outline_width_texture, unity_uv(UV), 0.0).WIDTH_CHANNEL;
+#ifdef V0
+	width *= textureLod(outline_width_texture, unity_uv(UV), 0.0).r;
+#else
+	width *= textureLod(outline_width_texture, UV, 0.0).g;
+#endif
 #endif
 #ifdef OUTLINE_SCREEN
 	// UniVRM's clip-space offset: a share of the view's height, kept from growing past a distance.

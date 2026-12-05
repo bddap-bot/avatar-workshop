@@ -30,7 +30,7 @@ def features(m):
     if m.get("shader") != "mtoon":
         return set()
     p = m.get("declared", {})
-    v1 = m.get("version") == "1.0"
+    v1 = m.get("version") != "0.x"
     def f(k, d=0.0):
         v = p.get(k); return v.get("float", d) if isinstance(v, dict) else d
     def c(k):
