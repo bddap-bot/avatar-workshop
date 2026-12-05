@@ -197,6 +197,8 @@ Unity -batchmode -projectPath <project> -executeMethod AvatarWorkshop.Exporter.B
 ```
 
 Without `-awAvatar`, the scene must hold exactly one active avatar.
+Each texture is written at its imported size for the active build target; a PNG or JPEG source is copied
+unchanged only when the import keeps its size.
 `avatar-core/fixtures/unity-synthetic.glb` is the `avatar.glb` of a [reference harness](#reference-harness)
 recording of the fixture, and `cargo test` reads it. `cargo run --example read -- <file.glb>...`, run in `avatar-core/`, reads exports and prints
 their sections and their `unsupported` report. Like every tool here that reads an avatar or its recording, it
@@ -205,7 +207,8 @@ prints numbers and counts by default, and names only with `--names`.
 `unity/check.sh <project> <out> [scene] [avatar]` checks an export against Unity itself. With
 `-awCensus <census.json>` the exporter also writes what Unity holds for the preprocessed avatar, read
 straight from Unity's APIs: every serialized PhysBone field, component counts by kind, renderer slots,
-every vertex stream, menus, controllers and curve bindings. A playable layer left at the default counts and
+every vertex stream, menus, controllers and curve bindings, and each material texture's imported size, which
+the exported image must match. A playable layer left at the default counts and
 exports the SDK's own default controller for it, with the mask imposed on it, as Av3Emulator runs them. The script exports with it, records the wall
 time and peak RSS, and runs `avatar-core`'s `census` example, which prints one line per category and fails
 when a count, a PhysBone field or any vertex value differs, or when a component the model cannot hold is

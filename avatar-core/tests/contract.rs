@@ -82,6 +82,16 @@ fn unity_export_fills_every_section() {
     assert_every_section_filled("fixtures/unity-synthetic.glb", 16);
 }
 
+/// The reference fixture's hat texture has a source twice the size its importer holds (`Fixture.OversizedMaxSize`).
+#[test]
+fn unity_export_writes_textures_at_their_import_size() {
+    let avatar = read(&std::fs::read(path("fixtures/unity-synthetic.glb")).unwrap()).unwrap();
+    let hat = avatar.gltf["materials"].as_array().unwrap().iter().find(|m| m["name"] == "Hat").unwrap();
+    let texture = hat["pbrMetallicRoughness"]["baseColorTexture"]["index"].as_u64().unwrap() as usize;
+    let image = avatar.gltf["textures"][texture]["source"].as_u64().unwrap() as usize;
+    assert_eq!(avatar.image_size(image), Some([32, 32]));
+}
+
 #[test]
 fn unknown_fields_are_refused() {
     let mut avatar = fixture::avatar();

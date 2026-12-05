@@ -278,7 +278,7 @@ namespace AvatarWorkshop.Exporter
             if (importer != null ? !importer.sRGBTexture && importer.textureType != TextureImporterType.NormalMap : !GraphicsFormatUtility.IsSRGBFormat(t.graphicsFormat))
                 Drop("linear (non-sRGB) texture");
             int image;
-            if ((ext == ".png" || ext == ".jpg" || ext == ".jpeg") && File.Exists(path) && AssetDatabase.IsMainAsset(t) && !(importer != null && importer.convertToNormalmap))
+            if ((ext == ".png" || ext == ".jpg" || ext == ".jpeg") && File.Exists(path) && AssetDatabase.IsMainAsset(t) && !(importer != null && importer.convertToNormalmap) && ImportKeepsSize(importer, t))
                 image = gltf.Image(File.ReadAllBytes(path), ext == ".png" ? "image/png" : "image/jpeg", t.name);
             else
                 image = gltf.Image(Encode(t), "image/png", t.name);
@@ -292,6 +292,14 @@ namespace AvatarWorkshop.Exporter
             i = gltf.Textures.Count - 1;
             textureIndex[t] = i;
             return i;
+        }
+
+        // An import that resizes (max size, platform override, power-of-two scaling) is what Unity draws.
+        static bool ImportKeepsSize(TextureImporter importer, Texture2D t)
+        {
+            if (importer == null) return false;
+            importer.GetSourceTextureWidthAndHeight(out int w, out int h);
+            return w == t.width && h == t.height;
         }
 
         // An imported normal map holds x in alpha (or red) and y in green; Unity's UnpackNormal rebuilds z.

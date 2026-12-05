@@ -558,7 +558,7 @@ namespace AvatarWorkshop.Exporter
                         case UnityEngine.Rendering.ShaderPropertyType.Vector: var v = m.GetVector(n); values.Add(n, new object[] { "vector", F(v.x), F(v.y), F(v.z), F(v.w) }); break;
                         case UnityEngine.Rendering.ShaderPropertyType.Texture:
                             var t = m.GetTexture(n); var sc = m.GetTextureScale(n); var of = m.GetTextureOffset(n);
-                            values.Add(n, new object[] { "texture", t == null ? null : t.GetType().Name, F(sc.x), F(sc.y), F(of.x), F(of.y) });
+                            values.Add(n, new object[] { "texture", t == null ? null : t.GetType().Name, F(sc.x), F(sc.y), F(of.x), F(of.y), t == null ? 0 : t.width, t == null ? 0 : t.height });
                             break;
                     }
                 }

@@ -26,6 +26,35 @@ pub struct Avatar {
     pub model: AwAvatar,
 }
 
+impl Avatar {
+    /// A glTF image's width and height, read from its PNG or JPEG header; None for any other or a malformed one.
+    pub fn image_size(&self, image: usize) -> Option<[u32; 2]> {
+        let view = &self.gltf.get("images")?[image]["bufferView"];
+        let view = &self.gltf.get("bufferViews")?[view.as_u64()? as usize];
+        let start = view["byteOffset"].as_u64().unwrap_or(0) as usize;
+        let b = self.bin.get(start..start + view["byteLength"].as_u64()? as usize)?;
+        let be = |at: usize, n: usize| b.get(at..at + n).map(|s| s.iter().fold(0u32, |a, &x| a << 8 | x as u32));
+        if b.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Some([be(16, 4)?, be(20, 4)?]);
+        }
+        if !b.starts_with(&[0xFF, 0xD8]) {
+            return None;
+        }
+        let mut at = 2;
+        while *b.get(at)? == 0xFF {
+            let marker = *b.get(at + 1)?;
+            if marker == 0xFF {
+                at += 1;
+            } else if matches!(marker, 0xC0..=0xCF) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
+                return Some([be(at + 7, 2)?, be(at + 5, 2)?]);
+            } else {
+                at += 2 + be(at + 2, 2)? as usize;
+            }
+        }
+        None
+    }
+}
+
 #[derive(Debug)]
 pub enum Error {
     Header(&'static str),

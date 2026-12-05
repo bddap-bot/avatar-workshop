@@ -143,6 +143,8 @@ namespace AvatarWorkshop.Reference
                 AssetDatabase.CreateAsset(m, $"{Dir}/{n}.mat");
                 mats[n] = m;
             }
+            mats["Hat"].mainTexture = OversizedTexture($"{Dir}/Hat.png");
+            EditorUtility.SetDirty(mats["Hat"]);
 
             var body = BodyMesh(t, root.transform);
             AssetDatabase.CreateAsset(body, $"{Dir}/Body.asset");
@@ -363,6 +365,22 @@ namespace AvatarWorkshop.Reference
             avatar.name = "AWFixtureAvatar";
             AssetDatabase.CreateAsset(avatar, $"{Dir}/Avatar.asset");
             return avatar;
+        }
+
+        public const int OversizedMaxSize = 32;
+
+        // A white source twice its importer's max size: Unity draws it at the max size, and the hat looks the same.
+        static Texture2D OversizedTexture(string path)
+        {
+            var source = new Texture2D(2 * OversizedMaxSize, 2 * OversizedMaxSize, TextureFormat.RGBA32, false);
+            source.SetPixels32(Enumerable.Repeat(new Color32(255, 255, 255, 255), source.width * source.height).ToArray());
+            System.IO.File.WriteAllBytes(path, source.EncodeToPNG());
+            UnityEngine.Object.DestroyImmediate(source);
+            AssetDatabase.ImportAsset(path);
+            var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+            importer.maxTextureSize = OversizedMaxSize;
+            importer.SaveAndReimport();
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
         }
 
         static void Orbs(Transform root, Dictionary<string, Transform> t, Material mat)

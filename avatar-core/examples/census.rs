@@ -1051,6 +1051,15 @@ impl Check<'_> {
             let resolved = serde_json::to_value(&model[i].declared).unwrap();
             for (prop, v) in u["values"].as_object().into_iter().flatten() {
                 let v = arr(v);
+                let texture = resolved.get(prop).or(record.get(prop)).and_then(|m| m["texture"].get("texture")).and_then(Value::as_u64);
+                if let (Some("Texture2D"), Some(texture)) = (v.get(1).and_then(Value::as_str), texture) {
+                    let imported = [v.get(6).and_then(Value::as_u64), v.get(7).and_then(Value::as_u64)];
+                    let image = self.avatar.gltf["textures"][texture as usize]["source"].as_u64();
+                    let written = image.and_then(|i| self.avatar.image_size(i as usize));
+                    if written.map(|[w, h]| [Some(w as u64), Some(h as u64)]) != Some(imported) {
+                        faults.push(format!("material {name}.{prop}: Unity imports it at {imported:?}, the model's image is {written:?}"));
+                    }
+                }
                 for (which, model) in [("saved", record.get(prop)), ("declared", resolved.get(prop))] {
                     let Some(model) = model else { continue };
                     values += 1;
