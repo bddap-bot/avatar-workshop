@@ -1,0 +1,6 @@
+{
+    "name": "AvatarWorkshop.MToonReference.Editor",
+    "references": ["UniGLTF", "UniGLTF.Utils", "VRM", "VRM10", "UniHumanoid"],
+    "includePlatforms": ["Editor"],
+    "autoReferenced": false
+}

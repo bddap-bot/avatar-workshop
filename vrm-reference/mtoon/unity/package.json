@@ -1,0 +1,12 @@
+{
+  "name": "com.avatar-workshop.mtoon-reference",
+  "displayName": "Avatar Workshop MToon reference renders",
+  "version": "0.1.0",
+  "unity": "2022.3",
+  "description": "Renders a VRM as UniVRM draws it, at the cameras and lights vrm-reference/mtoon/views.json names.",
+  "dependencies": {
+    "com.vrmc.gltf": "0.131.4",
+    "com.vrmc.univrm": "0.131.4",
+    "com.vrmc.vrm": "0.131.4"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "space": "avatar space: the core's model space, metres, +Y up, right-handed, the avatar standing at the origin facing +Z; a point (x, y, z) is (-x, y, z) in Unity",
+  "width": 512,
+  "height": 768,
+  "background": [0.5, 0.5, 0.5],
+  "ambient": [0.25, 0.25, 0.25],
+  "light_color": [1, 1, 1],
+  "light_intensity": 1,
+  "fov_vertical": 30,
+  "views": [
+    {"name": "front", "frame": "body", "camera_direction": [0, 0, 1], "light_travels": [-0.35, -0.5, -0.79]},
+    {"name": "side_lit", "frame": "body", "camera_direction": [0, 0, 1], "light_travels": [-0.98, -0.17, -0.1]},
+    {"name": "back_lit", "frame": "body", "camera_direction": [0, 0, 1], "light_travels": [0.2, -0.4, 0.89]},
+    {"name": "three_quarter", "frame": "body", "camera_direction": [0.71, 0, 0.71], "light_travels": [-0.35, -0.5, -0.79]},
+    {"name": "face", "frame": "head", "camera_direction": [0.26, 0, 0.97], "light_travels": [-0.8, -0.3, -0.52]}
+  ],
+  "framing": "body: the camera looks along -camera_direction at the centre of the rest-pose renderers' bounds, at the distance where the bounds' height fills 90% of the image height; head: at the humanoid head bone's position raised 0.08 x avatar height, at the distance where 0.3 x avatar height fills the image height. The renderer writes each view's resolved camera (position, target, up) in avatar space beside its images."
+}
