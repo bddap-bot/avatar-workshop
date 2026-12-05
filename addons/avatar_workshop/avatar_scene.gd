@@ -41,22 +41,16 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 	var textures: Array[Texture2D] = []
 	for t: GLTFTexture in state.get_textures():
 		textures.append(images[t.src_image] if t.src_image >= 0 and t.src_image < images.size() else null)
-	var records: Array = json.get("materials", [])
-	var materials: Array[Material] = state.get_materials()
-	for i in mini(records.size(), materials.size()):
-		var mtoon := MToon.material(records[i], textures) if records[i] is Dictionary else null
-		if mtoon != null:
-			materials[i] = mtoon
 	var scene := PackedScene.new()
 	err = scene.pack(root)
 	root.free()
 	if err != OK:
 		return {"error": "pack: %s" % error_string(err)}
-	return {"scene": scene, "model": model, "json": json, "skeletons": skeletons, "bones": bones, "nodes": nodes, "renderers": renderers, "materials": materials, "textures": textures}
+	return {"scene": scene, "model": model, "json": json, "skeletons": skeletons, "bones": bones, "nodes": nodes, "renderers": renderers, "materials": state.get_materials(), "textures": textures}
 
 
-## A new instance of a packed scene with its own evaluator bound to it and its own materials: `{root, evaluator}`, or
-## `{error}`. Safe off the main thread; the root is outside the tree.
+## A new instance of a packed scene with its own evaluator bound to it and its own materials, each MToon record's drawn
+## by `mtoon.gd`: `{root, evaluator}`, or `{error}`. Safe off the main thread; the root is outside the tree.
 static func instance(packed: Dictionary) -> Dictionary:
 	var evaluator: Variant = AvatarEvaluator.create(packed.model)
 	if evaluator is String:
@@ -72,7 +66,9 @@ static func instance(packed: Dictionary) -> Dictionary:
 		placed.append(root.get_node_or_null(packed.nodes[i]) if not (packed.nodes[i] as NodePath).is_empty() else null)
 	var renderers: Array = (packed.renderers as Array).map(func(p: NodePath) -> Variant: return root.get_node_or_null(p) if not p.is_empty() else null)
 	var materials: Array[Material] = []
-	materials.assign((packed.materials as Array).map(func(m: Material) -> Material: return MToon.copy(m) if m.has_meta(&"mtoon") else m.duplicate()))
+	var mtoon := MToon.materials(packed.json.get("materials", []), packed.textures)
+	for i in (packed.materials as Array).size():
+		materials.append(mtoon[i] if i < mtoon.size() and mtoon[i] != null else (packed.materials[i] as Material).duplicate())
 	evaluator.bind(held, bones, placed, renderers, materials)
 	return {"root": root, "evaluator": evaluator}
 

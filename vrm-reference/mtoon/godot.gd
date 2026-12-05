@@ -7,7 +7,7 @@ extends SceneTree
 
 const AvatarScene = preload("res://addons/avatar_workshop/avatar_scene.gd")
 
-const CODE := "shader_type spatial;\nrender_mode unshaded, %s;\nuniform vec4 code : source_color;\nuniform sampler2D tex : hint_default_white;\nuniform vec4 st = vec4(1.0, 1.0, 0.0, 0.0);\nuniform float cutoff = -1.0;\nuniform float alpha = 1.0;\nvoid fragment() {\n\tALBEDO = code.rgb;\n\tif (texture(tex, UV * st.xy + st.zw).a * alpha < cutoff) discard;\n}\n"
+const SLOT := "shader_type spatial;\nrender_mode unshaded, %s;\nuniform vec4 code : source_color;\nuniform sampler2D tex : hint_default_white;\nuniform vec4 st = vec4(1.0, 1.0, 0.0, 0.0);\nuniform float cutoff = -1.0;\nuniform float alpha = 1.0;\nvoid fragment() {\n\tALBEDO = code.rgb;\n\tvec2 uv = vec2(UV.x, 1.0 - UV.y) * st.xy + st.zw;\n\tif (texture(tex, vec2(uv.x, 1.0 - uv.y)).a * alpha < cutoff) discard;\n}\n"
 
 
 func _init() -> void:
@@ -28,10 +28,12 @@ func _run(args: Array) -> void:
 	var out: String = args[1]
 	DirAccess.make_dir_recursive_absolute(out)
 	if args.size() > 3 and args[3] == "id":
-		packed.materials = _codes(packed)
+		packed.materials = _slots(packed)
 		var f := FileAccess.open(out.path_join("materials.json"), FileAccess.WRITE)
 		f.store_string(JSON.stringify(packed.json.get("materials", [])))
 		f.close()
+		packed.json = packed.json.duplicate()
+		packed.json.erase("materials")
 	var instance := AvatarScene.instance(packed)
 	root.add_child(instance.root)
 	instance.evaluator.evaluate(1.0 / 60.0, Transform3D.IDENTITY, [])
@@ -76,7 +78,7 @@ static func _vec(a: Array) -> Vector3:
 
 
 ## Each slot's flat colour: red and green its index, blue 200; a blended or cut-out slot keeps its holes.
-static func _codes(packed: Dictionary) -> Array[Material]:
+static func _slots(packed: Dictionary) -> Array[Material]:
 	var records: Array = packed.json.get("materials", [])
 	var shaders := {}
 	var out: Array[Material] = []
@@ -85,16 +87,17 @@ static func _codes(packed: Dictionary) -> Array[Material]:
 		var cull := "cull_disabled" if r.get("cull") == "off" else "cull_back"
 		if not shaders.has(cull):
 			shaders[cull] = Shader.new()
-			shaders[cull].code = CODE % cull
+			shaders[cull].code = SLOT % cull
 		var m := ShaderMaterial.new()
 		m.shader = shaders[cull]
 		m.set_shader_parameter("code", Color8(8 + 16 * (i % 16), 8 + 16 * (i / 16), 200))
-		var p: Dictionary = r.get("properties", {})
-		var cutoff := 0.02 if r.get("blend") is Dictionary else float(p.get("_Cutoff", {}).get("float", 0.5)) if p.get("_AlphaMode", p.get("_BlendMode", {})).get("float", 0.0) == 1.0 else -1.0
+		var p: Dictionary = r.get("declared", {})
+		var mode: Dictionary = p.get("_BlendMode" if r.get("version") == "0.x" else "_AlphaMode", {})
+		var cutoff := 0.02 if r.get("blend") is Dictionary else float(p.get("_Cutoff", {}).get("float", 0.5)) if mode.get("float", 0.0) == 1.0 else -1.0
 		var t: Variant = p.get("_MainTex", {}).get("texture")
 		if cutoff > 0.0 and t is Dictionary and t.get("texture") != null:
 			m.set_shader_parameter("tex", packed.textures[int(t.texture)])
-			m.set_shader_parameter("st", Vector4(t.tiling[0], t.tiling[1], t.offset[0], 1.0 - t.offset[1] - t.tiling[1]))
+			m.set_shader_parameter("st", Vector4(t.tiling[0], t.tiling[1], t.offset[0], t.offset[1]))
 			m.set_shader_parameter("cutoff", cutoff)
 			m.set_shader_parameter("alpha", float(p.get("_Color", {"color": [1, 1, 1, 1]}).color[3]))
 		out.append(m)

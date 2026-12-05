@@ -166,7 +166,8 @@ fn gltf_material(doc: &mut Doc, m: &Value) -> Result<Material, Error> {
     Ok(record(ShaderFamily::Standard, "Standard", None, p.clone(), p, vec![], state))
 }
 
-/// VRM 1.0's MToon, every property of `VRMC_materials_mtoon` and the glTF material it extends, defaults filled.
+/// VRM 1.0's MToon, every property of `VRMC_materials_mtoon` and the glTF material it extends, defaults filled. UV
+/// animation is in Unity's UV space, its V flipped, and rotates in turns per second.
 fn mtoon10(doc: &mut Doc, m: &Value, x: &Value) -> Result<Material, Error> {
     let offset = x.get("renderQueueOffsetNumber").and_then(Value::as_i64).unwrap_or(0) as i32;
     let z_write = x.get("transparentWithZWrite").and_then(Value::as_bool) == Some(true);
@@ -219,8 +220,8 @@ fn mtoon10(doc: &mut Doc, m: &Value, x: &Value) -> Result<Material, Error> {
     p.insert("_OutlineLightingMix".into(), f("outlineLightingMixFactor", 1.0));
     p.insert("_UvAnimMaskTex".into(), doc.texture(x.get("uvAnimationMaskTexture"))?);
     p.insert("_UvAnimScrollXSpeed".into(), f("uvAnimationScrollXSpeedFactor", 0.0));
-    p.insert("_UvAnimScrollYSpeed".into(), f("uvAnimationScrollYSpeedFactor", 0.0));
-    p.insert("_UvAnimRotationSpeed".into(), f("uvAnimationRotationSpeedFactor", 0.0));
+    p.insert("_UvAnimScrollYSpeed".into(), float(-number(x.get("uvAnimationScrollYSpeedFactor"), 0.0)));
+    p.insert("_UvAnimRotationSpeed".into(), float(number(x.get("uvAnimationRotationSpeedFactor"), 0.0) / core::f32::consts::TAU));
     Ok(record(ShaderFamily::Mtoon, "VRM10/MToon10", Some("1.0"), p.clone(), p, vec![], state))
 }
 

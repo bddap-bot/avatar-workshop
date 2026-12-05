@@ -161,7 +161,15 @@ fn every_mtoon_property_survives() {
                 let got = record.properties.get(property).unwrap_or_else(|| panic!("{name} material {i}: no {property}"));
                 checked += 1;
                 match (value, got) {
-                    (Value::Number(n), MaterialProperty::Float(f)) => assert_eq!(*f, n.as_f64().unwrap() as f32, "{name} {i} {key}"),
+                    (Value::Number(n), MaterialProperty::Float(f)) => {
+                        let n = n.as_f64().unwrap() as f32;
+                        let unity = match key.as_str() {
+                            "uvAnimationScrollYSpeedFactor" => -n,
+                            "uvAnimationRotationSpeedFactor" => n / std::f32::consts::TAU,
+                            _ => n,
+                        };
+                        assert_eq!(*f, unity, "{name} {i} {key}")
+                    }
                     (Value::Bool(b), MaterialProperty::Float(f)) => assert_eq!(*f, *b as u8 as f32, "{name} {i} {key}"),
                     (Value::String(_), MaterialProperty::Float(_)) => {}
                     (Value::Array(a), MaterialProperty::Color(c)) => {

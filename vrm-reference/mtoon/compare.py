@@ -27,21 +27,21 @@ def ids(img):
     return np.where(ok, i, -1)
 
 def features(m):
-    p = m.get("properties", {})
+    if m.get("shader") != "mtoon":
+        return set()
+    p = m.get("declared", {})
+    v1 = m.get("version") == "1.0"
     def f(k, d=0.0):
         v = p.get(k); return v.get("float", d) if isinstance(v, dict) else d
     def c(k):
         v = p.get(k); return v.get("color", [0, 0, 0, 1]) if isinstance(v, dict) else [0, 0, 0, 1]
     def t(k):
-        v = p.get(k); return isinstance(v, dict) and "texture" in v and v["texture"].get("texture") is not None
-    if m.get("shader") != "mtoon":
-        return set()
-    v1 = m.get("shaderName") == "VRM10/MToon10"
+        v = p.get(k); return isinstance(v, dict) and v.get("texture", {}).get("texture") is not None
     out = {"lit/shade colour", "ramp (toony, shift)"}
     if t("_BumpMap"): out.add("normal map")
     if max(c("_EmissionColor")[:3]) > 0: out.add("emission")
     if m.get("blend") is not None: out.add("alpha blend")
-    elif m.get("renderQueue") == 2450 or (not v1 and "_ALPHATEST_ON" in m.get("keywords", [])): out.add("alpha cutout")
+    elif f("_AlphaMode" if v1 else "_BlendMode") == 1: out.add("alpha cutout")
     if m.get("cull") == "off": out.add("cull off")
     if f("_OutlineWidthMode") > 0 and f("_OutlineWidth") > 0: out.add("outline world" if f("_OutlineWidthMode") == 1 else "outline screen")
     if max(c("_RimColor")[:3]) > 0: out.add("parametric rim")

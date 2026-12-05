@@ -1,5 +1,6 @@
 uniform vec4 base_color = vec4(1.0);
 uniform sampler2D base_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
+// Unity's tiling (xy) and offset (zw) of the base texture.
 uniform vec4 uv_transform = vec4(1.0, 1.0, 0.0, 0.0);
 uniform float alpha_cutoff = 0.5;
 uniform vec3 shade_color = vec3(0.0);
@@ -27,8 +28,22 @@ uniform float outline_screen_max_distance = 0.0;
 uniform float outline_screen_fade = 2.0;
 uniform sampler2D outline_width_texture : hint_default_white, filter_linear, repeat_enable;
 uniform sampler2D uv_animation_mask : hint_default_white, filter_linear, repeat_enable;
-// Scroll x and y in UV per second, rotation in radians per second.
+// Scroll x and y in Unity's UV space per second, rotation in turns per second.
 uniform vec3 uv_animation_speed = vec3(0.0);
+
+#ifdef V0
+#define WIDTH_CHANNEL r
+#define MASK_CHANNEL r
+#else
+#define WIDTH_CHANNEL g
+#define MASK_CHANNEL b
+#endif
+
+// A mesh UV through the base texture's Unity tiling and offset, back in Godot's space.
+vec2 unity_uv(vec2 uv) {
+	vec2 st = vec2(uv.x, 1.0 - uv.y) * uv_transform.xy + uv_transform.zw;
+	return vec2(st.x, 1.0 - st.y);
+}
 
 varying vec3 shade;
 varying float shift;
@@ -39,7 +54,7 @@ void vertex() {
 #ifdef OUTLINE
 	float width = outline_width;
 #ifdef OUTLINE_TEXTURE
-	width *= textureLod(outline_width_texture, UV * uv_transform.xy + uv_transform.zw, 0.0).g;
+	width *= textureLod(outline_width_texture, unity_uv(UV), 0.0).WIDTH_CHANNEL;
 #endif
 #ifdef OUTLINE_SCREEN
 	// UniVRM's clip-space offset: a share of the view's height, kept from growing past a distance.
@@ -58,14 +73,14 @@ void vertex() {
 }
 
 void fragment() {
-	vec2 uv = UV;
+	vec2 st = vec2(UV.x, 1.0 - UV.y) * uv_transform.xy + uv_transform.zw;
 #ifdef UV_ANIMATION
-	float mask = texture(uv_animation_mask, uv).b;
-	float turn = uv_animation_speed.z * TIME * mask;
-	uv = mat2(vec2(cos(turn), -sin(turn)), vec2(sin(turn), cos(turn))) * (uv - 0.5) + 0.5;
-	uv += uv_animation_speed.xy * TIME * mask;
+	float time = TIME * texture(uv_animation_mask, vec2(st.x, 1.0 - st.y)).MASK_CHANNEL;
+	st += uv_animation_speed.xy * time;
+	float turn = 6.28318530718 * fract(uv_animation_speed.z * time);
+	st = mat2(vec2(cos(turn), sin(turn)), vec2(-sin(turn), cos(turn))) * (st - 0.5) + 0.5;
 #endif
-	uv = uv * uv_transform.xy + uv_transform.zw;
+	vec2 uv = vec2(st.x, 1.0 - st.y);
 #ifdef OUTLINE
 	vec3 tint = outline_color * outline_lighting_mix;
 #else
