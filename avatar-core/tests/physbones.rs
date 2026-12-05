@@ -4036,7 +4036,7 @@ fn filters_decide_by_toucher() {
     let start = reference::step(&path("fixtures/reference/fixture-grabs"), "grab Tail") - 103;
     let replay = Replay::load(&path("fixtures/reference/fixture-grabs"), avatar, start..start + 10);
     let mut pb = avatar_core::physbones::PhysBones::new(&replay.avatar).unwrap();
-    pb.advance(0.0, &replay.frames().next().unwrap());
+    pb.advance(0.0, replay.frames().next().unwrap().clone());
     let node = pb.bones(tail).last().unwrap();
     let at = glam::Vec3::new(0.0, 0.6, -0.3);
     assert!(!pb.grab(tail, node, at, avatar_core::physbones::Toucher::Other));
@@ -4081,7 +4081,7 @@ fn hands_push_only_chains_their_filter_admits() {
         let beside = rigid.mul(&first.nodes[tip]).translation + glam::Vec3::new(0.02, 0.0, 0.0);
         let own = pb.hands(0, &first.root, &first.nodes)[0];
         let shift = rigid.rotation.inverse() * (beside - own.at.point(own.position));
-        pb.advance(0.0, first);
+        pb.advance(0.0, first.clone());
         let mut poses = vec![];
         for frame in &frames[1..] {
             let mut frame = frame.clone();
@@ -4098,7 +4098,7 @@ fn hands_push_only_chains_their_filter_admits() {
                 }],
                 None => {}
             }
-            pb.advance(1.0 / 60.0, &frame);
+            pb.advance(1.0 / 60.0, frame);
             poses.push(pb.local(tail));
         }
         poses

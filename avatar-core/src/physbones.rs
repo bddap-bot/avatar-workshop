@@ -655,15 +655,15 @@ impl PhysBones {
     /// passed [`STEP`] boundaries. Steps between host frames see the frames interpolated; a step past the
     /// current frame sees it extrapolated from the last two, over at least half a step so a short frame's
     /// jitter is not magnified.
-    pub fn advance(&mut self, dt: f32, frame: &Frame) {
+    pub fn advance(&mut self, dt: f32, frame: Frame) {
         let Some((t0, last)) = self.last.take() else {
             for (i, c) in self.chains.iter_mut().enumerate() {
-                c.reset(frame);
-                c.motion = if c.on(frame, i, &self.parent) { Motion::Running } else { Motion::Off };
+                c.reset(&frame);
+                c.motion = if c.on(&frame, i, &self.parent) { Motion::Running } else { Motion::Off };
             }
-            self.after = self.chains.iter().map(|c| c.locals(frame)).collect();
+            self.after = self.chains.iter().map(|c| c.locals(&frame)).collect();
             self.before = self.after.clone();
-            self.last = Some((0.0, frame.clone()));
+            self.last = Some((0.0, frame));
             return;
         };
         let t1 = t0 + dt.max(0.0) as f64;
@@ -676,8 +676,8 @@ impl PhysBones {
         while self.stepped < t1 - 1e-9 {
             let time = self.stepped + STEP as f64;
             let s = if t1 > t0 { 1.0 + ((time - t1) / (t1 - t0).max(STEP as f64 / 2.0)) as f32 } else { 1.0 };
-            let mut input = blend(&last, frame, s);
-            self.before = self.after.clone();
+            let mut input = blend(&last, &frame, s);
+            self.before.clone_from(&self.after);
             let touched = self.steps >= UNTOUCHED_STEPS;
             self.steps = (self.steps + 1).min(UNTOUCHED_STEPS);
             let own = if touched { self.hands(0, &input.root, &input.nodes) } else { vec![] };
@@ -686,7 +686,7 @@ impl PhysBones {
             self.step_chains(&mut input, &hands, None);
             self.stepped = time;
         }
-        self.last = Some((t1, frame.clone()));
+        self.last = Some((t1, frame));
     }
 
     /// Steps every chain once at `input`, or `carry` of a step, posing the nodes below each running chain for those after it.
@@ -995,7 +995,7 @@ impl Chain {
     }
 
     fn step(&mut self, frame: &Frame, colliders: &[ColliderAt], parent: &[Option<usize>], hands: &[Touch]) {
-        self.stepped_from = self.world.clone();
+        self.stepped_from.clone_from(&self.world);
         let at_rest = self.bones.iter().all(|b| b.parent.is_none() || b.resting);
         let mut met_inside = false;
         self.animate(frame);
@@ -1037,18 +1037,20 @@ impl Chain {
         self.bones[0].position = self.follow(frame, 0, self.rest[0].translation);
         self.bones[0].previous = self.bones[0].position;
         self.world[0] = self.base(frame, 0);
-        self.held = vec![false; self.bones.len()];
+        self.held.clear();
+        self.held.resize(self.bones.len(), false);
         if let Some(g) = self.grab {
             self.reach(g);
         }
         for p in 0..self.bones.len() {
-            let children = self.bones[p].children.clone();
-            for &i in &children {
+            for k in 0..self.bones[p].children.len() {
+                let i = self.bones[p].children[k];
                 met_inside |= self.solve(p, i, frame, moved, root_motion, &places, &touches, scale, &settled);
             }
             let driving = self.aim(p, frame);
-            for &i in &children {
-                if driving.len() != 1 || driving[0] != i {
+            for k in 0..self.bones[p].children.len() {
+                let i = self.bones[p].children[k];
+                if driving != 1 || k != 0 {
                     let local = self.local(frame, i);
                     self.bones[i].shown = self.world[p].point(local.translation);
                     self.bones[i].position = self.follow(frame, i, self.bones[i].shown);
@@ -1307,15 +1309,15 @@ impl Chain {
         met_inside
     }
 
-    /// Turns `bone` toward the children that drive it, which it returns.
-    fn aim(&mut self, bone: usize, frame: &Frame) -> Vec<usize> {
+    /// Turns `bone` toward the children that drive it and returns how many of its leading children those are.
+    fn aim(&mut self, bone: usize, frame: &Frame) -> usize {
         let driving = self.driving(bone);
-        if driving.is_empty() {
-            return driving;
+        if driving == 0 {
+            return 0;
         }
         let w = self.world[bone];
         let mut sum = Vec4::ZERO;
-        for &c in &driving {
+        for &c in &self.bones[bone].children[..driving] {
             let rest = w.rotation * (w.scale * self.local(frame, c).translation);
             let turn = Vec4::from(Quat::from_rotation_arc(rest.normalize_or_zero(), (self.bones[c].shown - w.translation).normalize_or_zero()));
             sum += if sum.dot(turn) < 0.0 { -turn } else { turn };
@@ -1325,13 +1327,12 @@ impl Chain {
         driving
     }
 
-    /// The children that turn `bone` toward them.
-    fn driving(&self, bone: usize) -> Vec<usize> {
-        let children = &self.bones[bone].children;
-        match (self.multi_child, children.len()) {
-            (_, 0) | (MultiChildType::Ignore, 2..) => vec![],
-            (_, 1) | (MultiChildType::Average, _) => children.clone(),
-            (MultiChildType::First, _) => children[..1].to_vec(),
+    /// How many of `bone`'s children, from the first, turn it toward them.
+    fn driving(&self, bone: usize) -> usize {
+        match (self.multi_child, self.bones[bone].children.len()) {
+            (_, 0) | (MultiChildType::Ignore, 2..) => 0,
+            (_, n @ 1) | (MultiChildType::Average, n) => n,
+            (MultiChildType::First, _) => 1,
         }
     }
 
@@ -1382,7 +1383,7 @@ impl Chain {
         };
         let turns: Vec<Vec4> = (0..drawn.len())
             .map(|i| {
-                let driving = self.driving(i);
+                let driving = &self.bones[i].children[..self.driving(i)];
                 let mut sum = Vec4::ZERO;
                 for t in driving.iter().map(|&c| turn(i, c)).chain(self.bones[i].parent.filter(|_| driving.is_empty()).map(|p| turn(p, i))) {
                     sum += if sum.dot(t) < 0.0 { -t } else { t };

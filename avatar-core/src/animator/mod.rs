@@ -338,6 +338,16 @@ pub struct Animator {
     /// a frame that finds the same takes it again.
     settled: Settled,
     reused: bool,
+    /// Reused by `evaluate` so a frame allocates no per-target flags: the Frame's musl malloc is slow.
+    marks: std::cell::RefCell<Marks>,
+}
+
+#[derive(Default)]
+struct Marks {
+    written: Vec<bool>,
+    keeps: Vec<bool>,
+    /// All false between layers: each layer that sets some clears them.
+    posed: Vec<bool>,
 }
 
 pub struct LayerState {
@@ -774,6 +784,7 @@ impl Animator {
             look_y: 0.0,
             settled: Settled::Cold(0),
             reused: false,
+            marks: Default::default(),
         };
         a.set_eye_height(avatar);
         a.place_goals();
@@ -1378,8 +1389,14 @@ impl Animator {
     fn evaluate(&self, pi: usize, clips: &[CompiledClip], prev: &[f32], acc: &mut Accum, layer_human: &mut [HashMap<u32, f32>], said: &mut [Said], played: &mut [bool]) -> Vec<(usize, f32)> {
         let p = &self.playables[pi];
         let mut own: HashMap<u32, (f32, f32)> = HashMap::default();
-        let mut written = vec![false; self.targets.len()];
-        let mut keeps = vec![!self.humanoid; self.targets.len()];
+        let mut marks = self.marks.borrow_mut();
+        let Marks { written, keeps, posed } = &mut *marks;
+        written.clear();
+        written.resize(self.targets.len(), false);
+        keeps.clear();
+        keeps.resize(self.targets.len(), !self.humanoid);
+        posed.clear();
+        posed.resize(self.targets.len(), false);
         let mut held = false;
         // On a humanoid avatar the Base and Additive playables write the human pose and animator parameters alone.
         let writes_generic = !self.humanoid || !matches!(p.kind, PlayableLayerType::Base | PlayableLayerType::Additive);
@@ -1401,7 +1418,7 @@ impl Animator {
             // reaches the controller's animator parameters.
             let wl = if self.humanoid { lw * p.weight } else { lw };
             if self.humanoid {
-                if !kept_by(&p.rt, li, clips, &mut keeps) {
+                if !kept_by(&p.rt, li, clips, keeps) {
                     keeps.fill(true);
                 }
             }
@@ -1579,13 +1596,13 @@ impl Animator {
                     *x = (x.0, x.1 * x.2 + kept * (1.0 - x.2), 1.0);
                     last.insert(x.0, x.1);
                 }
-                let mut posed = vec![false; self.targets.len()];
                 pose.iter().for_each(|x| posed[x.0 as usize] = true);
                 let kept: Vec<(u32, f32, f32)> = p.bound
                     .iter()
                     .filter(|&&t| p.whole[t as usize] && !posed[t as usize])
                     .map(|&t| (t, last.get(&t).copied().unwrap_or(self.defaults[t as usize]), 1.0))
                     .collect();
+                pose.iter().for_each(|x| posed[x.0 as usize] = false);
                 pose.extend(kept);
             }
             self.align_rotations(&mut pose, acc, lw);
@@ -1629,7 +1646,7 @@ impl Animator {
                 }
             }
         }
-        for ((w, &x), &k) in acc.wrote.iter_mut().zip(&written).zip(&keeps) {
+        for ((w, &x), &k) in acc.wrote.iter_mut().zip(written.iter()).zip(keeps.iter()) {
             *w |= x && k;
         }
         own.into_iter()
@@ -2029,32 +2046,36 @@ fn motion_pose(rt: &ControllerRt, layer: usize, state: crate::model::StateId, sa
         Sample::At(t) => t,
         Sample::Reference => 0.0,
     };
-    let mut ls: Vec<Leaf> = Vec::new();
-    rt.state_leaves(layer, state, &mut ls);
     let offset = rt.cycle_offset(layer, state);
     let mirror_phase: f32 = if rt.state_mirrors(layer, state) { 0.5 } else { 0.0 };
-    // Where a still clip is sampled changes nothing it gives.
-    let still = ls.iter().all(|l| still(l, clips));
-    let mut key = if still { vec![ls.len() as u32, u32::MAX] } else { vec![ls.len() as u32, time.to_bits(), offset.to_bits(), mirror_phase.to_bits(), starts.len() as u32] };
-    if !still {
-        key.extend(starts.iter().flat_map(|&(b, t)| [b, t.to_bits()]));
-    }
-    let sampled_at = key.len();
-    key.extend(ls.iter().flat_map(|l| {
-        [l.clip, l.weight.to_bits(), l.time_scale.to_bits(), l.cycle_offset.to_bits(), l.direct as u32 | (l.mirror as u32) << 1, l.id, l.gate.to_bits(), l.branch]
-    }));
-    rt.pose_memo((layer, state, matches!(sample, Sample::Reference), additive), key, |key, last| {
-        let blend = |only: Option<&[bool]>| motion_pose_anew(&ls, only, sample, time, offset, mirror_phase, starts, clips, defaults, additive);
-        let part = last.filter(|_| rt.partial).and_then(|(was, pose)| Some((stale_targets(&ls, key, was, sampled_at, clips, defaults.len())?, pose)));
-        let (pose, recomputed) = match part {
-            Some((only, last)) => {
-                let (fresh, recomputed) = blend(Some(&only));
-                (last.merged(&only, fresh), recomputed)
-            }
-            None => blend(None),
-        };
-        rt.recomputed.set(rt.recomputed.get() + recomputed);
-        pose
+    rt.leaves(layer, state, |ls| {
+        // Where a still clip is sampled changes nothing it gives.
+        let still = ls.iter().all(|l| still(l, clips));
+        let mut key = rt.key.borrow_mut();
+        key.clear();
+        if still {
+            key.extend([ls.len() as u32, u32::MAX]);
+        } else {
+            key.extend([ls.len() as u32, time.to_bits(), offset.to_bits(), mirror_phase.to_bits(), starts.len() as u32]);
+            key.extend(starts.iter().flat_map(|&(b, t)| [b, t.to_bits()]));
+        }
+        let sampled_at = key.len();
+        key.extend(ls.iter().flat_map(|l| {
+            [l.clip, l.weight.to_bits(), l.time_scale.to_bits(), l.cycle_offset.to_bits(), l.direct as u32 | (l.mirror as u32) << 1, l.id, l.gate.to_bits(), l.branch]
+        }));
+        rt.pose_memo((layer, state, matches!(sample, Sample::Reference), additive), &key, |key, last| {
+            let blend = |only: Option<&[bool]>| motion_pose_anew(ls, only, sample, time, offset, mirror_phase, starts, clips, defaults, additive);
+            let part = last.filter(|_| rt.partial).and_then(|(was, pose)| Some((stale_targets(ls, key, was, sampled_at, clips, defaults.len())?, pose)));
+            let (pose, recomputed) = match part {
+                Some((only, last)) => {
+                    let (fresh, recomputed) = blend(Some(&only));
+                    (last.merged(&only, fresh), recomputed)
+                }
+                None => blend(None),
+            };
+            rt.recomputed.set(rt.recomputed.get() + recomputed);
+            pose
+        })
     })
 }
 
@@ -2069,7 +2090,7 @@ fn stale_targets(ls: &[Leaf], key: &[u32], was: &[u32], sampled_at: usize, clips
     if !ls.iter().any(|l| l.direct) || was.len() != key.len() || was[0] != key[0] {
         return None;
     }
-    let moved = key[..sampled_at] != was[..sampled_at];
+    let moved = !key[..sampled_at].iter().eq(&was[..sampled_at]);
     let (key, was) = (&key[sampled_at..], &was[sampled_at..]);
     let mut only = vec![false; targets];
     let variant = |l: &Leaf| clips[l.clip as usize].variant(l.mirror);
@@ -2233,7 +2254,18 @@ fn uncovered(rt: &ControllerRt, li: usize, state: crate::model::StateId, clips: 
         let zero = |t: usize| weight[t] == Some(0.0) && !matches!(targets[t], Target::AnimatorParameter(_) | Target::Slot(..));
         Uncovered((0..targets.len()).filter(|&t| zero(t)).map(|t| t as u32).collect())
     };
-    rt.with_leaves(li, state, |m| m.uncovered.get_or_insert_with(|| Rc::new(anew(&m.leaves))).clone()).unwrap_or_default()
+    rt.with_leaves(li, state, |m| {
+        let pattern = || m.leaves.iter().flat_map(|l| [l.clip, l.mirror as u32 | (l.direct as u32) << 1 | ((l.weight.abs() == 0.0) as u32) << 2]);
+        match &m.uncovered {
+            Some((p, u)) if p.iter().copied().eq(pattern()) => u.clone(),
+            _ => {
+                let u = Rc::new(anew(&m.leaves));
+                m.uncovered = Some((pattern().collect(), u.clone()));
+                u
+            }
+        }
+    })
+    .unwrap_or_default()
 }
 
 /// The targets a write-defaults state's direct-tree leaves leave uncovered, in order.
@@ -2265,11 +2297,11 @@ fn kept_by(rt: &ControllerRt, li: usize, clips: &[CompiledClip], out: &mut [bool
         if rt.motion(li, state).is_some() && rt.state(li, state).is_some_and(|s| !s.write_defaults) {
             return false;
         }
-        let mut ls = Vec::new();
-        rt.state_leaves(li, state, &mut ls);
-        for l in ls.iter().filter(|l| l.weight != 0.0) {
-            clips[l.clip as usize].variant(l.mirror).writes.iter().for_each(|&t| out[t as usize] = true);
-        }
+        rt.with_leaves(li, state, |m| {
+            for l in m.leaves.iter().filter(|l| l.weight != 0.0) {
+                clips[l.clip as usize].variant(l.mirror).writes.iter().for_each(|&t| out[t as usize] = true);
+            }
+        });
     }
     true
 }
@@ -2341,7 +2373,8 @@ fn layer_pose(rt: &ControllerRt, li: usize, clips: &[CompiledClip], defaults: &[
                 v
             };
             let (beneath, held, through, reset) = (|t| read(0, t), |t| read(1, t), |t| read(2, t), |t| read(3, t));
-            let mut pose = Dense::new(defaults.len());
+            let mut pose = rt.scratch.borrow_mut();
+            pose.reset(defaults.len());
             sampled.iter().filter(|x| !x.2).for_each(|(t, v, _)| pose.insert(t, v));
             let wd = rt.state(li, cur.state).is_some_and(|s| s.write_defaults);
             let uncovered = uncovered(rt, li, cur.state, clips, targets);
@@ -2389,6 +2422,7 @@ fn layer_pose(rt: &ControllerRt, li: usize, clips: &[CompiledClip], defaults: &[
             }
             pose.keys.sort_unstable();
             let v: Vec<(u32, f32, f32)> = pose.keys.iter().map(|&t| (t, pose.values[t as usize], if uncovered.contains(&t) { 0.0 } else { 1.0 })).collect();
+            drop(pose);
             let generation = rt.layer_generation.get() + 1;
             rt.layer_generation.set(generation);
             rt.layer_memo.borrow_mut()[li] = Some(machine::LayerMemo { sampled, lag: lag.is_some(), walked, reads: reads.into_inner(), pose: v.clone(), generation });
@@ -2505,7 +2539,8 @@ fn layer_pose(rt: &ControllerRt, li: usize, clips: &[CompiledClip], defaults: &[
 pub(crate) type Offsets = HashMap<u32, (f32, f32)>;
 
 /// A value for some targets, indexed by target.
-struct Dense {
+#[derive(Default)]
+pub(crate) struct Dense {
     values: Vec<f32>,
     has: Vec<bool>,
     /// The targets with a value, in the order they got one.
@@ -2513,8 +2548,14 @@ struct Dense {
 }
 
 impl Dense {
-    fn new(n: usize) -> Dense {
-        Dense { values: vec![0.0; n], has: vec![false; n], keys: Vec::new() }
+    /// Ready for `n` targets, none with a value, clearing only what the last use set.
+    fn reset(&mut self, n: usize) {
+        for &t in &self.keys {
+            self.has[t as usize] = false;
+        }
+        self.keys.clear();
+        self.values.resize(n, 0.0);
+        self.has.resize(n, false);
     }
 
     fn get(&self, t: u32) -> Option<f32> {

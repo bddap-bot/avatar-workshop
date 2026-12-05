@@ -30,16 +30,10 @@ pub struct Scene<'a> {
 
 impl Scene<'_> {
     fn world(&self, node: usize, parent: &[Option<usize>]) -> Transform {
-        let mut chain = vec![node];
-        while let Some(p) = parent[*chain.last().unwrap()] {
-            chain.push(p);
+        match parent[node] {
+            Some(p) => self.world(p, parent).mul(&self.locals[node]),
+            None => Transform { scale: self.locals[node].scale, ..self.root },
         }
-        let root = chain.pop().unwrap();
-        let mut t = Transform { scale: self.locals[root].scale, ..self.root };
-        for n in chain.into_iter().rev() {
-            t = t.mul(&self.locals[n]);
-        }
-        t
     }
 }
 

@@ -382,8 +382,8 @@ impl Evaluator {
         if !self.physbones.started() {
             let o = &self.output;
             let file = Frame { root: input.root, nodes: o.space.clone(), locals: o.locals.clone(), active: active.to_vec(), enabled: enabled.to_vec(), hands: vec![] };
-            self.physbones.advance(0.0, &file);
-            self.physbones.advance(STEP, &file);
+            self.physbones.advance(0.0, file.clone());
+            self.physbones.advance(STEP, file.clone());
             self.physbones.carry_load(&file, self.standing);
         }
     }
@@ -414,7 +414,7 @@ impl Evaluator {
         let nodes = space(parent, &self.order, &locals, &unmoved(parent, &posed, &moved));
         let frame = Frame { root: input.root, nodes, locals: locals.clone(), active: active.clone(), enabled: enabled.to_vec(), hands: input.hands.to_vec() };
         self.root = input.root;
-        self.physbones.advance(input.dt, &frame);
+        self.physbones.advance(input.dt, frame);
         self.freeze_stopped(&mut locals, &frozen);
         for c in (0..self.physbone_parameters.len()).filter(|&c| self.physbones.motion(c) == Motion::Running) {
             for (n, l) in self.physbones.bones(c).zip(self.physbones.local(c)) {
@@ -459,9 +459,9 @@ impl Evaluator {
     }
 }
 
-/// Writes each bound value into `out`, keeping the names already there when they are the bound ones.
+/// Writes each bound value into `out`, which only this fills, with the bound names the first time.
 fn refill(out: &mut Vec<(u32, String, f32)>, bound: &[(usize, u32, String)], values: &[f32]) {
-    if out.len() == bound.len() && out.iter().zip(bound).all(|(o, b)| o.0 == b.1 && o.1 == b.2) {
+    if out.len() == bound.len() {
         out.iter_mut().zip(bound).for_each(|(o, b)| o.2 = values[b.0]);
     } else {
         *out = bound.iter().map(|(i, n, s)| (*n, s.clone(), values[*i])).collect();

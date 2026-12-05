@@ -40,13 +40,13 @@ fn main() {
     let joints: usize = (0..avatar.model.physbones.len()).map(|c| pb.bones(c).count()).sum();
     let dt = 1.0 / 72.0;
     let frames = (seconds / dt) as usize;
-    pb.advance(0.0, &frame);
+    pb.advance(0.0, frame.clone());
     let start = Instant::now();
     for k in 1..=frames {
         let t = (k as f64 * dt) as f32;
         frame.root.translation = Vec3::new(0.25 * (t * 2.1).sin(), 0.04 * (t * 8.4).sin(), 0.4 * (t * 3.1).sin());
         frame.root.rotation = Quat::from_rotation_y(0.8 * (t * 1.05).sin());
-        pb.advance(dt as f32, &frame);
+        pb.advance(dt as f32, frame.clone());
     }
     let elapsed = start.elapsed().as_secs_f64();
     let steps = (frames as f64 * dt / STEP as f64).round();
