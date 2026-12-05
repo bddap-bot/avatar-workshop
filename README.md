@@ -258,28 +258,25 @@ before the joint's parent moved that step.
 
 ## MToon
 
-`mtoon.gd` turns a VRM material into Godot's: `material(gltf_material,
-texture)` takes a glTF material dictionary carrying VRM 1.0
-`VRMC_materials_mtoon` and a callable answering a glTF texture index with its
-`Texture2D`, and returns a `ShaderMaterial` whose next pass is its outline.
-`from_vrm0(entry, gltf_material, render_queues(entries))` converts a VRM 0.x
-`materialProperties` entry (MToon or VRM's unlit shaders) to that form, as
-three-vrm's v0 compatibility plugin does. `mtoon.gdshaderinc` lights it with the
-scene's own lights: lit and shade colours and textures, shading shift and
-toony ramp, shading-shift texture, tangent-space normal maps, emission (with
-`KHR_materials_emissive_strength` or the VRM emissive multiplier), parametric
-rim, matcap and rim texture, UV animation, opaque, cut-out and blended alpha
-with transparent depth writes and render queue offsets, one- or two-sided
-culling, and world- or screen-width outlines with their width texture, colour
-and lighting mix. Materials with the same features share one shader. Global
-illumination equalization is not applied, as three-vrm does not; scene ambient
-light reaches the lit colour. Malformed values fall back to MToon's defaults.
+`AvatarScene.pack` draws each `mtoon` material record with `mtoon.gd`: `material(record, textures)` returns a
+`ShaderMaterial` whose next pass is its outline, from MToon 1.0's `VRM10/MToon10` properties or MToon 0.x's saved
+`VRM/MToon` properties, which take MToon 1.0's form as three-vrm's v0 compatibility plugin converts them; `copy`
+gives an instance its own without asking the renderer anything, so a worker can copy one while the main thread
+waits. `mtoon.gdshaderinc` lights it with the scene's own lights: lit and shade colours and textures, shading shift
+and toony ramp, shading-shift texture, tangent-space normal maps, emission, parametric rim, matcap and rim texture,
+UV animation, opaque, cut-out and blended alpha with transparent depth writes and render queue order, one- or
+two-sided culling, and world- or screen-width outlines with their width texture, colour and lighting mix; a screen
+outline is offset in clip space as UniVRM's is, MToon 0.x's held to its scaled maximum distance and MToon 1.0's to
+the view's. Materials with the same features share one shader. Global illumination equalization and MToon 0.x's
+light colour attenuation, shadow receiving and shading grade texture are not applied; scene ambient light reaches
+the lit colour. Malformed values fall back to MToon's defaults. [`vrm-reference/mtoon`](vrm-reference/mtoon)
+measures it against UniVRM.
 
 ## Tests
 
 `godot4 --headless --path . --script tests/core.gd` checks the Godot extension (above) and
-`godot4 --headless --path . --script tests/mtoon.gd` the MToon conversion, render modes, optional features, linear
-colours and malformed input. `godot4 --headless --path . --script tests/skin_bindings.gd` checks skin bindings
+`godot4 --headless --path . --script tests/mtoon.gd` the MToon materials from records, render modes, optional
+features, linear colours, copies and malformed input. `godot4 --headless --path . --script tests/skin_bindings.gd` checks skin bindings
 (below). No asset downloads are needed.
 
 ## Reference harness
@@ -746,7 +743,8 @@ swept step's to `compare-steps.tsv` in `RUNTIME`.
 Original code is available under either [MIT](LICENSE-MIT) or
 [Apache-2.0](LICENSE-APACHE), at your option. Third-party code, if added later,
 retains its original license notices. The MToon shader follows three-vrm's MToon 1.0 shader and
-its v0 conversion, under the retained [MIT notice](addons/avatar_workshop/LICENSE-three-vrm).
+its v0 conversion, under the retained [MIT notice](addons/avatar_workshop/LICENSE-three-vrm), and its screen outline
+UniVRM's MToon shaders, under [theirs](addons/avatar_workshop/LICENSE-UniVRM).
 
 ## Skin bindings
 

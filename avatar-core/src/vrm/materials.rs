@@ -285,8 +285,8 @@ fn mtoon0_declared() -> Properties {
     p
 }
 
-/// A VRM 0.x `materialProperties` entry: Unity's own saved values. A texture's tiling and offset are saved as a
-/// vector under its name.
+/// A VRM 0.x `materialProperties` entry: Unity's own saved values. A texture's offset and tiling are saved as a
+/// vector under its name, offset first.
 fn v0_material(doc: &mut Doc, e: &Value) -> Result<Material, Error> {
     let shader = e.get("shader").and_then(Value::as_str).unwrap_or_default().to_owned();
     let mut p = Properties::new();
@@ -309,8 +309,8 @@ fn v0_material(doc: &mut Doc, e: &Value) -> Result<Material, Error> {
         if index as usize >= doc.array("textures").len() {
             return Err(malformed(format!("material texture {k} names texture {index}, but there are {}", doc.array("textures").len())));
         }
-        let st = floats::<4>(vectors.get(k)).unwrap_or([1.0, 1.0, 0.0, 0.0]);
-        p.insert(k.clone(), MaterialProperty::Texture(TextureProperty { texture: Some(TextureIndex(index as u32)), cubemap: None, tiling: [st[0], st[1]], offset: [st[2], st[3]] }));
+        let st = floats::<4>(vectors.get(k)).unwrap_or([0.0, 0.0, 1.0, 1.0]);
+        p.insert(k.clone(), MaterialProperty::Texture(TextureProperty { texture: Some(TextureIndex(index as u32)), cubemap: None, tiling: [st[2], st[3]], offset: [st[0], st[1]] }));
     }
     let keywords: Vec<String> = floats_of("keywordMap").into_iter().filter(|(_, on)| on.as_bool() == Some(true)).map(|(k, _)| k).collect();
     let queue = e.get("renderQueue").and_then(Value::as_i64).map(|q| q as i32);

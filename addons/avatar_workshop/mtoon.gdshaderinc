@@ -22,6 +22,9 @@ uniform sampler2D matcap_texture : source_color, hint_default_black, filter_line
 uniform vec3 outline_color = vec3(0.0);
 uniform float outline_width = 0.0;
 uniform float outline_lighting_mix = 1.0;
+uniform float outline_screen_scale = 2.0;
+uniform float outline_screen_max_distance = 0.0;
+uniform float outline_screen_fade = 2.0;
 uniform sampler2D outline_width_texture : hint_default_white, filter_linear, repeat_enable;
 uniform sampler2D uv_animation_mask : hint_default_white, filter_linear, repeat_enable;
 // Scroll x and y in UV per second, rotation in radians per second.
@@ -38,12 +41,19 @@ void vertex() {
 #ifdef OUTLINE_TEXTURE
 	width *= textureLod(outline_width_texture, UV * uv_transform.xy + uv_transform.zw, 0.0).g;
 #endif
-	// A world width keeps its length however the model is scaled; a screen width, its share of the view's height.
-	width /= length(mat3(MODEL_MATRIX) * NORMAL);
 #ifdef OUTLINE_SCREEN
-	width *= -(MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).z / abs(PROJECTION_MATRIX[1][1]);
+	// UniVRM's clip-space offset: a share of the view's height, kept from growing past a distance.
+	vec4 clip = PROJECTION_MATRIX * (MODELVIEW_MATRIX * vec4(VERTEX, 1.0));
+	vec3 n = normalize(mat3(MODELVIEW_MATRIX) * NORMAL);
+	vec2 across = normalize((PROJECTION_MATRIX * vec4(n, 0.0)).xy);
+	across.x *= abs(PROJECTION_MATRIX[0][0] / PROJECTION_MATRIX[1][1]);
+	float reach = outline_screen_max_distance > 0.0 ? outline_screen_max_distance : abs(PROJECTION_MATRIX[1][1]);
+	clip.xy += across * outline_screen_scale * width * min(clip.w, reach) * clamp(1.0 - pow(abs(n.z), outline_screen_fade), 0.0, 1.0);
+	POSITION = clip;
+#else
+	// A world width keeps its length however the model is scaled.
+	VERTEX += NORMAL * width / length(mat3(MODEL_MATRIX) * NORMAL);
 #endif
-	VERTEX += NORMAL * width;
 #endif
 }
 

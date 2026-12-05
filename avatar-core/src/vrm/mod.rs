@@ -210,14 +210,16 @@ pub fn import(bytes: &[u8]) -> Result<Avatar, Error> {
     Ok(avatar)
 }
 
-/// VRM 0.x faces -Z; the model faces +Z, so its scene's root nodes turn half a turn about Y.
+/// VRM 0.x faces -Z; the model faces +Z, so its scene's root nodes turn half a turn about Y. A skinned mesh's node
+/// stays: its vertices follow its joints, which turn with their root, and a runtime that also applies the node's own
+/// transform would turn them twice.
 fn face_forward(gltf: &mut Map<String, Value>) -> Result<(), Error> {
     let half = Quat::from_xyzw(0.0, 1.0, 0.0, 0.0);
     let nodes = Nodes::of(gltf).map_err(|e| malformed(e.to_string()))?;
     let Some(Value::Array(json)) = gltf.get_mut("nodes") else { return Ok(()) };
     for (i, n) in json.iter_mut().enumerate() {
         let Value::Object(n) = n else { continue };
-        if nodes.parent[i].is_some() {
+        if nodes.parent[i].is_some() || n.contains_key("skin") {
             continue;
         }
         let rest = nodes.rest[i];

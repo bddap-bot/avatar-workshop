@@ -65,6 +65,27 @@ fn skinning_and_blendshapes_survive() {
     }
 }
 
+/// A VRM 0.x skinned mesh's node keeps its own transform: its joints carry the half turn, and a runtime that also
+/// applies the node's transform, as Godot's importer does, would draw the body turned away from its skeleton.
+#[test]
+fn a_skinned_mesh_node_keeps_its_transform() {
+    for name in ["crimsom-0.x", "godette-0.x"] {
+        let avatar = import(name);
+        let (src, _) = source(name);
+        let mut skinned = 0;
+        for (i, n) in src["nodes"].as_array().unwrap().iter().enumerate() {
+            if n.get("skin").is_none() {
+                continue;
+            }
+            for k in ["translation", "rotation", "scale", "matrix"] {
+                assert_eq!(n.get(k), avatar.gltf["nodes"][i].get(k), "{name} node {i} {k}");
+            }
+            skinned += 1;
+        }
+        assert!(skinned > 0, "{name} has no skinned mesh");
+    }
+}
+
 /// Each fixture's spring tips, moved through the core's PhysBones, stay within 5% of their path length of
 /// three-vrm's under the same motion of the avatar and its head.
 #[test]
@@ -195,7 +216,7 @@ fn every_mtoon_property_survives() {
                 let v: Vec<f32> = v.as_array().unwrap().iter().map(|x| x.as_f64().unwrap() as f32).collect();
                 match &record.properties.get(k) {
                     Some(MaterialProperty::Color(c) | MaterialProperty::Vector(c)) => assert_eq!(&c[..], &v[..], "{name} {k}"),
-                    Some(MaterialProperty::Texture(t)) => assert_eq!([t.tiling, t.offset].concat(), v, "{name} {k}"),
+                    Some(MaterialProperty::Texture(t)) => assert_eq!([t.offset, t.tiling].concat(), v, "{name} {k}"),
                     None if k == "_MainTex" => {}
                     other => panic!("{name}: {k} became {other:?}"),
                 }

@@ -38,3 +38,21 @@ background.
 distance and the light's direction, with the avatar's height, bounds and head bone, the shader of each
 material, the ambient probe's constant term, the UniVRM tag and commit, the Unity version and the
 graphics device. `OUT_DIR/unity.log` is the editor's log.
+
+## The Godot side
+
+`godot.sh VRM_FILE OUT_DIR REFERENCE_DIR` draws the same file through `AvatarScene` at the cameras and lights the
+reference resolved, under the same flat ambient and light, on Godot's mobile renderer into `OUT_DIR/mtoon`, and each
+material slot unlit in a colour naming its index into `OUT_DIR/id` with the model's material records. It needs the
+extension built (`avatar-godot/install.sh`), Godot 4.6 (`GODOT`, default `godot4`) and Vulkan; a software driver
+(`VK_ICD_FILENAMES` naming lavapipe) draws the same images on any host.
+
+`compare.py REFERENCE_ROOT OUT_ROOT DEST` scores every avatar with both: per view the silhouette's intersection over
+union and the mean CIELAB distance (CIE76) over the pixels both cover and over those only the reference covers, an
+outline's ring; per MToon feature the mean distance over its materials' pixels in the views that show it (the ramp
+side-lit and in the face view, shade colours back-lit, outlines on the ring), passing at 5 or less, in
+`DEST/features.tsv`; and each view's distance times eight in `DEST/diff`.
+
+`alpha_probe.py SOURCE.vrm OUT.vrm` makes the probe for blending and cut-out from the VRM 1.0 twist sample (VRM
+Public License 1.0, modified redistribution allowed): its top blended at half alpha, its front hair cut out in
+stripes.

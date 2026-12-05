@@ -26,10 +26,11 @@ fi
 
 xvfb=
 if [ -z "${DISPLAY:-}" ]; then
-  for n in $(shuf -i 300-899); do [ -e /tmp/.X11-unix/X$n ] || break; done
-  Xvfb :$n -screen 0 1280x1024x24 -nolisten tcp >/dev/null 2>&1 & xvfb=$!
-  for _ in $(seq 50); do [ -e /tmp/.X11-unix/X$n ] && break; sleep 0.2; done
-  export DISPLAY=:$n
+  exec {fd}< <(exec Xvfb -displayfd 1 -screen 0 1280x1024x24 -nolisten tcp)
+  xvfb=$!
+  read -r number <&"$fd"
+  exec {fd}<&-
+  export DISPLAY=:$number
 fi
 trap '[ -z "$xvfb" ] || kill "$xvfb" 2>/dev/null || true' EXIT
 
@@ -53,8 +54,12 @@ jq -n --arg u "$univrm/Packages" --arg r "$here/unity" '{dependencies: {
   "com.unity.modules.ui": "1.0.0",
   "com.unity.modules.uielements": "1.0.0"
 }}' > "$project/Packages/manifest.json.new"
-cmp -s "$project/Packages/manifest.json.new" "$project/Packages/manifest.json" && rm "$project/Packages/manifest.json.new" ||
-  { mv "$project/Packages/manifest.json.new" "$project/Packages/manifest.json"; rm -f "$project/.setup"; }
+if cmp -s "$project/Packages/manifest.json.new" "$project/Packages/manifest.json"; then
+  rm "$project/Packages/manifest.json.new"
+else
+  mv "$project/Packages/manifest.json.new" "$project/Packages/manifest.json"
+  rm -f "$project/.setup"
+fi
 if [ ! -e "$project/.setup" ]; then
   editor -executeMethod AvatarWorkshop.MToonReference.Render.Setup -logFile "$work/setup.log" ||
     { echo "project setup failed; see $work/setup.log" >&2; exit 1; }

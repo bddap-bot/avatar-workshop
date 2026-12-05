@@ -2,6 +2,9 @@
 ## `AvatarEvaluator` for each avatar that wears it.
 
 
+const MToon = preload("res://addons/avatar_workshop/mtoon.gd")
+
+
 ## `{scene, model, json, textures, ...binding}` safe to share between instances, or `{error}` naming why the model has
 ## no scene. `state` carries what the host's glTF document extensions read; the scene nodes it names are freed on
 ## return. Safe to call off the main thread.
@@ -38,12 +41,18 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 	var textures: Array[Texture2D] = []
 	for t: GLTFTexture in state.get_textures():
 		textures.append(images[t.src_image] if t.src_image >= 0 and t.src_image < images.size() else null)
+	var records: Array = json.get("materials", [])
+	var materials: Array[Material] = state.get_materials()
+	for i in mini(records.size(), materials.size()):
+		var mtoon := MToon.material(records[i], textures) if records[i] is Dictionary else null
+		if mtoon != null:
+			materials[i] = mtoon
 	var scene := PackedScene.new()
 	err = scene.pack(root)
 	root.free()
 	if err != OK:
 		return {"error": "pack: %s" % error_string(err)}
-	return {"scene": scene, "model": model, "json": json, "skeletons": skeletons, "bones": bones, "nodes": nodes, "renderers": renderers, "materials": state.get_materials(), "textures": textures}
+	return {"scene": scene, "model": model, "json": json, "skeletons": skeletons, "bones": bones, "nodes": nodes, "renderers": renderers, "materials": materials, "textures": textures}
 
 
 ## A new instance of a packed scene with its own evaluator bound to it and its own materials: `{root, evaluator}`, or
@@ -63,7 +72,7 @@ static func instance(packed: Dictionary) -> Dictionary:
 		placed.append(root.get_node_or_null(packed.nodes[i]) if not (packed.nodes[i] as NodePath).is_empty() else null)
 	var renderers: Array = (packed.renderers as Array).map(func(p: NodePath) -> Variant: return root.get_node_or_null(p) if not p.is_empty() else null)
 	var materials: Array[Material] = []
-	materials.assign((packed.materials as Array).map(func(m: Material) -> Material: return m.duplicate()))
+	materials.assign((packed.materials as Array).map(func(m: Material) -> Material: return MToon.copy(m) if m.has_meta(&"mtoon") else m.duplicate()))
 	evaluator.bind(held, bones, placed, renderers, materials)
 	return {"root": root, "evaluator": evaluator}
 
