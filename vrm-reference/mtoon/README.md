@@ -5,8 +5,8 @@
 pixel.
 
 It needs Unity 2022.3 (2022.3.22f1 made the recorded references), licensed for the user, and
-`git`, `jq`, `flock` and, without a `DISPLAY`, `Xvfb`. `UNITY` names the editor command, which may
-carry a wrapper (`UNITY="unity-fhs /path/to/Editor/Unity"`); `MTR_WORK` names a scratch directory
+`git`, `jq`, `flock` and, without a `DISPLAY`, `Xvfb`. Set `UNITY` to the command that runs your own
+Unity 2022.3 editor (default: `Unity` on `PATH`); `MTR_WORK` names a scratch directory
 (default `~/.cache/avatar-workshop/mtoon-reference`) where the script keeps a Unity project on the
 built-in render pipeline in linear colour space with MSAA off; `MTR_UNIVRM_DIR` names a UniVRM checkout
 (default: cloned into the scratch directory). UniVRM is
@@ -16,7 +16,7 @@ the MToon shaders ship inside `com.vrmc.gltf`, `com.vrmc.univrm` and `com.vrmc.v
 takes as local packages from the checkout, so there is no `com.vrmc.vrmshaders`.
 
 ```sh
-UNITY="unity-fhs $HOME/.local/share/unity-editors/2022.3.22f1/Editor/Unity" \
+UNITY=/path/to/your/Unity-2022.3/Editor/Unity \
   vrm-reference/mtoon/render.sh avatar.vrm out/avatar
 ```
 
