@@ -2051,8 +2051,7 @@ fn motion_pose(rt: &ControllerRt, layer: usize, state: crate::model::StateId, sa
     rt.leaves(layer, state, |ls| {
         // Where a still clip is sampled changes nothing it gives.
         let still = ls.iter().all(|l| still(l, clips));
-        let mut key = rt.key.borrow_mut();
-        key.clear();
+        let mut key = Vec::with_capacity(5 + 2 * starts.len() + 8 * ls.len());
         if still {
             key.extend([ls.len() as u32, u32::MAX]);
         } else {
@@ -2063,7 +2062,7 @@ fn motion_pose(rt: &ControllerRt, layer: usize, state: crate::model::StateId, sa
         key.extend(ls.iter().flat_map(|l| {
             [l.clip, l.weight.to_bits(), l.time_scale.to_bits(), l.cycle_offset.to_bits(), l.direct as u32 | (l.mirror as u32) << 1, l.id, l.gate.to_bits(), l.branch]
         }));
-        rt.pose_memo((layer, state, matches!(sample, Sample::Reference), additive), &key, |key, last| {
+        rt.pose_memo((layer, state, matches!(sample, Sample::Reference), additive), key, |key, last| {
             let blend = |only: Option<&[bool]>| motion_pose_anew(ls, only, sample, time, offset, mirror_phase, starts, clips, defaults, additive);
             let part = last.filter(|_| rt.partial).and_then(|(was, pose)| Some((stale_targets(ls, key, was, sampled_at, clips, defaults.len())?, pose)));
             let (pose, recomputed) = match part {

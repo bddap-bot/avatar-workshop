@@ -159,9 +159,8 @@ pub struct ControllerRt {
     pub(crate) partial: bool,
     /// The target values this controller's motion samples computed since the animator's step began.
     pub(crate) recomputed: std::cell::Cell<usize>,
-    /// Reused so building a layer's pose or a motion's key allocates nothing per frame: the Frame's musl malloc is slow.
+    /// Reused so building a layer's pose allocates nothing per frame: the Frame's musl malloc is slow.
     pub(crate) scratch: std::cell::RefCell<super::Dense>,
-    pub(crate) key: std::cell::RefCell<Vec<u32>>,
 }
 
 pub(crate) struct LayerMemo {
@@ -264,7 +263,7 @@ impl ControllerRt {
                 }
             }
         }
-        ControllerRt { params, index, layers, layer_defs: controller.layers.clone(), curve_controlled, names, leaf_memo: Default::default(), pose_memo: Default::default(), layer_memo: std::cell::RefCell::new((0..controller.layers.len()).map(|_| None).collect()), layer_generation: Default::default(), walks: Default::default(), state_clips: Default::default(), additive_memo: std::cell::RefCell::new((0..controller.layers.len()).map(|_| None).collect()), partial: true, recomputed: Default::default(), scratch: Default::default(), key: Default::default() }
+        ControllerRt { params, index, layers, layer_defs: controller.layers.clone(), curve_controlled, names, leaf_memo: Default::default(), pose_memo: Default::default(), layer_memo: std::cell::RefCell::new((0..controller.layers.len()).map(|_| None).collect()), layer_generation: Default::default(), walks: Default::default(), state_clips: Default::default(), additive_memo: std::cell::RefCell::new((0..controller.layers.len()).map(|_| None).collect()), partial: true, recomputed: Default::default(), scratch: Default::default() }
     }
 
     pub fn clip_ids(&self) -> Vec<u32> {
@@ -386,24 +385,21 @@ impl ControllerRt {
 
     /// The pose sampled under `key`: the last one sampled under the same key, else what `anew` makes of the key and
     /// the last key and pose.
-    pub(crate) fn pose_memo(&self, at: (usize, StateId, bool, bool), key: &[u32], anew: impl FnOnce(&[u32], Option<(&[u32], &super::Pose)>) -> super::Pose) -> std::rc::Rc<super::Pose> {
+    pub(crate) fn pose_memo(&self, at: (usize, StateId, bool, bool), key: Vec<u32>, anew: impl FnOnce(&[u32], Option<(&[u32], &super::Pose)>) -> super::Pose) -> std::rc::Rc<super::Pose> {
         if let Some((k, pose)) = self.pose_memo.borrow().get(&at) {
             // Not `==`, which calls memcmp: musl's, on the Frame, compares a byte at a time.
-            if k.iter().eq(key) {
+            if k.iter().eq(&key) {
                 return pose.clone();
             }
         }
         let last = self.pose_memo.borrow_mut().remove(&at);
-        let anew = anew(key, last.as_ref().map(|(k, p)| (k.as_slice(), &**p)));
+        let anew = anew(&key, last.as_ref().map(|(k, p)| (k.as_slice(), &**p)));
         // A resample that gives what the last one gave keeps its identity, so a layer memo over it still holds.
-        let (mut stored, pose) = match last {
-            Some((k, old)) if old.bits_eq(&anew) => (k, old),
-            Some((k, _)) => (k, std::rc::Rc::new(anew)),
-            None => (Vec::new(), std::rc::Rc::new(anew)),
+        let pose = match last {
+            Some((_, old)) if old.bits_eq(&anew) => old,
+            _ => std::rc::Rc::new(anew),
         };
-        stored.clear();
-        stored.extend_from_slice(key);
-        self.pose_memo.borrow_mut().insert(at, (stored, pose.clone()));
+        self.pose_memo.borrow_mut().insert(at, (key, pose.clone()));
         pose
     }
 
