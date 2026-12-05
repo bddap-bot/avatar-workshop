@@ -53,6 +53,10 @@ func _init() -> void:
 	check(m.get_shader_parameter("matcap_color") == Vector3.ONE, "a 0.x sphere texture adds at full strength")
 	check(m.shader.code.contains("cull_disabled") and m.shader.code.contains("depth_draw_always") and m.shader.code.contains("#define BLEND"), "render modes follow the record's blending, depth writes and culling")
 	check(m.shader.code.contains("#define NORMAL_TEXTURE") and m.shader.code.contains("#define MATCAP"), "optional textures turn their features on")
+	check(not both[0].shader.code.contains("depth_draw_always") and both[0].shader.code.contains("#define BLEND"), "a blend that writes no depth leaves the default depth draw")
+	check(m.get_shader_parameter("normal_scale") == 2.0, "the normal scale reaches the shader")
+	var cut: ShaderMaterial = MToon.materials([record("0.x", {"_BlendMode": f(1), "_OutlineWidthMode": f(1), "_OutlineWidth": f(1), "_OutlineColorMode": f(0), "_OutlineLightingMix": f(0.5)}, {"renderQueue": 2450})], textures)[0]
+	check(cut.shader.code.contains("#define CUTOUT") and cut.next_pass.get_shader_parameter("outline_lighting_mix") == 0.0, "0.x cut-out by its blend mode; a fixed outline colour mixes in no light")
 	check(m.render_priority < both[0].render_priority and m.next_pass.render_priority == m.render_priority + 1 and both[0].render_priority <= 0, "blended materials draw in their queues' order, each outline right after its own material")
 	check(m.next_pass is ShaderMaterial and m.next_pass.shader.code.contains("cull_front") and m.next_pass.shader.code.contains("#define OUTLINE") and not m.next_pass.shader.code.contains("cull_disabled"), "an outline is a front-culled next pass")
 	var again: ShaderMaterial = MToon.materials([v0], textures)[0]

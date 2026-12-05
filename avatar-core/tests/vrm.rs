@@ -65,6 +65,24 @@ fn skinning_and_blendshapes_survive() {
     }
 }
 
+/// A VRM 0.x texture's saved vector is its offset, then its tiling, as UniVRM writes them; a texture with none has
+/// Unity's identity.
+#[test]
+fn a_0x_texture_vector_is_offset_then_tiling() {
+    let (mut src, mut bin) = source("crimsom-0.x");
+    bin.resize(bin.len().next_multiple_of(4), 0);
+    let entry = &mut src["extensions"]["VRM"]["materialProperties"][0];
+    entry["vectorProperties"]["_MainTex"] = serde_json::json!([0.1, 0.2, 3.0, 4.0]);
+    entry["vectorProperties"].as_object_mut().unwrap().remove("_ShadeTexture");
+    let avatar = importer::import(&glb_of(&src, &bin)).unwrap();
+    let texture = |k: &str| match &avatar.model.materials[0].properties[k] {
+        MaterialProperty::Texture(t) => (t.offset, t.tiling),
+        other => panic!("{k} became {other:?}"),
+    };
+    assert_eq!(texture("_MainTex"), ([0.1, 0.2], [3.0, 4.0]));
+    assert_eq!(texture("_ShadeTexture"), ([0.0, 0.0], [1.0, 1.0]));
+}
+
 /// A VRM 0.x skinned mesh's node keeps its own transform: its joints carry the half turn, and a runtime that also
 /// applies the node's transform, as Godot's importer does, would draw the body turned away from its skeleton.
 #[test]
@@ -77,8 +95,9 @@ fn a_skinned_mesh_node_keeps_its_transform() {
             if n.get("skin").is_none() {
                 continue;
             }
+            let numbers = |v: Option<&Value>| v.and_then(Value::as_array).map(|a| a.iter().map(|x| x.as_f64().unwrap()).collect::<Vec<_>>());
             for k in ["translation", "rotation", "scale", "matrix"] {
-                assert_eq!(n.get(k), avatar.gltf["nodes"][i].get(k), "{name} node {i} {k}");
+                assert_eq!(numbers(n.get(k)), numbers(avatar.gltf["nodes"][i].get(k)), "{name} node {i} {k}");
             }
             skinned += 1;
         }
