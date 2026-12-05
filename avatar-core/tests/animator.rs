@@ -1703,3 +1703,73 @@ fn a_settled_blend_is_the_blend_anew() {
     let total: usize = settled.iter().map(|s| s.1).sum();
     assert!(total * 4 > settled.len() * 1200, "frames settled per fixture: {settled:?}");
 }
+
+/// A direct tree of `n` still clips, leaf `i` writing shapes `i` and `i + 1` at its own weight parameter, alone in the
+/// avatar's controllers on an unmasked FX layer; `whole` adds two leaves posing the body, one turning it the other way by two of its rotation's
+/// components, and one ramping a shape leaf 0 also writes.
+fn direct_tree_avatar(n: usize, whole: bool) -> avatar_core::Avatar {
+    use avatar_core::model::{AnimationCurve, AnimatorParameter, AnimatorParameterValue, Binding, Controller, Curve, Keyframe, NodeIndex, PlayableLayerType, WeightedMode};
+    let mut avatar = fixture();
+    let m = &mut avatar.model;
+    m.layers.values_mut().for_each(|l| l.controller = None);
+    let c = m.clips.len();
+    m.clips.extend((0..n).map(|i| clip(&format!("AwLeaf{i}"), vec![blend_shape(&format!("AwS{i}"), 1.3 + 0.37 * i as f32), blend_shape(&format!("AwS{}", i + 1), 7.1 - 0.29 * i as f32)])));
+    if whole {
+        let key = |t: f32, v: f32| Keyframe { time: t, value: v, in_tangent: 0.5, out_tangent: 0.5, in_weight: 1.0 / 3.0, out_weight: 1.0 / 3.0, weighted_mode: WeightedMode::None };
+        let ramp = |shape: &str| Curve { binding: Binding::BlendShape { node: NodeIndex(BODY), name: shape.into() }, curve: AnimationCurve { keys: vec![key(0.0, 0.0), key(1.5, 50.0)] } };
+        let body = |name: &str, q: &[(&str, f32)]| {
+            let mut curves: Vec<_> = q.iter().map(|(a, v)| muscle(&format!("RootQ.{a}"), *v)).collect();
+            curves.push(muscle("Spine Front-Back", q[0].1));
+            clip(name, curves)
+        };
+        m.clips.extend([body("AwBody", &[("x", 0.1), ("y", 0.2), ("z", 0.0), ("w", 0.97)]), body("AwTurned", &[("y", -0.3), ("w", -0.95)])]);
+        m.clips.push(avatar_core::model::Clip { length: 1.5, looping: true, ..clip("AwRamp", vec![ramp("AwS0"), ramp("AwRamp")]) });
+    }
+    let leaves = m.clips.len() - c;
+    let children: Vec<serde_json::Value> = (0..leaves)
+        .map(|i| serde_json::json!({"motion": {"clip": c + i}, "directBlendParameter": format!("AwW{i}"), "timeScale": 1, "cycleOffset": 0, "mirror": false}))
+        .collect();
+    let state = serde_json::json!({"id": 9300, "name": "S9300", "speed": 1, "cycleOffset": 0, "mirror": false, "writeDefaults": true, "ikOnFeet": false, "behaviours": [], "transitions": [],
+        "motion": {"blendTree": {"name": "T", "algorithm": {"type": "direct", "normalizedBlendValues": false, "children": children}}}});
+    let layer = serde_json::from_value(serde_json::json!({"name": "L9300", "defaultWeight": 1, "blending": "override", "ikPass": false,
+        "content": {"type": "stateMachine", "stateMachine": {"id": 9300, "name": "L9300", "states": [state], "stateMachines": [], "defaultState": 9300, "anyStateTransitions": [], "entryTransitions": [], "stateMachineTransitions": [], "behaviours": []}}}))
+    .unwrap();
+    let parameters = (0..leaves).map(|i| AnimatorParameter { name: format!("AwW{i}"), default: AnimatorParameterValue::Float(0.03) }).collect();
+    let fx = m.layers.get_mut(&PlayableLayerType::Fx).unwrap();
+    fx.controller = Some(Controller { name: "AwTree".into(), parameters, layers: vec![layer] });
+    fx.mask = None;
+    avatar
+}
+
+/// A step on which some of a direct tree's leaves change weight blends again only the targets those leaves write, and
+/// gives the bits blending the whole tree anew gives: through leaves leaving and rejoining the tree at weight zero or
+/// below it, a share of the rest pose that moves with every weight, two body rotations in opposite hemispheres, and a
+/// clip that moves every frame.
+#[test]
+fn a_reweighted_direct_tree_blends_only_what_the_moved_leaves_write() {
+    let bits = |a: &Animator| a.values().iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+    for whole in [false, true] {
+        let avatar = direct_tree_avatar(24, whole);
+        let (mut part, mut anew) = (Animator::new(&avatar), Animator::new(&avatar));
+        anew.settle(false);
+        let leaves = 24 + 3 * whole as usize;
+        let (mut moved, mut fewer) = (0, 0);
+        for f in 0..600 {
+            let leaf = (f * 7) % leaves;
+            let to = [0.4 + 0.001 * f as f32, 0.0, 0.02, -0.5, 0.11][(f / leaves) % 5] * if whole { 0.08 } else { 1.0 };
+            let was = part.get(&format!("AwW{leaf}")).unwrap();
+            part.set(&format!("AwW{leaf}"), to);
+            anew.set(&format!("AwW{leaf}"), to);
+            part.step(1.0 / 60.0);
+            anew.step(1.0 / 60.0);
+            assert!(bits(&part) == bits(&anew), "whole {whole} frame {f}: a blend in part differs from blending anew");
+            fewer += (part.recomputed() < anew.recomputed()) as usize;
+            if !whole && f > 0 && was != 0.0 && to != 0.0 && was != to {
+                assert_eq!((part.recomputed(), anew.recomputed()), (2, 25), "frame {f}: leaf {leaf} {was} to {to}");
+                moved += 1;
+            }
+        }
+        assert!(whole || moved > 300, "{moved} steps moved one leaf's weight");
+        assert!(fewer > 100, "whole {whole}: {fewer} steps blended in part");
+    }
+}

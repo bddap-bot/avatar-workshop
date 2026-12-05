@@ -31,6 +31,20 @@ impl Pose {
     fn iter(&self) -> impl Iterator<Item = (u32, f32, bool)> + '_ {
         self.0.iter().copied()
     }
+
+    /// This pose with what `fresh` gives in place of every target `only` marks.
+    fn merged(&self, only: &[bool], fresh: Pose) -> Pose {
+        let mut out = Vec::with_capacity(self.0.len().max(fresh.0.len()));
+        let mut fresh = fresh.0.into_iter().peekable();
+        for &e in self.0.iter().filter(|e| !only[e.0 as usize]) {
+            while let Some(f) = fresh.next_if(|f| f.0 < e.0) {
+                out.push(f);
+            }
+            out.push(e);
+        }
+        out.extend(fresh);
+        Pose(out)
+    }
 }
 
 
@@ -780,14 +794,21 @@ impl Animator {
     }
 
     /// Whether a step may take its blend from the frame before when nothing the blend reads has changed since a blend
-    /// that left everything as it found it; on from the start. Off, every step blends anew.
+    /// that left everything as it found it, and a direct tree whose leaves only changed weight blend again only what
+    /// those leaves write; on from the start. Off, every step blends anew.
     pub fn settle(&mut self, on: bool) {
         self.settled = if on { Settled::Cold(0) } else { Settled::Off };
+        self.playables.iter_mut().for_each(|p| p.rt.partial = on);
     }
 
     /// Whether the last step took its blend from the frame before.
     pub fn settled(&self) -> bool {
         self.reused
+    }
+
+    /// How many target values the last step's motion samples computed.
+    pub fn recomputed(&self) -> usize {
+        self.playables.iter().map(|p| p.rt.recomputed.get()).sum()
     }
 
     pub fn targets(&self) -> &[Target] {
@@ -1056,6 +1077,7 @@ impl Animator {
         }
 
         let prev = self.blended.clone();
+        self.playables.iter().for_each(|p| p.rt.recomputed.set(0));
         let clips = std::mem::take(&mut self.clips);
         let mut all_entered = Vec::new();
         for pi in 0..self.playables.len() {
@@ -2012,38 +2034,91 @@ fn motion_pose(rt: &ControllerRt, layer: usize, state: crate::model::StateId, sa
     let offset = rt.cycle_offset(layer, state);
     let mirror_phase: f32 = if rt.state_mirrors(layer, state) { 0.5 } else { 0.0 };
     // Where a still clip is sampled changes nothing it gives.
-    let still = ls.iter().all(|l| clips[l.clip as usize].variant(l.mirror).still && clips[l.clip as usize].variant(false).still);
-    let mut key = if still { vec![u32::MAX] } else { vec![time.to_bits(), offset.to_bits(), mirror_phase.to_bits(), starts.len() as u32] };
+    let still = ls.iter().all(|l| still(l, clips));
+    let mut key = if still { vec![ls.len() as u32, u32::MAX] } else { vec![ls.len() as u32, time.to_bits(), offset.to_bits(), mirror_phase.to_bits(), starts.len() as u32] };
     if !still {
         key.extend(starts.iter().flat_map(|&(b, t)| [b, t.to_bits()]));
     }
+    let sampled_at = key.len();
     key.extend(ls.iter().flat_map(|l| {
         [l.clip, l.weight.to_bits(), l.time_scale.to_bits(), l.cycle_offset.to_bits(), l.direct as u32 | (l.mirror as u32) << 1, l.id, l.gate.to_bits(), l.branch]
     }));
-    rt.pose_memo((layer, state, matches!(sample, Sample::Reference), additive), key, || motion_pose_anew(&ls, sample, time, offset, mirror_phase, starts, clips, defaults, additive))
+    rt.pose_memo((layer, state, matches!(sample, Sample::Reference), additive), key, |key, last| {
+        let blend = |only: Option<&[bool]>| motion_pose_anew(&ls, only, sample, time, offset, mirror_phase, starts, clips, defaults, additive);
+        let part = last.filter(|_| rt.partial).and_then(|(was, pose)| Some((stale_targets(&ls, key, was, sampled_at, clips, defaults.len())?, pose)));
+        let (pose, recomputed) = match part {
+            Some((only, last)) => {
+                let (fresh, recomputed) = blend(Some(&only));
+                (last.merged(&only, fresh), recomputed)
+            }
+            None => blend(None),
+        };
+        rt.recomputed.set(rt.recomputed.get() + recomputed);
+        pose
+    })
+}
+
+/// The targets a direct tree's blend must compute again when only its leaves' weights or where it samples moved since
+/// `was`, keyed as [`motion_pose`] keys them, leaf count first and the sample's bits before `sampled_at`: those the
+/// reweighted leaves write, and the animated leaves too when the sample moved, and while the weights leave a share of
+/// the rest pose every human slot. None when anything else changed. A target's blend reads only the leaves writing it
+/// and, for a rotation, its other components, which every clip writes with it.
+fn stale_targets(ls: &[Leaf], key: &[u32], was: &[u32], sampled_at: usize, clips: &[CompiledClip], targets: usize) -> Option<Vec<bool>> {
+    const WEIGHT: usize = 1;
+    const GATE: usize = 6;
+    if !ls.iter().any(|l| l.direct) || was.len() != key.len() || was[0] != key[0] {
+        return None;
+    }
+    let moved = key[..sampled_at] != was[..sampled_at];
+    let (key, was) = (&key[sampled_at..], &was[sampled_at..]);
+    let mut only = vec![false; targets];
+    let variant = |l: &Leaf| clips[l.clip as usize].variant(l.mirror);
+    for ((l, now), then) in ls.iter().zip(key.chunks(8)).zip(was.chunks(8)) {
+        if (0..8).any(|j| j != WEIGHT && j != GATE && now[j] != then[j]) {
+            return None;
+        }
+        if now[WEIGHT] != then[WEIGHT] || moved && !still(l, clips) {
+            variant(l).writes.iter().for_each(|&t| only[t as usize] = true);
+        }
+    }
+    let short = |w: &mut dyn Iterator<Item = f32>| 1.0 - w.sum::<f32>();
+    let (now, then) = (short(&mut ls.iter().map(|l| l.weight)), short(&mut was.chunks(8).map(|c| f32::from_bits(c[WEIGHT]))));
+    if now.to_bits() != then.to_bits() && (now > 0.0 || then > 0.0) {
+        ls.iter().for_each(|l| variant(l).human_slots().iter().for_each(|&t| only[t as usize] = true));
+    }
+    Some(only)
+}
+
+/// Whether a leaf gives the same wherever its clip is sampled, mirrored or as its own first frame.
+fn still(l: &Leaf, clips: &[CompiledClip]) -> bool {
+    clips[l.clip as usize].variant(l.mirror).still && clips[l.clip as usize].variant(false).still
 }
 
 #[allow(clippy::too_many_arguments)]
-fn motion_pose_anew(ls: &[Leaf], sample: Sample, time: f32, offset: f32, mirror_phase: f32, starts: &[(u32, f32)], clips: &[CompiledClip], defaults: &[f32], additive: bool) -> Pose {
-    let mut slot = vec![u32::MAX; defaults.len()];
-    ls.iter().for_each(|l| clips[l.clip as usize].variant(l.mirror).writes.iter().for_each(|&t| slot[t as usize] = 0));
-    let keys: Vec<u32> = (0..defaults.len() as u32).filter(|&t| slot[t as usize] == 0).collect();
-    keys.iter().enumerate().for_each(|(k, &t)| slot[t as usize] = k as u32);
-    let at = |t: u32| Some(slot[t as usize] as usize).filter(|&k| k != u32::MAX as usize);
+fn motion_pose_anew(ls: &[Leaf], only: Option<&[bool]>, sample: Sample, time: f32, offset: f32, mirror_phase: f32, starts: &[(u32, f32)], clips: &[CompiledClip], defaults: &[f32], additive: bool) -> (Pose, usize) {
+    let writes = |l: &Leaf| &clips[l.clip as usize].variant(l.mirror).writes;
+    // Leaves that write none of `only` add nothing to it.
+    let picked: Vec<&Leaf> = match only {
+        Some(o) => ls.iter().filter(|l| writes(l).iter().any(|&t| o[t as usize])).collect(),
+        None => ls.iter().collect(),
+    };
+    let mut keys: Vec<u32> = picked.iter().flat_map(|l| writes(l).iter().copied().filter(|&t| only.is_none_or(|o| o[t as usize]))).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    let at = |t: u32| keys.binary_search(&t).ok();
     let mut acc: Vec<(f32, bool)> = vec![(0.0, true); keys.len()];
     let direct = ls.iter().any(|l| l.direct);
     let mut rests = vec![false; keys.len()];
-    for l in ls {
+    for l in &picked {
         let c = clips[l.clip as usize].variant(l.mirror);
         let resting = || c.fill.iter().filter(|f| f.1.is_none()).filter_map(|f| at(f.0));
         resting().for_each(|k| rests[k] = true);
-        for &t in &c.writes {
-            let k = at(t).unwrap();
+        for k in c.writes.iter().filter_map(|&t| at(t)) {
             acc[k].1 &= rests[k];
         }
         resting().for_each(|k| rests[k] = false);
     }
-    let mut rotations: Vec<[u32; 4]> = ls.iter().flat_map(|l| clips[l.clip as usize].variant(l.mirror).rotations.iter().copied()).collect();
+    let mut rotations: Vec<[u32; 4]> = picked.iter().flat_map(|l| clips[l.clip as usize].variant(l.mirror).rotations.iter().copied()).collect();
     rotations.sort_unstable();
     rotations.dedup();
     let rotations: Vec<([u32; 4], Option<[usize; 4]>)> = rotations.into_iter().map(|q| (q, whole_at(q.map(at)))).collect();
@@ -2053,12 +2128,12 @@ fn motion_pose_anew(ls: &[Leaf], sample: Sample, time: f32, offset: f32, mirror_
     let mut weighted = vec![false; keys.len()];
     let mut own: Vec<Option<f32>> = vec![None; keys.len()];
     let mut touched: Vec<usize> = Vec::new();
-    for l in ls.iter().filter(|l| l.weight != 0.0 || l.direct) {
+    for l in picked.iter().filter(|l| l.weight != 0.0 || l.direct) {
         let c = clips[l.clip as usize].variant(l.mirror);
         touched.iter().for_each(|&k| own[k] = None);
         touched.clear();
         let mut put = |t: u32, v: f32| {
-            let k = at(t).expect("a clip samples only what the motion writes");
+            let Some(k) = at(t) else { return assert!(only.is_some(), "a clip samples only what the motion writes") };
             if own[k].replace(v).is_none() {
                 touched.push(k);
             }
@@ -2133,7 +2208,8 @@ fn motion_pose_anew(ls: &[Leaf], sample: Sample, time: f32, offset: f32, mirror_
         let Some(v) = Some(glam::Quat::from_array(k.map(|k| acc[k].0))).filter(|v| v.length_squared() > 0.0) else { continue };
         k.iter().zip(v.normalize().to_array()).for_each(|(&k, c)| acc[k].0 = c);
     }
-    Pose(keys.into_iter().zip(acc).zip(kept).filter(|x| x.1).map(|((t, (v, f)), _)| (t, v, f)).collect())
+    let blended = keys.len();
+    (Pose(keys.into_iter().zip(acc).zip(kept).filter(|x| x.1).map(|((t, (v, f)), _)| (t, v, f)).collect()), blended)
 }
 
 /// Where each of a quaternion's four components sits, when all are present.

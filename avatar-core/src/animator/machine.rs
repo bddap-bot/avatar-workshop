@@ -155,6 +155,10 @@ pub struct ControllerRt {
     /// Each additive layer's offsets outside a transition, with the reference and the sample they came from.
     #[allow(clippy::type_complexity)]
     pub(crate) additive_memo: std::cell::RefCell<Vec<Option<(std::rc::Rc<super::Pose>, std::rc::Rc<super::Pose>, std::rc::Rc<super::Offsets>)>>>,
+    /// Whether a direct tree's blend computes again only what changed in it.
+    pub(crate) partial: bool,
+    /// The target values this controller's motion samples computed since the animator's step began.
+    pub(crate) recomputed: std::cell::Cell<usize>,
 }
 
 pub(crate) struct LayerMemo {
@@ -256,7 +260,7 @@ impl ControllerRt {
                 }
             }
         }
-        ControllerRt { params, index, layers, layer_defs: controller.layers.clone(), curve_controlled, names, leaf_memo: Default::default(), pose_memo: Default::default(), layer_memo: std::cell::RefCell::new((0..controller.layers.len()).map(|_| None).collect()), layer_generation: Default::default(), walks: Default::default(), state_clips: Default::default(), additive_memo: std::cell::RefCell::new((0..controller.layers.len()).map(|_| None).collect()) }
+        ControllerRt { params, index, layers, layer_defs: controller.layers.clone(), curve_controlled, names, leaf_memo: Default::default(), pose_memo: Default::default(), layer_memo: std::cell::RefCell::new((0..controller.layers.len()).map(|_| None).collect()), layer_generation: Default::default(), walks: Default::default(), state_clips: Default::default(), additive_memo: std::cell::RefCell::new((0..controller.layers.len()).map(|_| None).collect()), partial: true, recomputed: Default::default() }
     }
 
     pub fn clip_ids(&self) -> Vec<u32> {
@@ -377,20 +381,22 @@ impl ControllerRt {
         Some(f(entry))
     }
 
-    /// The pose sampled under `key`: the last one sampled under the same key, else `anew`'s.
-    pub(crate) fn pose_memo(&self, at: (usize, StateId, bool, bool), key: Vec<u32>, anew: impl FnOnce() -> super::Pose) -> std::rc::Rc<super::Pose> {
+    /// The pose sampled under `key`: the last one sampled under the same key, else what `anew` makes of the key and
+    /// the last key and pose.
+    pub(crate) fn pose_memo(&self, at: (usize, StateId, bool, bool), key: Vec<u32>, anew: impl FnOnce(&[u32], Option<(&[u32], &super::Pose)>) -> super::Pose) -> std::rc::Rc<super::Pose> {
         if let Some((k, pose)) = self.pose_memo.borrow().get(&at) {
             if *k == key {
                 return pose.clone();
             }
         }
-        let anew = anew();
-        let mut memo = self.pose_memo.borrow_mut();
+        let last = self.pose_memo.borrow_mut().remove(&at);
+        let anew = anew(&key, last.as_ref().map(|(k, p)| (k.as_slice(), &**p)));
         // A resample that gives what the last one gave keeps its identity, so a layer memo over it still holds.
-        let pose = match memo.get(&at) {
-            Some((_, old)) if old.bits_eq(&anew) => old.clone(),
+        let pose = match last {
+            Some((_, old)) if old.bits_eq(&anew) => old,
             _ => std::rc::Rc::new(anew),
         };
+        let mut memo = self.pose_memo.borrow_mut();
         memo.insert(at, (key, pose.clone()));
         pose
     }
