@@ -7,8 +7,10 @@ use avatar_core::evaluate::{Evaluator, Input};
 use glam::{Quat, Vec3};
 use avatar_core::physbones::{HandCollider, Toucher, Transform};
 use avatar_core::replay::Replay;
+use avatar_core::sps::{Socket, SAMPLES};
 use avatar_core::Avatar;
-use godot::classes::{Material, MeshInstance3D, Node3D, RenderingServer, Skeleton3D};
+use godot::classes::image::Format;
+use godot::classes::{Image, ImageTexture, Material, MeshInstance3D, Node3D, RenderingServer, ShaderMaterial, Skeleton3D};
 use godot::prelude::*;
 
 struct AvatarCore;
@@ -63,6 +65,13 @@ pub struct AvatarHands {
     hands: Vec<HandCollider>,
 }
 
+/// One avatar's sockets after a frame, in the world, for the plugs of the avatars around it.
+#[derive(GodotClass)]
+#[class(no_init, base = RefCounted)]
+pub struct AvatarSockets {
+    sockets: Vec<Socket>,
+}
+
 /// One avatar's frames through [`Evaluator`].
 #[derive(GodotClass)]
 #[class(no_init, base = RefCounted)]
@@ -83,6 +92,24 @@ struct Scene {
     materials: Vec<Gd<Material>>,
     shapes: HashMap<(u32, String), i32>,
     renderer_of: HashMap<u32, usize>,
+    /// Each plug's bending materials, outline passes included.
+    plugs: Vec<Vec<Gd<ShaderMaterial>>>,
+    markers: Vec<bool>,
+}
+
+/// A material and the passes drawn after it.
+fn passes(m: &Gd<Material>) -> Vec<Gd<ShaderMaterial>> {
+    std::iter::successors(m.clone().try_cast::<ShaderMaterial>().ok(), |m| m.get_next_pass().and_then(|n| n.try_cast::<ShaderMaterial>().ok())).collect()
+}
+
+/// A plug's rest pose as the vertex shader reads it, its texels in rows of up to 4096.
+fn bake_texture(texels: &[[f32; 4]]) -> Option<Gd<ImageTexture>> {
+    let width = texels.len().clamp(1, 4096);
+    let height = texels.len().div_ceil(width).max(1);
+    let mut bytes: Vec<u8> = texels.iter().flatten().flat_map(|f| f.to_le_bytes()).collect();
+    bytes.resize(width * height * 16, 0);
+    let image = Image::create_from_data(width as i32, height as i32, false, Format::RGBAF, &PackedByteArray::from(bytes.as_slice()))?;
+    ImageTexture::create_from_image(&image)
 }
 
 /// Scale as column lengths, the sign of a mirror on the first; the rotation from the two longest independent columns,
@@ -163,6 +190,8 @@ impl AvatarEvaluator {
             materials: materials.iter_shared().collect(),
             shapes: HashMap::new(),
             renderer_of: self.evaluator.renderer_nodes().iter().enumerate().map(|(r, n)| (*n, r)).collect(),
+            plugs: vec![],
+            markers: (0..drawn).map(|r| self.evaluator.markers().any(|m| m == r)).collect(),
         });
         let s = self.scene.as_mut().expect("bound");
         for (r, slots) in self.slots.iter().enumerate() {
@@ -173,6 +202,34 @@ impl AvatarEvaluator {
                 }
             }
         }
+        for plug in self.evaluator.plugs() {
+            let bending: Vec<Gd<ShaderMaterial>> = plug.materials.iter().filter_map(|i| s.materials.get(*i as usize)).flat_map(passes).collect();
+            let texture = bake_texture(&plug.texels);
+            for m in &bending {
+                let mut m = m.clone();
+                m.set_shader_parameter("sps_bake", &texture.to_variant());
+                m.set_shader_parameter("sps_vertices", &(plug.vertices as i64).to_variant());
+            }
+            s.plugs.push(bending);
+        }
+    }
+
+    /// The glTF materials whose vertex shader bends a plug: `AvatarScene` draws each with `sps.gdshaderinc`.
+    #[func]
+    fn sps_materials(&self) -> PackedInt32Array {
+        self.evaluator.plugs().iter().flat_map(|p| p.materials.iter().map(|m| *m as i32)).collect()
+    }
+
+    /// The samples of a plug's curve each frame, the size of `sps.gdshaderinc`'s table.
+    #[func]
+    fn sps_samples() -> i64 {
+        SAMPLES as i64
+    }
+
+    /// This avatar's sockets after the last frame, named `player` for the avatars around it.
+    #[func]
+    fn sockets(&self, player: i64) -> Gd<AvatarSockets> {
+        Gd::from_object(AvatarSockets { sockets: self.evaluator.sockets(player.cast_unsigned()) })
     }
 
     fn node(&self, node: i32) -> Option<usize> {
@@ -270,8 +327,8 @@ impl AvatarEvaluator {
     /// `evaluate` with the root from the parts of its pose, as given, the animator advancing `animator_dt` seconds while
     /// PhysBones and contacts advance `dt`, as a replay of a recording whose animator clock runs apart.
     #[func]
-    fn evaluate_parts(&mut self, dt: f32, animator_dt: f32, position: Vector3, rotation: Quaternion, hands: VarArray) {
-        self.frame(dt, animator_dt, parts(position, rotation, Vector3::ONE), hands)
+    fn evaluate_parts(&mut self, dt: f32, animator_dt: f32, position: Vector3, rotation: Quaternion, others: VarArray) {
+        self.frame(dt, animator_dt, parts(position, rotation, Vector3::ONE), others)
     }
 
     /// Before the first frame: the avatar stood loaded `frames` PhysBones steps already, as a recording's did.
@@ -322,20 +379,21 @@ impl AvatarEvaluator {
     }
 
     /// Evaluates a frame `dt` seconds after the last, the avatar root at `root` in the world, with the poses set
-    /// since the last frame and the other avatars' `hands`.
+    /// since the last frame and `others`: each other avatar's `hands(player)` and `sockets(player)`.
     #[func]
-    fn evaluate(&mut self, dt: f32, root: Transform3D, hands: VarArray) {
-        self.frame(dt, dt, from_godot(root), hands)
+    fn evaluate(&mut self, dt: f32, root: Transform3D, others: VarArray) {
+        self.frame(dt, dt, from_godot(root), others)
     }
 
-    fn frame(&mut self, dt: f32, animator_dt: f32, root: Transform, hands: VarArray) {
+    fn frame(&mut self, dt: f32, animator_dt: f32, root: Transform, others: VarArray) {
         if self.replay.is_some() {
             godot_error!("avatar: a replay's frames come from `step`");
             return;
         }
         let poses = std::mem::take(&mut self.poses);
-        let others: Vec<HandCollider> = hands.iter_shared().filter_map(|h| h.try_to::<Gd<AvatarHands>>().ok()).flat_map(|h| h.bind().hands.clone()).collect();
-        self.evaluator.evaluate_clocked(&Input { dt, root, poses: &poses, held: &[], senders: &[], hands: &others }, animator_dt);
+        let sockets: Vec<Socket> = others.iter_shared().filter_map(|s| s.try_to::<Gd<AvatarSockets>>().ok()).flat_map(|s| s.bind().sockets.clone()).collect();
+        let hands: Vec<HandCollider> = others.iter_shared().filter_map(|h| h.try_to::<Gd<AvatarHands>>().ok()).flat_map(|h| h.bind().hands.clone()).collect();
+        self.evaluator.evaluate_clocked(&Input { dt, root, poses: &poses, held: &[], senders: &[], hands: &hands, sockets: &sockets }, animator_dt);
     }
 
     /// This avatar's hand and finger colliders after the last frame, named `player` for the avatars around it.
@@ -364,7 +422,7 @@ impl AvatarEvaluator {
         let mut server = RenderingServer::singleton();
         for (r, m) in s.renderers.iter().enumerate() {
             if let Some(m) = m {
-                server.instance_set_visible(m.get_instance(), e.shown(r) && m.is_visible_in_tree());
+                server.instance_set_visible(m.get_instance(), e.shown(r) && !s.markers[r] && m.is_visible_in_tree());
             }
         }
         for (node, shape, w) in &out.blendshapes {
@@ -378,6 +436,24 @@ impl AvatarEvaluator {
             let Some(m) = renderer(node).and_then(|r| s.renderers[r].as_mut()) else { continue };
             if let Some(mat) = s.materials.get(*material as usize).filter(|_| (*slot as i32) < m.get_surface_override_material_count()) {
                 m.set_surface_override_material(*slot as i32, mat);
+            }
+        }
+        for (bend, bending) in out.plugs.iter().zip(&s.plugs) {
+            let at = bend.as_ref().map_or(Vector4::ZERO, |b| Vector4::new(b.weight, b.scale, b.span, b.shapes.len() as f32)).to_variant();
+            let v = |x: Vec3, w: f32| Vector4::new(x.x, x.y, x.z, w);
+            let table = bend.as_ref().map(|b| b.samples.iter().flat_map(|s| [v(s.position, s.radius), v(s.forward, 0.0), v(s.up, 0.0)]).collect::<PackedVector4Array>().to_variant());
+            let shapes = bend.as_ref().filter(|b| !b.shapes.is_empty()).map(|b| {
+                b.shapes.chunks(4).map(|c| Vector4::new(c[0], c.get(1).copied().unwrap_or(0.0), c.get(2).copied().unwrap_or(0.0), c.get(3).copied().unwrap_or(0.0))).collect::<PackedVector4Array>().to_variant()
+            });
+            for m in bending {
+                let mut m = m.clone();
+                m.set_shader_parameter("sps_frame", &at);
+                if let Some(t) = &table {
+                    m.set_shader_parameter("sps_table", t);
+                }
+                if let Some(c) = &shapes {
+                    m.set_shader_parameter("sps_shapes", c);
+                }
             }
         }
     }

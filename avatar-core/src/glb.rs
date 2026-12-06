@@ -27,12 +27,17 @@ pub struct Avatar {
 }
 
 impl Avatar {
+    /// A glTF image's encoded bytes, from its buffer view in the binary chunk.
+    pub fn image(&self, image: usize) -> Option<&[u8]> {
+        let view = self.gltf.get("images")?.get(image)?.get("bufferView")?;
+        let view = self.gltf.get("bufferViews")?.get(view.as_u64()? as usize)?;
+        let start = view.get("byteOffset").and_then(|o| o.as_u64()).unwrap_or(0) as usize;
+        self.bin.get(start..start.checked_add(view.get("byteLength")?.as_u64()? as usize)?)
+    }
+
     /// A glTF image's width and height, read from its PNG or JPEG header; None for any other or a malformed one.
     pub fn image_size(&self, image: usize) -> Option<[u32; 2]> {
-        let view = &self.gltf.get("images")?[image]["bufferView"];
-        let view = &self.gltf.get("bufferViews")?[view.as_u64()? as usize];
-        let start = view["byteOffset"].as_u64().unwrap_or(0) as usize;
-        let b = self.bin.get(start..start.checked_add(view["byteLength"].as_u64()? as usize)?)?;
+        let b = self.image(image)?;
         let be = |at: usize, n: usize| b.get(at..at + n).map(|s| s.iter().fold(0u32, |a, &x| a << 8 | x as u32));
         if b.starts_with(b"\x89PNG\r\n\x1a\n") {
             return Some([be(16, 4)?, be(20, 4)?]);

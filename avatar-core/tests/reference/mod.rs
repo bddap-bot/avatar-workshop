@@ -430,6 +430,7 @@ impl Replay {
                 held: &pinned,
                 senders: &outside,
                 hands: &hands,
+                sockets: &[],
             };
             ev.evaluate_animated(&input, &Animated { locals: &frame.locals, active: &frame.active, physbones: &frame.enabled, fields: &fields });
             each(self.first as f64 + x, &ev);

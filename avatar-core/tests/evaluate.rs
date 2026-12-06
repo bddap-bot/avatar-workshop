@@ -13,7 +13,7 @@ fn fixture() -> avatar_core::Avatar {
 }
 
 fn input(dt: f32) -> Input<'static> {
-    Input { dt, root: Transform::IDENTITY, poses: &[], held: &[], senders: &[], hands: &[] }
+    Input { dt, root: Transform::IDENTITY, poses: &[], held: &[], senders: &[], hands: &[], sockets: &[] }
 }
 
 #[test]

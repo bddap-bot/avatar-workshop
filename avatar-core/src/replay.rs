@@ -133,7 +133,7 @@ impl Replay {
             ev.set_head(h);
             fed.head = Some(h);
         }
-        ev.evaluate_clocked(&Input { dt: FRAME_DT, root: self.root, poses: &self.poses, held: &[], senders: &[], hands: &[] }, animator_dt);
+        ev.evaluate_clocked(&Input { dt: FRAME_DT, root: self.root, poses: &self.poses, held: &[], senders: &[], hands: &[], sockets: &[] }, animator_dt);
         self.fed = fed;
         Ok(Some(f))
     }

@@ -318,11 +318,13 @@ namespace AvatarWorkshop.Exporter
 
         static int Wrap(TextureWrapMode w) => w switch { TextureWrapMode.Clamp => 33071, TextureWrapMode.Mirror => 33648, _ => 10497 };
 
-        // A texture with no PNG or JPEG source file is drawn into an 8-bit render target and stored as PNG.
+        // A texture with no PNG or JPEG source file is stored as PNG: a readable 8-bit RGBA one as its own bytes, which
+        // a texture of packed data (a plug's bake) needs exact, any other drawn into an 8-bit render target.
         byte[] Encode(Texture2D t)
         {
             var importer = AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(t)) as TextureImporter;
             bool normal = importer != null && importer.textureType == TextureImporterType.NormalMap;
+            if (t.isReadable && t.format == TextureFormat.RGBA32 && !normal) return t.EncodeToPNG();
             bool linear = normal || (importer != null ? !importer.sRGBTexture : !GraphicsFormatUtility.IsSRGBFormat(t.graphicsFormat));
             if (GraphicsFormatUtility.IsHDRFormat(t.graphicsFormat)) Drop("HDR texture stored as 8-bit PNG");
             var rt = RenderTexture.GetTemporary(t.width, t.height, 0, RenderTextureFormat.ARGB32, linear ? RenderTextureReadWrite.Linear : RenderTextureReadWrite.sRGB);

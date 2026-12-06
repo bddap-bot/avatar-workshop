@@ -5,6 +5,7 @@ extends RefCounted
 ## compatibility plugin converts them (LICENSE-three-vrm).
 
 const INCLUDE := "res://addons/avatar_workshop/mtoon.gdshaderinc"
+const Sps := preload("res://addons/avatar_workshop/sps.gd")
 ## A project whose scene buffer stores the square root of linear light sets this, so blended materials mix as UniVRM's.
 const SQUARE_ROOT_SCENE_BUFFER := "avatar_workshop/rendering/square_root_scene_buffer"
 
@@ -13,15 +14,20 @@ static var _lock := Mutex.new()
 
 
 ## For each record, its ShaderMaterial with the outline as its next pass, or null for a record that is not MToon.
-## `textures` holds the model's textures by index. Blended materials draw in their render queues' order, each outline
-## right after its own material. Asks the renderer nothing back, so it is safe on a worker while the main thread waits.
-static func materials(records: Array, textures: Array) -> Array:
+## `textures` holds the model's textures by index; the records `plugs` holds the indices of bend a plug
+## (`sps.gdshaderinc`). Blended materials draw in their render queues' order, each outline right after its own
+## material. Asks the renderer nothing back, so it is safe on a worker while the main thread waits.
+static func materials(records: Array, textures: Array, plugs := PackedInt32Array()) -> Array:
 	var queues := []
 	for r: Variant in records:
 		if _mtoon(r) and r.get("blend") is Dictionary and not queues.has(_queue(r)):
 			queues.append(_queue(r))
 	queues.sort()
-	return records.map(func(r: Variant) -> Variant: return _material_of(r, textures, maxi(2 * queues.find(_queue(r)) - 2 * queues.size(), -128)) if _mtoon(r) else null)
+	var out := []
+	for i in records.size():
+		var r: Variant = records[i]
+		out.append(_material_of(r, textures, maxi(2 * queues.find(_queue(r)) - 2 * queues.size(), -128), i in plugs) if _mtoon(r) else null)
+	return out
 
 
 static func _mtoon(r: Variant) -> bool:
@@ -33,11 +39,13 @@ static func _queue(r: Dictionary) -> int:
 	return int(q) if (q is int or q is float) and is_finite(float(q)) else 3000
 
 
-static func _material_of(record: Dictionary, textures: Array, priority: int) -> ShaderMaterial:
+static func _material_of(record: Dictionary, textures: Array, priority: int, plug: bool) -> ShaderMaterial:
 	var p: Dictionary = record.get("declared") if record.get("declared") is Dictionary else {}
 	var v0 := str(record.get("version", "")) == "0.x"
 	var u := _uniforms(p, v0)
 	var defines: Array[String] = []
+	if plug:
+		defines.append_array(Sps.defines())
 	if v0:
 		defines.append("V0")
 	var cull := str(record.get("cull", ""))

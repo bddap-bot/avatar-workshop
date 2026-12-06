@@ -10,6 +10,7 @@ use crate::constraints::{Constraints, Scene};
 use crate::contacts::{Contacts, Sender};
 use crate::humanoid::{muscle_names, Body, Human};
 use crate::physbones::{Error, Frame, HandCollider, Motion, Nodes, PhysBones, Toucher, Transform, STEP};
+use crate::sps::{Bend, Plug, Socket, Sps};
 use crate::Avatar;
 
 /// What the host gives each frame.
@@ -30,6 +31,8 @@ pub struct Input<'a> {
     /// Other avatars' hand and finger colliders, each from its own avatar's [`Evaluator::hands`]; never this one's own,
     /// which it already holds.
     pub hands: &'a [HandCollider],
+    /// Other avatars' sockets, each from its own avatar's [`Evaluator::sockets`]; never this one's own.
+    pub sockets: &'a [Socket],
 }
 
 /// What animation leaves, given by a host that does not run the core's animator on this avatar.
@@ -63,6 +66,8 @@ pub struct Output {
     pub slots: Vec<(u32, u32, u32)>,
     /// (particle system node, serialized property, value).
     pub particles: Vec<(u32, String, f32)>,
+    /// Each plug's bend, in [`Evaluator::plugs`] order; none for a plug drawn untouched.
+    pub plugs: Vec<Option<Bend>>,
 }
 
 #[derive(Default)]
@@ -88,6 +93,7 @@ pub struct Evaluator {
     constraints: Constraints,
     physbones: PhysBones,
     contacts: Contacts,
+    sps: Sps,
     transforms: Vec<(usize, TransformTargets)>,
     node_active: Vec<(usize, usize)>,
     physbone_enabled: Vec<(usize, usize)>,
@@ -127,6 +133,7 @@ impl Evaluator {
             constraints: Constraints::new(avatar)?,
             physbones: PhysBones::new(avatar)?,
             contacts: Contacts::new(avatar)?,
+            sps: Sps::default(),
             transforms: vec![],
             node_active: vec![],
             physbone_enabled: vec![],
@@ -206,6 +213,8 @@ impl Evaluator {
             }
         }
         e.physbones.set_animated(animated);
+        e.sps = Sps::new(avatar, &e.materials.iter().map(|(_, n, p)| (*n, p.clone())).collect::<Vec<_>>());
+        e.output.plugs = e.sps.frames().to_vec();
         e.transforms = transforms.into_iter().enumerate().filter_map(|(n, t)| t.map(|t| (n, t))).collect();
         e.output.active.clone_from(&e.authored_active);
         e.output.renderers.clone_from(&e.authored_renderers);
@@ -308,6 +317,22 @@ impl Evaluator {
         self.physbones.hands(player, &self.root, &self.output.space)
     }
 
+    /// This avatar's sockets that drew in the last frame, in the world, named by the host's `player` for it: what the
+    /// host gives the avatars around it in [`Input::sockets`].
+    pub fn sockets(&self, player: u64) -> Vec<Socket> {
+        self.sps.sockets(player)
+    }
+
+    /// The model's plugs, whose bends [`Output::plugs`] holds.
+    pub fn plugs(&self) -> &[Plug] {
+        self.sps.plugs()
+    }
+
+    /// [`Sps::markers`].
+    pub fn markers(&self) -> impl Iterator<Item = usize> + '_ {
+        self.sps.markers()
+    }
+
     /// Evaluates a frame, the core's animator posing the avatar.
     pub fn evaluate(&mut self, input: &Input) -> &Output {
         self.evaluate_clocked(input, input.dt)
@@ -365,6 +390,7 @@ impl Evaluator {
             self.output.renderers[*r] = values[*i] != 0.0;
         }
         self.write_bound();
+        self.bend(input);
         &self.output
     }
 
@@ -380,7 +406,16 @@ impl Evaluator {
         }
         self.start(input, animated.active, animated.physbones);
         self.dynamics(input, animated.locals.to_vec(), animated.active.to_vec(), animated.physbones);
+        self.bend(input);
         &self.output
+    }
+
+    /// Bends each plug toward the sockets this frame left, its own avatar's and the input's.
+    fn bend(&mut self, input: &Input) {
+        let shown: Vec<bool> = (0..self.renderer_nodes.len()).map(|r| self.shown(r)).collect();
+        let scene = crate::sps::Scene { root: Transform { scale: Vec3::ONE, ..input.root }, space: &self.output.space, shown: &shown, materials: &self.output.materials };
+        self.sps.advance(&scene, input.sockets);
+        self.output.plugs.clone_from_slice(self.sps.frames());
     }
 
     fn start(&mut self, input: &Input, active: &[bool], enabled: &[bool]) {

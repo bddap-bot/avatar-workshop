@@ -138,6 +138,7 @@ func _init() -> void:
 	replay()
 	skinned_transform()
 	authored_weights()
+	plugs()
 	print("core: %s (%d checks)" % ["ok" if failures == 0 else "FAILED", checks])
 	quit(0 if failures == 0 else 1)
 
@@ -182,8 +183,8 @@ func replay() -> void:
 
 
 ## The synthetic fixture with its one `old` text replaced by `new`.
-func synthetic_with(old: String, new: String) -> Variant:
-	var glb := FileAccess.get_file_as_bytes(FIXTURES + "synthetic.glb")
+func synthetic_with(old: String, new: String, file := "synthetic.glb") -> Variant:
+	var glb := FileAccess.get_file_as_bytes(FIXTURES + file)
 	var length := glb.decode_u32(12)
 	var source := glb.slice(20, 20 + length).get_string_from_utf8()
 	check(source.count(old) == 1, "the synthetic fixture holds %s once" % old)
@@ -241,3 +242,62 @@ func authored_weights() -> void:
 			ev.apply()
 			check(m.get_blend_shape_value(1) == 0.0 and is_equal_approx(m.get_blend_shape_value(17), 0.25), "a frame keeps the authored weight animation does not set, and sets the one it does: %s" % [[m.get_blend_shape_value(1), m.get_blend_shape_value(17)]])
 		(opened.root as Node).free()
+
+
+## The plug fixture: the plug's material bends it from the core's table, by vertex ids the imported mesh keeps in the
+## glTF's order, and another avatar's sockets reach a plug through `evaluate`.
+func plugs() -> void:
+	var model: Variant = read("sps.glb")
+	var packed := AvatarScene.pack(model)
+	var opened := AvatarScene.instance(packed)
+	var ev: AvatarEvaluator = opened.evaluator
+	var bending: PackedInt32Array = ev.sps_materials()
+	check(bending.size() == 1, "the plug fixture has one bending material: %s" % bending)
+	var renderers: Array = packed.json.renderers
+	var r := renderers.find_custom(func(x: Dictionary) -> bool: return x.materials.has(float(bending[0])) or x.materials.has(bending[0]))
+	var mesh := (opened.root as Node).get_node(packed.renderers[r]) as MeshInstance3D
+	var material := mesh.get_surface_override_material(0) as ShaderMaterial
+	check(material != null and material.shader.code.contains("#define SPS\n"), "the plug draws with a bending shader")
+	check(material.get_shader_parameter("sps_bake") is Texture2D and material.get_shader_parameter("sps_vertices") == 72, "its bake and vertex count are bound")
+	check(ordered(mesh, model, int(renderers[r].node)), "the imported plug keeps the glTF's vertices in order, the bake's ids")
+	var untangented: Variant = synthetic_with("\"NORMAL\":45,\"TANGENT\":46,", "\"NORMAL\":45,", "sps.glb")
+	var bare := AvatarScene.instance(AvatarScene.pack(untangented))
+	check(ordered((bare.root as Node).get_node(packed.renderers[r]), untangented, int(renderers[r].node)), "and keeps them while Godot generates its tangents")
+	(bare.root as Node).free()
+	check(material.get_shader_parameter("sps_frame") == null or material.get_shader_parameter("sps_frame").x == 0.0, "nothing bends before a frame")
+	ev.evaluate(1.0 / 60.0, Transform3D.IDENTITY, [])
+	ev.apply()
+	var frame: Vector4 = material.get_shader_parameter("sps_frame")
+	var table: PackedVector4Array = material.get_shader_parameter("sps_table")
+	check(frame.x == 1.0 and is_equal_approx(frame.z, 0.2) and table.size() == 3 * AvatarEvaluator.sps_samples(), "a frame bends the plug into its socket: %s, %d table entries" % [frame, table.size()])
+	var sockets: AvatarSockets = ev.sockets(3)
+	var plain: Variant = synthetic_with("{\"node\":15,\"enabled\":true", "{\"node\":15,\"enabled\":false", "sps.glb")
+	var other := AvatarScene.instance(AvatarScene.pack(plain))
+	var away: AvatarEvaluator = other.evaluator
+	away.evaluate(1.0 / 60.0, Transform3D(Basis.IDENTITY, Vector3(0, 0, -0.1)), [sockets])
+	away.apply()
+	var far := ((other.root as Node).get_node(packed.renderers[r]) as MeshInstance3D).get_surface_override_material(0) as ShaderMaterial
+	check(far.get_shader_parameter("sps_frame").x == 1.0, "a plug with no socket of its own bends into another avatar's")
+	away.evaluate(1.0 / 60.0, Transform3D(Basis.IDENTITY, Vector3(0, 0, -0.1)), [])
+	away.apply()
+	check(far.get_shader_parameter("sps_frame").x == 0.0, "without them it does not")
+	(opened.root as Node).free()
+	(other.root as Node).free()
+
+
+## Whether `mesh`'s first surface holds the vertices of glTF `node`'s mesh in the glTF's order.
+func ordered(mesh: MeshInstance3D, model: AvatarModel, node: int) -> bool:
+	var glb: PackedByteArray = model.glb()
+	var length := glb.decode_u32(12)
+	var gltf: Dictionary = JSON.parse_string(glb.slice(20, 20 + length).get_string_from_utf8())
+	var bin := glb.slice(28 + length)
+	var accessor: Dictionary = gltf.accessors[int(gltf.meshes[int(gltf.nodes[node].mesh)].primitives[0].attributes.POSITION)]
+	var view: Dictionary = gltf.bufferViews[int(accessor.bufferView)]
+	var vertices: PackedVector3Array = mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	if vertices.size() != int(accessor.count):
+		return false
+	for v in vertices.size():
+		var at := int(view.get("byteOffset", 0)) + 12 * v
+		if vertices[v].distance_to(Vector3(bin.decode_float(at), bin.decode_float(at + 4), bin.decode_float(at + 8))) > 1e-5:
+			return false
+	return true

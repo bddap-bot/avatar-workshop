@@ -372,6 +372,32 @@ pub fn authored_all(avatar: &Avatar, targets: &Targets) -> Vec<f32> {
     targets.list.iter().map(|t| default_of(avatar, t, &rest)).collect()
 }
 
+/// What a material property binding on renderer `node` reads before animation writes it: the first of the renderer's
+/// materials whose shader declares the property, a texture's `_ST` as its tiling and offset.
+pub(crate) fn material_default(avatar: &Avatar, node: u32, prop: &str) -> f32 {
+    let m = &avatar.model;
+    let (base, comp) = match prop.rsplit_once('.') {
+        Some((b, c)) if c.len() == 1 && "rgbaxyzw".contains(c) => (b, Some(c)),
+        _ => (prop, None),
+    };
+    let Some(r) = m.renderers.iter().find(|r| r.node.0 == node) else { return 0.0 };
+    let i = comp.map(|c| "rgbaxyzw".find(c).unwrap() % 4);
+    if let Some(texture) = base.strip_suffix("_ST") {
+        let found = r.materials.iter().filter_map(|i| m.materials.get(i.0 as usize)).find_map(|x| x.declared.get(texture));
+        if let Some(MaterialProperty::Texture(t)) = found {
+            return [t.tiling[0], t.tiling[1], t.offset[0], t.offset[1]][i.unwrap_or(0)];
+        }
+    }
+    let Some(p) = r.materials.iter().filter_map(|i| m.materials.get(i.0 as usize)).find_map(|x| x.declared.get(base)) else { return 0.0 };
+    match (p, i) {
+        (MaterialProperty::Float(v), _) => *v,
+        (MaterialProperty::Int(v), _) => *v as f32,
+        (MaterialProperty::Color(v) | MaterialProperty::Vector(v), Some(i)) => v[i],
+        (MaterialProperty::Color(v) | MaterialProperty::Vector(v), None) => v[0],
+        (MaterialProperty::Texture(_), _) => 0.0,
+    }
+}
+
 fn default_of(avatar: &Avatar, t: &Target, rest: &[crate::physbones::Transform]) -> f32 {
     let m = &avatar.model;
     match t {
@@ -385,28 +411,7 @@ fn default_of(avatar: &Avatar, t: &Target, rest: &[crate::physbones::Transform])
             let weights = if node["weights"].is_array() { &node["weights"] } else { &avatar.gltf["meshes"][mesh as usize]["weights"] };
             weights[i].as_f64().unwrap_or(0.0) as f32 * 100.0
         }
-        Target::MaterialProperty(n, prop) => {
-            let (base, comp) = match prop.rsplit_once('.') {
-                Some((b, c)) if c.len() == 1 && "rgbaxyzw".contains(c) => (b, Some(c)),
-                _ => (prop.as_str(), None),
-            };
-            let Some(r) = m.renderers.iter().find(|r| r.node.0 == *n) else { return 0.0 };
-            let i = comp.map(|c| "rgbaxyzw".find(c).unwrap() % 4);
-            if let Some(texture) = base.strip_suffix("_ST") {
-                let found = r.materials.iter().filter_map(|i| m.materials.get(i.0 as usize)).find_map(|x| x.declared.get(texture));
-                if let Some(MaterialProperty::Texture(t)) = found {
-                    return [t.tiling[0], t.tiling[1], t.offset[0], t.offset[1]][i.unwrap_or(0)];
-                }
-            }
-            let Some(p) = r.materials.iter().filter_map(|i| m.materials.get(i.0 as usize)).find_map(|x| x.declared.get(base)) else { return 0.0 };
-            match (p, i) {
-                (MaterialProperty::Float(v), _) => *v,
-                (MaterialProperty::Int(v), _) => *v as f32,
-                (MaterialProperty::Color(v) | MaterialProperty::Vector(v), Some(i)) => v[i],
-                (MaterialProperty::Color(v) | MaterialProperty::Vector(v), None) => v[0],
-                (MaterialProperty::Texture(_), _) => 0.0,
-            }
-        }
+        Target::MaterialProperty(n, prop) => material_default(avatar, *n, prop),
         Target::Translation(n, a) => rest.get(*n as usize).map_or(0.0, |r| r.translation[axis_index(*a)]),
         Target::Rotation(n, a) => rest.get(*n as usize).map_or(0.0, |r| {
             let q = r.rotation;

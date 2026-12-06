@@ -3,6 +3,7 @@
 
 
 const MToon = preload("res://addons/avatar_workshop/mtoon.gd")
+const Sps = preload("res://addons/avatar_workshop/sps.gd")
 
 
 ## `{scene, model, json, textures, ...binding}` safe to share between instances, or `{error}` naming why the model has
@@ -64,7 +65,8 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 
 
 ## A new instance of a packed scene with its own evaluator bound to it and its own materials, each MToon record's drawn
-## by `mtoon.gd`: `{root, evaluator}`, or `{error}`. Safe off the main thread; the root is outside the tree.
+## by `mtoon.gd` and each other material that bends a plug by `sps.gd`: `{root, evaluator}`, or `{error}`. Safe off the
+## main thread; the root is outside the tree.
 static func instance(packed: Dictionary) -> Dictionary:
 	var evaluator: Variant = AvatarEvaluator.create(packed.model)
 	if evaluator is String:
@@ -80,9 +82,16 @@ static func instance(packed: Dictionary) -> Dictionary:
 		placed.append(root.get_node_or_null(packed.nodes[i]) if not (packed.nodes[i] as NodePath).is_empty() else null)
 	var renderers: Array = (packed.renderers as Array).map(func(p: NodePath) -> Variant: return root.get_node_or_null(p) if not p.is_empty() else null)
 	var materials: Array[Material] = []
-	var mtoon := MToon.materials(packed.json.get("materials", []), packed.textures)
+	var plugs: PackedInt32Array = evaluator.sps_materials()
+	var mtoon := MToon.materials(packed.json.get("materials", []), packed.textures, plugs)
 	for i in (packed.materials as Array).size():
-		materials.append(mtoon[i] if i < mtoon.size() and mtoon[i] != null else (packed.materials[i] as Material).duplicate())
+		var gltf := packed.materials[i] as Material
+		if i < mtoon.size() and mtoon[i] != null:
+			materials.append(mtoon[i])
+		elif i in plugs and gltf is BaseMaterial3D:
+			materials.append(Sps.standard(gltf))
+		else:
+			materials.append(gltf.duplicate())
 	evaluator.bind(held, bones, placed, renderers, materials)
 	return {"root": root, "evaluator": evaluator}
 

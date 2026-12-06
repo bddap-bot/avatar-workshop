@@ -125,13 +125,16 @@ natively, as a Godot extension, or compiled to WebAssembly. A runtime does not r
   the model poses the bones and the second does nothing, as the SDK's simulation of corpus 2 shows.
 - Constraints and contacts: all six constraint kinds; contacts between the avatar, other avatars and hands, driving
   receiver parameters.
+- Plugs and sockets (VRCFury's SPS): a plug bends along a chain of sockets near it, its own avatar's and others',
+  as VRCFury's shaders draw it in VRChat; the core picks the chain and samples the curve into a table each frame, and the renderer's
+  vertex shader bends the plug's rest pose by it.
 - Humanoid: the animator's human stream (muscles, `RootT`, `RootQ`) poses the humanoid bones' local rotations and
   the hips' position as Unity's humanoid Avatar does.
 - Output per frame: node local transforms, blendshape weights, node active and renderer enabled states, material
-  property overrides and slot choices, and the particle system properties clips bind. Renderers apply it; they hold
+  property overrides and slot choices, the particle system properties clips bind, and each plug's bend. Renderers apply it; they hold
   no avatar logic.
 - Order per frame, as `avatar_core::evaluate::Evaluator` runs it: animator and the humanoid pose, constraints that read nothing a
-  PhysBone moves, PhysBones, the constraints that do, contacts; receiver and PhysBone parameters reach the next
+  PhysBone moves, PhysBones, the constraints that do, contacts, plugs; receiver and PhysBone parameters reach the next
   frame's animator.
 
 ## Importers

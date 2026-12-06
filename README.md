@@ -155,6 +155,31 @@ its IK solved (fingers, eyes and jaw stay the animator's), each frame stepped th
 `states.tsv` and `output.tsv` the animator's parameters, each layer's state and the frame output as change logs. Another runtime feeds its own evaluator the same script through `avatar_core::replay`: `Replay::new(&avatar, file)` reads it, and each `step(&mut evaluator)` plays its next frame on an evaluator never evaluated before the first.
 Two runs write the same bytes; `cargo test --test evaluate` checks that on the fixture's recording.
 
+`avatar_core::sps` bends plugs into sockets as VRCFury's SPS does in VRChat. VRCFury's build leaves three kinds of
+renderer, each recognised by the material properties it declares: a socket's marker, whose material holds the socket
+record (`_SPS_SocketHole` and the rest); a plug's resolver, a marker whose material holds the plug's baked length,
+radius and tag rules; and the plug itself, drawn with materials holding its bake (`_SPS_Bake`, one little-endian float
+per 8-bit RGBA texel: a version, each vertex's rest position, normal, tangent and bend weight in the plug's frame, then
+per blendshape its weight at the bake and each vertex's deltas), joined to its resolver by their shared id. Each frame reads the records from the evaluated
+avatar: each marker's world pose, whether its renderer draws, and the material values the animator binds over the
+material's own. Each plug then takes a chain of up to five sockets: of the ten nearest its base, those its tag rules
+admit (a socket carries up to eight tags, and each of the plug's include and exclude rules applies to its own avatar's
+sockets, others' or both), each next one the nearest it can enter from the last within 1.6 plug lengths without
+turning back or entering from behind; a socket may instead name the socket a plug continues to, a guided path, which
+the chain follows past every rule. A hole, a socket in VRCFury's hole mode, ends the chain unless it names a next one.
+The plug's axis follows cubic curves through the chain, measured in 50 chords each; past the last hole its cross-section
+keeps its width for a twentieth of the plug's length and is gone at a tenth, and only a plug that allows overrun runs
+on past the hole at all. `Output::plugs` holds each plug's bend, none for a plug left untouched: a weight (it rises
+from 0 to 1 as the chain's first socket comes from 1.6 to 1.52 plug lengths away), the bake's scale, the rest length of
+the farthest bending vertex, the curve sampled at `sps::SAMPLES` points from the base to there, each its position,
+forward, up and the share of the cross-section left, and each blendshape's change since the bake. Other avatars' sockets come
+in `Input::sockets`, each avatar's from its `Evaluator::sockets(player)`; `Evaluator::plugs` lists the plugs, their
+bending materials and their bakes. `cargo test --test sps` checks chain choice, reach, tag rules, guided paths and the tip past a hole on socket
+records, and on the synthetic fixture with a plug added that the
+bake reads back exactly, that a straight plug bends into a socket in front of it, and that a plug with no socket in
+reach, or none it may enter, is left untouched; `fixtures/sps.glb`, the plug with a socket in front of it for the
+Godot test, is regenerated with `AW_BLESS=1`.
+
 ## Godot extension
 
 [`avatar-godot`](avatar-godot) is the evaluation core as a Godot 4.6 extension (gdext), which
@@ -170,16 +195,22 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
   instantiates it with its own evaluator, `{root, evaluator}`, for each avatar wearing the model. `pack` takes the `GLTFState` a host's glTF document extensions read, and returns the glTF textures by index, as menu icons name them. Both are safe off the
   main thread; the root is outside the tree.
 - `AvatarEvaluator` drives `Evaluator`: `set_parameter`, `set_builtin`, `set_eyes`, `set_head`, `pose(node,
-  root_space)` for the bones the host moves, `evaluate(dt, root, hands)` with other avatars' `hands(player)` (and
+  root_space)` for the bones the host moves, `evaluate(dt, root, others)` with each other avatar's `hands(player)` and `sockets(player)` (and
   `pose_parts`, `set_head_parts` and `evaluate_parts`, which take a pose's position, rotation and scale as given and, for a replay, an animator clock of its own; `stand` before the first frame;
   `pose_all` and `pose_bones`, which pose many nodes in one call, the latter from a skeleton's bones; `replay(model, dir)`
   before the first frame, which plays the script of the reference recording in `dir` through the core's `Replay`, one frame
   each `step()`, which returns the recording's frame number, -1 at its end),
-  `grab`, `hold`, `release`, then `apply()` writes node poses, renderer visibility (each renderer alone, its node and every ancestor active), blendshapes and
-  material slots onto the bound scene; call it each frame once the scene is in the tree, since Godot resets a renderer's visibility as it enters. `bind` gives each renderer its own slots. `shown`, `space`, `local`,
+  `grab`, `hold`, `release`, then `apply()` writes node poses, renderer visibility (each renderer alone, its node and every ancestor active), blendshapes,
+  material slots and each plug's bend onto the bound scene, and hides SPS's socket and resolver markers; call it each frame once the scene is in the tree, since Godot resets a renderer's visibility as it enters. `bind` gives each renderer its own slots. `shown`, `space`, `local`,
   `parameters`, `saved`, `states`, `physbone_bones`, `parent` (a top node, -1, is the core's avatar root) and `materials` (the animated material properties, which a
   host's material renderer applies) read the last frame. A node or PhysBone index out of range is refused
   with an error.
+
+- `AvatarScene.instance` draws each material that bends a plug (`sps_materials()`) with `sps.gdshaderinc`, whose
+  vertex shader looks each vertex up in the plug's bake by its id and bends it by the frame's table: an MToon record
+  through `mtoon.gd`, any other through `sps.gd`'s shader in place of the material Godot's glTF importer made (its
+  colour, metallic, roughness, normal, occlusion and emission textures and factors, UV scale and offset, vertex colour,
+  alpha blend or scissor, culling and unshaded mode). The table's size is `AvatarEvaluator.sps_samples()`.
 
 Run `godot4 --headless --path . --script tests/core.gd` after `avatar-godot/install.sh`.
 
@@ -200,7 +231,8 @@ Unity -batchmode -projectPath <project> -executeMethod AvatarWorkshop.Exporter.B
 
 Without `-awAvatar`, the scene must hold exactly one active avatar.
 Each texture is written at its imported size for the active build target; a PNG or JPEG source is copied
-unchanged only when the import keeps its size.
+unchanged only when the import keeps its size. Any other texture that is readable 8-bit RGBA and no normal map is
+stored as its own bytes, as a plug's bake needs them; the rest are drawn into an 8-bit target first.
 `avatar-core/fixtures/unity-synthetic.glb` is the `avatar.glb` of a [reference harness](#reference-harness)
 recording of the fixture, and `cargo test` reads it. `cargo run --example read -- <file.glb>...`, run in `avatar-core/`, reads exports and prints
 their sections and their `unsupported` report. Like every tool here that reads an avatar or its recording, it

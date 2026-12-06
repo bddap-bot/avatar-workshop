@@ -61,12 +61,17 @@ vec4 square_root_blend(vec3 s, float a) {
 }
 #endif
 
+#include "res://addons/avatar_workshop/sps.gdshaderinc"
+
 varying vec3 shade;
 varying float shift;
 varying vec3 lit_rim;
 varying vec3 normal;
 
 void vertex() {
+#ifdef SPS
+	sps_bend(VERTEX_ID, MODEL_MATRIX, VERTEX, NORMAL, TANGENT);
+#endif
 #ifdef OUTLINE
 	float width = outline_width;
 #ifdef OUTLINE_TEXTURE

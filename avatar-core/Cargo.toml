@@ -9,6 +9,8 @@ description = "The Avatar Workshop avatar model: its types, the .glb reader and 
 # libm: every runtime computes the same bits, whatever math library its platform ships.
 glam = { version = "0.34", features = ["libm"] }
 libm = "0.2"
+# A plug's rest pose arrives as a PNG of its bytes (`sps`).
+png = "0.18"
 schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }

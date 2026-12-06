@@ -8,6 +8,7 @@ pub mod humanoid;
 pub mod model;
 pub mod physbones;
 pub mod replay;
+pub mod sps;
 pub mod validate;
 pub mod vrm;
 
