@@ -299,7 +299,9 @@ Unity 2022.3 with graphics (a display; Xvfb with software GL works), `com.vrchat
 later and [Av3Emulator](https://github.com/lyuma/Av3Emulator) 3.4 (MIT) in the avatar's project;
 the SDK and the emulator are installed there, never copied here.
 
-`reference/run.sh PROJECT OUT [SCENE] [AVATAR]` adds the package and the exporter to `PROJECT`, opens `SCENE`,
+`reference/run.sh PROJECT OUT [SCENE] [AVATAR]` adds the package and the exporter to `PROJECT`, runs lilToon's
+`Assets/lilToon/[Shader] Refresh shaders` where lilToon is installed (rewriting its generated shaders and
+`ProjectSettings/lilToonSetting.json` in `PROJECT`; an avatar drawn with lilToon fails without it), opens `SCENE`,
 converts legacy DynamicBones as the exporter does, enters play mode in batch mode (the emulator runs the SDK's
 build preprocess, so build-tool output is what is recorded, and the exporter writes the model from that same
 build) and, from the frame Av3Emulator attaches its runtime to the avatar, records it and drives it at a fixed

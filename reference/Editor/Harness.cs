@@ -68,12 +68,20 @@ namespace AvatarWorkshop.Reference
                 : scenePath == "loopdrift" ? Fixture.Kind.LoopDrift : scenePath == "feet" ? Fixture.Kind.Feet
                 : scenePath == "dynamics" ? Fixture.Kind.Dynamics : scenePath == "hands" ? Fixture.Kind.Hands : (Fixture.Kind?)null;
             if (kind.HasValue) scenePath = Fixture.Build(kind.Value);
+            // On an API with 32 samplers (OpenGL Core) lilToon compiles only the texture features of the materials the
+            // project held when it last set its shaders up, so an avatar imported later draws without some of its
+            // textures, as no Direct3D client draws it, until lilToon refreshes them.
+            var lilToonRefreshed = EditorApplication.ExecuteMenuItem("Assets/lilToon/[Shader] Refresh shaders");
+            if (lilToonRefreshed) Debug.Log("[aw-reference] refreshed lilToon's shaders");
 
             EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Single);
             var descriptors = UnityEngine.Object.FindObjectsOfType<VRCAvatarDescriptor>(true);
             var chosen = descriptors.Where(d => avatarName == null ? d.gameObject.activeInHierarchy : d.gameObject.name == avatarName).ToList();
             if (chosen.Count != 1) throw new Exception($"scene {scenePath} has {chosen.Count} avatars named '{avatarName}' among {descriptors.Length}");
             var avatar = chosen[0].gameObject;
+            var lilToon = avatar.GetComponentsInChildren<Renderer>(true).SelectMany(r => r.sharedMaterials)
+                .Any(m => m != null && m.shader.name.IndexOf("liltoon", StringComparison.OrdinalIgnoreCase) >= 0);
+            if (lilToon && !lilToonRefreshed) throw new Exception("the avatar draws with lilToon, whose Refresh shaders menu item is missing");
             avatar.SetActive(true);
             var migrated = AvatarWorkshop.Exporter.Exporter.MigrateDynamicBones(avatar);
             foreach (var go in avatar.scene.GetRootGameObjects())
