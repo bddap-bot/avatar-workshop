@@ -22,6 +22,7 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 	var skeletons: Array[NodePath] = []
 	var bones := PackedStringArray()
 	var nodes: Array[NodePath] = []
+	var meshes: Array[NodePath] = []
 	var gltf_skeletons := state.get_skeletons()
 	for n: GLTFNode in state.get_nodes():
 		var sk: Skeleton3D = gltf_skeletons[n.skeleton].get_godot_skeleton() if n.skeleton >= 0 else null
@@ -30,11 +31,13 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 		bones.append(n.resource_name if boned else "")
 		var at: NodePath = named.get(n.resource_name, NodePath())
 		# A joint's own mesh hangs under a BoneAttachment3D, by the joint's name.
-		nodes.append(at if not boned or not at.is_empty() and root.get_node(at) is MeshInstance3D else NodePath())
+		var own: NodePath = at if not boned or not at.is_empty() and root.get_node(at) is MeshInstance3D else NodePath()
+		meshes.append(own if not own.is_empty() and root.get_node(own) is MeshInstance3D else NodePath())
+		# glTF ignores a skinned mesh's own transform, and the importer moves the mesh under its skeleton.
+		nodes.append(NodePath() if n.skin >= 0 else own)
 	var renderers: Array[NodePath] = []
 	for r: Dictionary in json.get("renderers", []):
-		var at: NodePath = nodes[int(r["node"])]
-		renderers.append(at if not at.is_empty() and root.get_node(at) is MeshInstance3D else NodePath())
+		renderers.append(meshes[int(r["node"])])
 	for n in root.find_children("*", "", true, false):
 		n.owner = root
 	var images := state.get_images()

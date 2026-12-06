@@ -20,9 +20,8 @@ use crate::Avatar;
 /// the emulator attaches.
 const FRAME_DT: f32 = 1.0 / 60.0;
 
-/// An avatar's evaluator fed a recording's script one frame at a time, from its first frame on.
+/// A recording's script, fed to an avatar's evaluator one frame at a time from its first frame on.
 pub struct Replay {
-    evaluator: Evaluator,
     head: Option<usize>,
     roots: BTreeMap<usize, Transform>,
     stood: BTreeMap<usize, Vec<(usize, Transform)>>,
@@ -33,6 +32,7 @@ pub struct Replay {
     root: Transform,
     poses: Vec<(usize, Transform)>,
     standing: u32,
+    started: bool,
     fed: Fed,
 }
 
@@ -86,15 +86,9 @@ impl Replay {
         }
         let time = graph_times(&file("time.tsv")?)?;
         let attached = *time.keys().next().ok_or("time.tsv holds no frames")?;
-        let mut evaluator = Evaluator::new(avatar).map_err(|e| format!("{e:?}"))?;
         let standing = standing(attached, first);
-        evaluator.stand(standing);
         let head = avatar.model.humanoid.bones.get(&HumanBodyBone::Head).map(|b| b.node.0 as usize);
-        Ok(Replay { evaluator, head, roots, stood, inputs, time, attached, frames: first..=last, root: Transform::IDENTITY, poses: Vec::new(), standing, fed: Fed::default() })
-    }
-
-    pub fn evaluator(&self) -> &Evaluator {
-        &self.evaluator
+        Ok(Replay { head, roots, stood, inputs, time, attached, frames: first..=last, root: Transform::IDENTITY, poses: Vec::new(), standing, started: false, fed: Fed::default() })
     }
 
     /// The PhysBones steps the avatar stood loaded before the first frame ([`Evaluator::stand`]).
@@ -107,10 +101,14 @@ impl Replay {
         &self.fed
     }
 
-    /// Plays the script's next frame: its parameters, the head where the last frame left it, the root and the body's
-    /// poses. None once the script has ended.
-    pub fn step(&mut self) -> Result<Option<(usize, &Evaluator)>, String> {
+    /// Plays the script's next frame on `ev`, the avatar's evaluator, never evaluated before the first: its parameters,
+    /// the head where the last frame left it, the root and the body's poses. The frame, or None once the script has
+    /// ended.
+    pub fn step(&mut self, ev: &mut Evaluator) -> Result<Option<usize>, String> {
         let Some(f) = self.frames.next() else { return Ok(None) };
+        if !std::mem::replace(&mut self.started, true) {
+            ev.stand(self.standing);
+        }
         let at = |f: usize| self.time.get(&f).copied().ok_or(format!("time.tsv holds no graph time for frame {f}"));
         let animator_dt = (at(f)? - if f <= self.attached { 0.0 } else { at(f - 1)? }) as f32;
         if let Some(&r) = self.roots.get(&f) {
@@ -122,7 +120,6 @@ impl Replay {
                 None => self.poses.push((n, p)),
             }
         }
-        let ev = &mut self.evaluator;
         let mut fed = Fed { poses: self.poses.clone(), root: self.root, dt: FRAME_DT, animator_dt, ..Fed::default() };
         for (name, value) in self.inputs.get(&f).into_iter().flatten() {
             let builtin = ev.set_builtin(name, *value);
@@ -138,7 +135,7 @@ impl Replay {
         }
         ev.evaluate_clocked(&Input { dt: FRAME_DT, root: self.root, poses: &self.poses, held: &[], senders: &[], hands: &[] }, animator_dt);
         self.fed = fed;
-        Ok(Some((f, &self.evaluator)))
+        Ok(Some(f))
     }
 }
 

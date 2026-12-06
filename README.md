@@ -152,7 +152,7 @@ frame its gravity chains have already moved as far as two steps from the file's 
 of a model under a recording's scripted input: each frame the parameters `inputs.tsv` sets, the root of `track.tsv`,
 and the humanoid trunk and limbs as `poses.tsv` holds them, every one from the first frame, as a host gives the pose
 its IK solved (fingers, eyes and jaw stay the animator's), each frame stepped through `evaluate_clocked` by the harness's fixed frame time and its animator by the change in the emulator's graph time (`time.tsv`, which starts at 0 and on some avatars first advances a frame after the SDK's PhysBones first step). The harness counts frames from the editor's first and records from the one the emulator attaches on, `time.tsv`'s first, so the run has the avatar `stand` that many frames at the file's pose before it. `OUT/tips.tsv` holds every PhysBone tip each frame, and `params.tsv`,
-`states.tsv` and `output.tsv` the animator's parameters, each layer's state and the frame output as change logs. Another runtime feeds its own the same script through `avatar_core::replay`.
+`states.tsv` and `output.tsv` the animator's parameters, each layer's state and the frame output as change logs. Another runtime feeds its own evaluator the same script through `avatar_core::replay`: `Replay::new(&avatar, file)` reads it, and each `step(&mut evaluator)` plays its next frame on an evaluator never evaluated before the first.
 Two runs write the same bytes; `cargo test --test evaluate` checks that on the fixture's recording.
 
 ## Godot extension
@@ -172,7 +172,9 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
 - `AvatarEvaluator` drives `Evaluator`: `set_parameter`, `set_builtin`, `set_eyes`, `set_head`, `pose(node,
   root_space)` for the bones the host moves, `evaluate(dt, root, hands)` with other avatars' `hands(player)` (and
   `pose_parts`, `set_head_parts` and `evaluate_parts`, which take a pose's position, rotation and scale as given and, for a replay, an animator clock of its own; `stand` before the first frame;
-  `pose_all` and `pose_bones`, which pose many nodes in one call, the latter from a skeleton's bones),
+  `pose_all` and `pose_bones`, which pose many nodes in one call, the latter from a skeleton's bones; `replay(model, dir)`
+  before the first frame, which plays the script of the reference recording in `dir` through the core's `Replay`, one frame
+  each `step()`, which returns the recording's frame number, -1 at its end),
   `grab`, `hold`, `release`, then `apply()` writes node poses, renderer visibility (each renderer alone, its node and every ancestor active), blendshapes and
   material slots onto the bound scene; call it each frame once the scene is in the tree, since Godot resets a renderer's visibility as it enters. `bind` gives each renderer its own slots. `shown`, `space`, `local`,
   `parameters`, `saved`, `states`, `physbone_bones`, `parent` (a top node, -1, is the core's avatar root) and `materials` (the animated material properties, which a
@@ -750,7 +752,22 @@ hole its render's silhouette encloses. A control matches when the runtime's
 collapsed, so a name may span lines), and each of its swept renders changes the same region from the
 control's base render as the reference's (intersection over union of changed pixels at least 0.5, or both unchanged); a control
 the runtime does not offer fails. It writes every source control's result to `compare-controls.tsv` and each
-swept step's to `compare-steps.tsv` in `RUNTIME`.
+swept step's to `compare-steps.tsv` in `RUNTIME`. Where `RUNTIME/id` holds the runtime's material id renders and
+`materials.json` (below), `image_error_by_family` is the mean image error over the pixels each material record's
+`shader` family covers in the id renders, with their count, over every render.
+
+`replay/render.sh RECORDING OUT` is that runtime for an export: it plays `RECORDING`'s script on `RECORDING/avatar.glb`
+through `AvatarScene` and the core's `Replay` (`AvatarEvaluator.replay`, above) and, at each frame `renders.tsv` names,
+draws it from `camera.json`'s camera and light into `OUT/render/`, under the same names, then draws it again with each
+glTF material unlit in a colour naming its index (red and green the index, blue 200; cut-out and blended materials keep
+their texture's holes) into `OUT/id/render/`, with the model's material records in `OUT/id/materials.json`. The camera
+and light stand where the harness set them, from the avatar root's pose on the recording's first frame; the avatar root
+follows `track.tsv`. A render waits until Godot has compiled every pipeline it draws: on an engine that counts the draws
+it skipped until there are none, on another until the image has held still for two seconds. It needs the extension
+built (`avatar-godot/install.sh`), Godot 4.6 (`GODOT`, default `godot4`) and Vulkan; a software driver
+(`VK_ICD_FILENAMES` naming lavapipe) draws the same images on any host. Without a `DISPLAY` it starts a private Xvfb.
+Then `reference/compare.py RECORDING OUT` scores it. The renderer writes no `tips.tsv` or `menu.tsv`, so its tip and menu
+scores read as unmatched.
 
 ## License
 

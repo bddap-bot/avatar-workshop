@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use avatar_core::evaluate::{Evaluator, Input};
 use glam::{Quat, Vec3};
 use avatar_core::physbones::{HandCollider, Toucher, Transform};
+use avatar_core::replay::Replay;
 use avatar_core::Avatar;
 use godot::classes::{Material, MeshInstance3D, Node3D, RenderingServer, Skeleton3D};
 use godot::prelude::*;
@@ -72,6 +73,7 @@ pub struct AvatarEvaluator {
     poses: Vec<(usize, Transform)>,
     scene: Option<Scene>,
     evaluated: bool,
+    replay: Option<Replay>,
 }
 
 struct Scene {
@@ -133,6 +135,7 @@ impl AvatarEvaluator {
                 poses: vec![],
                 scene: None,
                 evaluated: false,
+                replay: None,
             })
             .to_variant(),
             Err(e) => GString::from(e.to_string().as_str()).to_variant(),
@@ -279,6 +282,41 @@ impl AvatarEvaluator {
             return;
         }
         self.evaluator.stand(frames.clamp(0, u32::MAX as i64) as u32);
+    }
+
+    /// Before the first frame: plays the script of the reference recording in the directory `dir` (`reference/run.sh`
+    /// output) on `model`, this evaluator's, through the core's `Replay`, a frame each `step`. Why it cannot, or "".
+    #[func]
+    fn replay(&mut self, model: Gd<AvatarModel>, dir: GString) -> GString {
+        if self.evaluated || self.replay.is_some() {
+            return GString::from("avatar: a replay starts before the first frame");
+        }
+        let dir = std::path::PathBuf::from(dir.to_string());
+        match Replay::new(&model.bind().avatar, |name| std::fs::read_to_string(dir.join(name)).map_err(|e| format!("{name}: {e}"))) {
+            Ok(r) => {
+                self.replay = Some(r);
+                GString::new()
+            }
+            Err(e) => GString::from(e.as_str()),
+        }
+    }
+
+    /// Evaluates the replay's next frame: the recording's frame number, or -1 once its script has ended or failed.
+    #[func]
+    fn step(&mut self) -> i64 {
+        let Some(r) = &mut self.replay else {
+            godot_error!("avatar: no replay");
+            return -1;
+        };
+        self.evaluated = true;
+        match r.step(&mut self.evaluator) {
+            Ok(Some(f)) => f as i64,
+            Ok(None) => -1,
+            Err(e) => {
+                godot_error!("avatar: {e}");
+                -1
+            }
+        }
     }
 
     /// Evaluates a frame `dt` seconds after the last, the avatar root at `root` in the world, with the poses set

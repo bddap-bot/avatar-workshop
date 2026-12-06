@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
-use avatar_core::evaluate::Output;
+use avatar_core::evaluate::{Evaluator, Output};
 use avatar_core::physbones::{Nodes, Transform};
 use avatar_core::replay::Replay;
 use avatar_core::Avatar;
@@ -101,11 +101,12 @@ fn record(avatar: &Avatar, dir: &Path, frames: Option<usize>, run: &mut Run<impl
     let nodes = Nodes::read(avatar).unwrap();
     let names = paths(avatar, &nodes);
     let mut replay = replay(avatar, dir);
+    let mut evaluator = Evaluator::new(avatar).unwrap();
     let (mut params, mut states, mut outputs) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
     let (mut ran, mut found) = (0, None);
     writeln!(run.script, "0\tstand\t{}", replay.standing()).unwrap();
     for _ in 0..frames.unwrap_or(usize::MAX) {
-        let Some((f, _)) = replay.step().unwrap() else { break };
+        let Some(f) = replay.step(&mut evaluator).unwrap() else { break };
         let fed = replay.fed();
         for (name, value, builtin) in &fed.set {
             writeln!(run.script, "{f}\tset\t{name}\t{:08x}\t{}", value.to_bits(), *builtin as u8).unwrap();
@@ -117,7 +118,7 @@ fn record(avatar: &Avatar, dir: &Path, frames: Option<usize>, run: &mut Run<impl
             writeln!(run.script, "{f}\tpose\t{n}\t{}", bits(p)).unwrap();
         }
         writeln!(run.script, "{f}\tframe\t{:08x}\t{:08x}\t{}", fed.dt.to_bits(), fed.animator_dt.to_bits(), bits(&fed.root)).unwrap();
-        let ev = replay.evaluator();
+        let ev = &evaluator;
         ran += 1;
         for tip in found.get_or_insert_with(|| tips(avatar, &nodes, &names, ev)).iter() {
             let p = point(ev.output(), tip);

@@ -135,5 +135,69 @@ func _init() -> void:
 		if o.has("root"):
 			(o["root"] as Node).free())
 	WorkerThreadPool.wait_for_task_completion(task)
+	replay()
+	skinned_transform()
 	print("core: %s (%d checks)" % ["ok" if failures == 0 else "FAILED", checks])
 	quit(0 if failures == 0 else 1)
+
+
+## The fixture's recording played through `replay`: frames in order from its first, the body where the recording stands it.
+func replay() -> void:
+	var model: Variant = read("unity-synthetic.glb")
+	var dir := OS.get_environment("TMPDIR").path_join("avatar-workshop-replay-%d" % OS.get_process_id())
+	DirAccess.make_dir_recursive_absolute(dir)
+	var hips := Vector3.INF
+	for file in ["track", "poses", "inputs", "time"]:
+		var text := FileAccess.get_file_as_bytes(FIXTURES + "reference/fixture-animator/%s.tsv.gz" % file).decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
+		FileAccess.open(dir.path_join(file + ".tsv"), FileAccess.WRITE).store_buffer(text)
+		if file == "poses":
+			for line in text.get_string_from_utf8().split("\n", false):
+				var f := line.split("\t")
+				if int(f[0]) <= 59 and f[1] == "root" and f[2] == "Armature/Hips":
+					var v := f[3].split_floats(",")
+					hips = Vector3(-v[0], v[1], v[2])
+	check(hips != Vector3.INF, "the fixture's recording stands the hips by frame 59")
+	var used: AvatarEvaluator = AvatarEvaluator.create(model)
+	used.evaluate(1.0 / 60.0, Transform3D.IDENTITY, [])
+	check(used.replay(model, dir) != "", "a replay is refused once the avatar has been evaluated")
+	var missing: String = AvatarEvaluator.create(model).replay(model, dir.path_join("none"))
+	check(missing.contains("track.tsv"), "a replay of a directory without a recording names the file it lacks: %s" % missing)
+	var ev: AvatarEvaluator = AvatarEvaluator.create(model)
+	check(ev.replay(model, dir) == "", "the fixture's recording replays")
+	var frames := []
+	for _i in 60:
+		frames.append(ev.step())
+	check(frames == range(60), "a replay steps the recording's frames in order from its first: %s" % [frames.slice(0, 3)])
+	var hip: int = JSON.parse_string(model.model()).humanoid.bones.Hips.node
+	check(ev.space(hip).origin.distance_to(hips) < 1e-5, "a replay stands the hips where the recording holds them: %s against %s" % [ev.space(hip).origin, hips])
+	for file in DirAccess.get_files_at(dir):
+		DirAccess.remove_absolute(dir.path_join(file))
+	DirAccess.remove_absolute(dir)
+
+
+## glTF ignores a skinned mesh node's own transform: turning it changes nothing `apply` writes to the mesh.
+func skinned_transform() -> void:
+	var glb := FileAccess.get_file_as_bytes(FIXTURES + "synthetic.glb")
+	var length := glb.decode_u32(12)
+	var source := glb.slice(20, 20 + length).get_string_from_utf8()
+	check(source.count("\"skin\":") == 1, "the synthetic fixture has one skinned mesh")
+	var text := source.replace("\"skin\":", "\"rotation\":[-0.7071068,0,0,0.7071068],\"skin\":").to_utf8_buffer()
+	while text.size() % 4 != 0:
+		text.append(0x20)
+	var turned := glb.slice(0, 20) + text + glb.slice(20 + length)
+	turned.encode_u32(8, turned.size())
+	turned.encode_u32(12, text.size())
+	var model: Variant = AvatarModel.read(turned)
+	check(model is AvatarModel, "a skinned mesh turned in its node reads: %s" % [model])
+	if not model is AvatarModel:
+		return
+	var packed := AvatarScene.pack(model)
+	var opened := AvatarScene.instance(packed)
+	var meshes := (opened.root as Node).find_children("*", "MeshInstance3D", true, false).filter(func(m: MeshInstance3D) -> bool: return m.skin != null)
+	check(not meshes.is_empty(), "the turned fixture's skinned mesh instances")
+	var before := meshes.map(func(m: MeshInstance3D) -> Transform3D: return m.transform)
+	var ev: AvatarEvaluator = opened.evaluator
+	ev.evaluate(1.0 / 60.0, Transform3D.IDENTITY, [])
+	ev.apply()
+	check(meshes.map(func(m: MeshInstance3D) -> Transform3D: return m.transform) == before, "apply leaves a skinned mesh where the importer put it")
+	(opened.root as Node).free()

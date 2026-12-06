@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """usage: compare.py REFERENCE_DIR RUNTIME_DIR [--names]
 
-Prints counts and scores; the tables it writes into RUNTIME_DIR name the avatar's chains and controls. With `--names` a failure prints its message."""
+Prints counts and scores; the tables it writes into RUNTIME_DIR name the avatar's chains and controls. With `--names` a failure prints its message.
+Where RUNTIME_DIR/id holds the runtime's material id renders and records (`replay/render.sh`), it also scores the image
+error over each shader family's pixels."""
 import collections
 import csv
 import json
@@ -76,6 +78,29 @@ def overlap(a, b):
 def rest_overlap(reference, ref_rest, run_rest):
     background = json.loads((reference / "camera.json").read_text())["background"]
     return overlap(silhouette(ref_rest, background), silhouette(run_rest, background))
+
+
+def families(reference, runtime, renders):
+    """Mean image error over the pixels the runtime's id render gives to each material record's shader family, and their
+    count, over every render: an id pixel's red and green name its material index, its blue is 200."""
+    ids = runtime / "id"
+    if not (ids / "materials.json").exists():
+        return None
+    shaders = [r.get("shader", "unknown") for r in json.loads((ids / "materials.json").read_text())]
+    error, count = collections.Counter(), collections.Counter()
+    for name in renders.values():
+        ref, run, id_ = image(reference / name), image(runtime / name), image(ids / name)
+        if ref is None or run is None or id_ is None or not ref.shape == run.shape == id_.shape:
+            continue
+        code = np.rint(id_ * 255).astype(int)
+        material = np.rint((code[..., 0] - 8) / 16).astype(int) + 16 * np.rint((code[..., 1] - 8) / 16).astype(int)
+        slot = (np.abs(code[..., 2] - 200) <= 4) & (material >= 0) & (material < len(shaders))
+        diff = np.abs(run - ref).mean(axis=2)
+        for m in np.unique(material[slot]):
+            mask = slot & (material == m)
+            error[shaders[m]] += float(diff[mask].sum())
+            count[shaders[m]] += int(mask.sum())
+    return {f: {"image_error": error[f] / count[f], "pixels": count[f]} for f in sorted(count)}
 
 
 def main(reference, runtime):
@@ -184,6 +209,7 @@ def main(reference, runtime):
         "image_error_mean": statistics.fmean(errors) if errors else None,
         "renders_compared": len(errors),
         "renders_expected": len(renders),
+        "image_error_by_family": families(reference, runtime, renders),
         "per_tip": per_tip,
     }
     (runtime / "compare.json").write_text(json.dumps(result, indent=1, sort_keys=True) + "\n")
