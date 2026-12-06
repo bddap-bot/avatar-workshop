@@ -9,6 +9,7 @@ use crate::animator::Animator;
 use crate::constraints::{Constraints, Scene};
 use crate::contacts::{Contacts, Sender};
 use crate::humanoid::{muscle_names, Body, Human};
+use crate::particles::Particles;
 use crate::physbones::{Error, Frame, HandCollider, Motion, Nodes, PhysBones, Toucher, Transform, STEP};
 use crate::sps::{Bend, Plug, Socket, Sps};
 use crate::Avatar;
@@ -102,7 +103,8 @@ pub struct Evaluator {
     blendshapes: Vec<(usize, u32, String)>,
     materials: Vec<(usize, u32, String)>,
     slots: Vec<(usize, u32, u32)>,
-    particles: Vec<(usize, u32, String)>,
+    particle_bindings: Vec<(usize, u32, String)>,
+    systems: Particles,
     physbone_parameters: Vec<Option<[String; 5]>>,
     authored_active: Vec<bool>,
     authored_enabled: Vec<bool>,
@@ -142,7 +144,8 @@ impl Evaluator {
             blendshapes: vec![],
             materials: vec![],
             slots: vec![],
-            particles: vec![],
+            particle_bindings: vec![],
+            systems: Particles::new(avatar, &nodes.parent),
             physbone_parameters: m
                 .physbones
                 .iter()
@@ -187,7 +190,7 @@ impl Evaluator {
                 Target::BlendShape(n, s) => e.blendshapes.push((i, *n, s.clone())),
                 Target::MaterialProperty(n, p) => e.materials.push((i, *n, p.clone())),
                 Target::Slot(n, s) => e.slots.push((i, *n, *s)),
-                Target::ParticleSystem(n, p) => e.particles.push((i, *n, p.clone())),
+                Target::ParticleSystem(n, p) => e.particle_bindings.push((i, *n, p.clone())),
                 _ => {}
             }
         }
@@ -290,6 +293,11 @@ impl Evaluator {
 
     pub fn contacts(&self) -> &Contacts {
         &self.contacts
+    }
+
+    /// The particle systems after the last frame.
+    pub fn particles(&self) -> &Particles {
+        &self.systems
     }
 
     pub fn output(&self) -> &Output {
@@ -486,6 +494,7 @@ impl Evaluator {
             self.animator.set(n, v);
         }
         self.output.space = space(parent, &self.order, &locals, &[]);
+        self.systems.step(input.dt, &input.root, &self.output.space, &locals, &active);
         self.output.locals = locals;
         self.output.active = active;
     }
@@ -494,7 +503,7 @@ impl Evaluator {
         let values = self.animator.values();
         refill(&mut self.output.blendshapes, &self.blendshapes, values);
         refill(&mut self.output.materials, &self.materials, values);
-        refill(&mut self.output.particles, &self.particles, values);
+        refill(&mut self.output.particles, &self.particle_bindings, values);
         self.output.slots = self.slots.iter().filter(|(i, ..)| values[*i] >= 0.0).map(|(i, n, s)| (*n, *s, values[*i] as u32)).collect();
     }
 }

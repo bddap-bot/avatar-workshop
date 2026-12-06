@@ -192,7 +192,12 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
   `model()` the `AW_avatar` extension as JSON. Both are safe off the main thread.
 - `AvatarScene.pack(model)` (`addons/avatar_workshop/avatar_scene.gd`) builds the model's scene once with Godot's
   glTF importer and packs it with what binds an evaluator to it, or returns `{error}`; `AvatarScene.instance(packed)`
-  instantiates it with its own evaluator, `{root, evaluator}`, for each avatar wearing the model. `pack` takes the `GLTFState` a host's glTF document extensions read, and returns the glTF textures by index, as menu icons name them. Both are safe off the
+  instantiates it with its own evaluator, `{root, evaluator}`, for each avatar wearing the model. It draws each
+  material record that is not MToon with its glTF fallback in the record's render state (`render_state.gd`): opaque,
+  cut out at the shader's cutoff, or blended as its pass blends colour (or, where the exporter could not read the
+  pass, as its saved `_SrcBlend` and `_DstBlend` say), with the record's culling, blended materials in their render
+  queues' order; and each particle system as a `MultiMeshInstance3D` under the root, drawn with its renderer's
+  material. `pack` takes the `GLTFState` a host's glTF document extensions read, and returns the glTF textures by index, as menu icons name them. Both are safe off the
   main thread; the root is outside the tree.
 - `AvatarEvaluator` drives `Evaluator`: `set_parameter`, `set_builtin`, `set_eyes`, `set_head`, `pose(node,
   root_space)` for the bones the host moves, `evaluate(dt, root, others)` with each other avatar's `hands(player)` and `sockets(player)` (and
@@ -200,7 +205,8 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
   `pose_all` and `pose_bones`, which pose many nodes in one call, the latter from a skeleton's bones; `replay(model, dir)`
   before the first frame, which plays the script of the reference recording in `dir` through the core's `Replay`, one frame
   each `step()`, which returns the recording's frame number, -1 at its end),
-  `grab`, `hold`, `release`, then `apply()` writes node poses, renderer visibility (each renderer alone, its node and every ancestor active), blendshapes,
+  `grab`, `hold`, `release`, then `apply()` writes node poses, each bound particle system's live particles
+  (`bind_particles`, after `bind`; `particle_look(system)` gives its render mode, alignment, mesh and node), renderer visibility (each renderer alone, its node and every ancestor active), blendshapes,
   material slots and each plug's bend onto the bound scene, and hides SPS's socket and resolver markers; call it each frame once the scene is in the tree, since Godot resets a renderer's visibility as it enters. `bind` gives each renderer its own slots. `shown`, `space`, `local`,
   `parameters`, `saved`, `states`, `physbone_bones`, `parent` (a top node, -1, is the core's avatar root) and `materials` (the animated material properties, which a
   host's material renderer applies) read the last frame. A node or PhysBone index out of range is refused
@@ -322,7 +328,8 @@ light leaves a colour about as bright as its albedo.
 
 `godot4 --headless --path . --script tests/core.gd` checks the Godot extension (above) and
 `godot4 --headless --path . --script tests/mtoon.gd` the MToon materials from records, render modes and order,
-optional features, linear colours and malformed input. `godot4 --headless --path . --script tests/skin_bindings.gd` checks skin bindings
+optional features, linear colours and malformed input, and `godot4 --headless --path . --script tests/render_state.gd`
+the render state other material records draw with. `godot4 --headless --path . --script tests/skin_bindings.gd` checks skin bindings
 (below). No asset downloads are needed.
 
 ## Reference harness

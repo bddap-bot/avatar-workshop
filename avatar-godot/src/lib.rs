@@ -4,13 +4,14 @@
 use std::collections::HashMap;
 
 use avatar_core::evaluate::{Evaluator, Input};
+use avatar_core::particles::{Alignment, Look, RenderMode};
 use glam::{Quat, Vec3};
 use avatar_core::physbones::{HandCollider, Toucher, Transform};
 use avatar_core::replay::Replay;
 use avatar_core::sps::{Socket, SAMPLES};
 use avatar_core::Avatar;
 use godot::classes::image::Format;
-use godot::classes::{Image, ImageTexture, Material, MeshInstance3D, Node3D, RenderingServer, ShaderMaterial, Skeleton3D};
+use godot::classes::{Image, ImageTexture, Material, MeshInstance3D, MultiMeshInstance3D, Node3D, RenderingServer, ShaderMaterial, Skeleton3D};
 use godot::prelude::*;
 
 struct AvatarCore;
@@ -95,6 +96,7 @@ struct Scene {
     /// Each plug's bending materials, outline passes included.
     plugs: Vec<Vec<Gd<ShaderMaterial>>>,
     markers: Vec<bool>,
+    particles: Vec<Option<Gd<MultiMeshInstance3D>>>,
 }
 
 /// A material and the passes drawn after it.
@@ -138,6 +140,28 @@ fn to_godot(t: &Transform) -> Transform3D {
     let (p, q, s) = (t.translation, t.rotation, t.scale);
     let basis = Basis::from_quaternion(Quaternion::new(q.x, q.y, q.z, q.w)) * Basis::from_scale(Vector3::new(s.x, s.y, s.z));
     Transform3D::new(basis, Vector3::new(p.x, p.y, p.z))
+}
+
+/// One multimesh instance of a drawn particle, as Godot's buffer holds it: the transform's three rows, the colour, and
+/// custom data whose first value is a camera-facing billboard's roll. Stretched billboards draw as plain ones.
+fn instance(look: &Look, d: &avatar_core::particles::Drawn, out: &mut [f32]) {
+    let size = glam::Mat3::from_diagonal(d.size);
+    let faced = look.mode == RenderMode::Stretch || look.mode == RenderMode::Billboard && matches!(look.alignment, Alignment::View | Alignment::Facing);
+    let (basis, origin) = match look.mode {
+        RenderMode::Mesh => {
+            let m = glam::Mat3::from_quat(d.rotation) * size;
+            (m, d.position - m * look.pivot)
+        }
+        RenderMode::HorizontalBillboard => (glam::Mat3::from_rotation_x(-std::f32::consts::FRAC_PI_2) * glam::Mat3::from_rotation_z(d.roll) * size, d.position),
+        RenderMode::VerticalBillboard => (size, d.position),
+        _ if faced => (size, d.position),
+        _ => (glam::Mat3::from_quat(d.rotation) * size, d.position),
+    };
+    for r in 0..3 {
+        out[r * 4..r * 4 + 4].copy_from_slice(&[basis.x_axis[r], basis.y_axis[r], basis.z_axis[r], origin[r]]);
+    }
+    out[12..16].copy_from_slice(&d.color.to_array());
+    out[16] = if faced { d.roll } else { 0.0 };
 }
 
 fn who(other: bool) -> Toucher {
@@ -192,6 +216,7 @@ impl AvatarEvaluator {
             renderer_of: self.evaluator.renderer_nodes().iter().enumerate().map(|(r, n)| (*n, r)).collect(),
             plugs: vec![],
             markers: (0..drawn).map(|r| self.evaluator.markers().any(|m| m == r)).collect(),
+            particles: vec![],
         });
         let s = self.scene.as_mut().expect("bound");
         for (r, slots) in self.slots.iter().enumerate() {
@@ -230,6 +255,31 @@ impl AvatarEvaluator {
     #[func]
     fn sockets(&self, player: i64) -> Gd<AvatarSockets> {
         Gd::from_object(AvatarSockets { sockets: self.evaluator.sockets(player.cast_unsigned()) })
+    }
+
+    /// Binds, after `bind`, each particle system's multimesh, in the model's particle system order: `apply` writes its
+    /// live particles into it, a mesh renderer's as its mesh, the rest as unit quads.
+    #[func]
+    fn bind_particles(&mut self, systems: Array<Variant>) {
+        let Some(s) = &mut self.scene else {
+            godot_error!("avatar: bind the scene before its particle systems");
+            return;
+        };
+        s.particles = (0..self.evaluator.particles().len()).map(|i| systems.get(i).and_then(|v| v.try_to::<Gd<MultiMeshInstance3D>>().ok())).collect();
+    }
+
+    /// Particle system `system`'s renderer settings: `mode`, `alignment` (Unity's names), `mesh`, the glTF mesh a mesh
+    /// renderer draws or -1, and `node`, the system's node.
+    #[func]
+    fn particle_look(&self, system: i32) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        let Some(s) = usize::try_from(system).ok().filter(|s| *s < self.evaluator.particles().len()) else { return d };
+        let look = self.evaluator.particles().look(s);
+        d.set("mode", format!("{:?}", look.mode));
+        d.set("alignment", format!("{:?}", look.alignment));
+        d.set("mesh", look.mesh.map_or(-1, |m| m as i64));
+        d.set("node", self.evaluator.particles().node(s) as i64);
+        d
     }
 
     fn node(&self, node: i32) -> Option<usize> {
@@ -431,6 +481,27 @@ impl AvatarEvaluator {
             if i >= 0 {
                 m.set_blend_shape_value(i, w / 100.0);
             }
+        }
+        for (k, m) in s.particles.iter_mut().enumerate() {
+            let Some(m) = m else { continue };
+            let p = e.particles();
+            let shown = renderer(&(p.node(k) as u32)).is_some_and(|r| e.shown(r));
+            server.instance_set_visible(m.get_instance(), shown && m.is_visible_in_tree());
+            let Some(mut mm) = m.get_multimesh() else { continue };
+            let drawn = if shown { p.drawn(k) } else { vec![] };
+            if (mm.get_instance_count() as usize) < drawn.len() {
+                mm.set_instance_count(drawn.len().next_power_of_two() as i32);
+            }
+            let capacity = mm.get_instance_count() as usize;
+            mm.set_visible_instance_count(drawn.len() as i32);
+            if capacity == 0 {
+                continue;
+            }
+            let mut buffer = vec![0.0f32; capacity * 20];
+            for (d, out) in drawn.iter().zip(buffer.chunks_exact_mut(20)) {
+                instance(&p.look(k), d, out);
+            }
+            server.multimesh_set_buffer(mm.get_rid(), &PackedFloat32Array::from(buffer.as_slice()));
         }
         for (node, slot, material) in &out.slots {
             let Some(m) = renderer(node).and_then(|r| s.renderers[r].as_mut()) else { continue };

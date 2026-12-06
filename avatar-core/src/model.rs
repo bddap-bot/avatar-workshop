@@ -644,7 +644,7 @@ pub struct Material {
     /// The render state the shader pass resolves from its properties.
     pub render_queue: i32,
     pub cull: Cull,
-    /// Absent for opaque and cut-out materials.
+    /// Absent where the pass blends nothing. A pass that blends destination alpha alone draws opaque.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blend: Option<Blend>,
     pub depth_write: bool,

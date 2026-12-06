@@ -4,6 +4,7 @@
 
 const MToon = preload("res://addons/avatar_workshop/mtoon.gd")
 const Sps = preload("res://addons/avatar_workshop/sps.gd")
+const RenderState = preload("res://addons/avatar_workshop/render_state.gd")
 
 
 ## `{scene, model, json, textures, ...binding}` safe to share between instances, or `{error}` naming why the model has
@@ -53,6 +54,12 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 	for n in root.find_children("*", "", true, false):
 		n.owner = root
 	var images := state.get_images()
+	var particle_meshes := {}
+	var gltf_meshes_built := state.get_meshes()
+	for ps: Dictionary in json.get("particleSystems", []):
+		var m: Variant = (ps.get("renderer", {}) as Dictionary).get("m_Mesh", {}).get("mesh")
+		if (m is float or m is int) and int(m) >= 0 and int(m) < gltf_meshes_built.size() and not particle_meshes.has(int(m)):
+			particle_meshes[int(m)] = (gltf_meshes_built[int(m)] as GLTFMesh).mesh.get_mesh()
 	var textures: Array[Texture2D] = []
 	for t: GLTFTexture in state.get_textures():
 		textures.append(images[t.src_image] if t.src_image >= 0 and t.src_image < images.size() else null)
@@ -61,12 +68,13 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 	root.free()
 	if err != OK:
 		return {"error": "pack: %s" % error_string(err)}
-	return {"scene": scene, "model": model, "json": json, "skeletons": skeletons, "bones": bones, "nodes": nodes, "renderers": renderers, "materials": state.get_materials(), "textures": textures}
+	return {"scene": scene, "model": model, "json": json, "skeletons": skeletons, "bones": bones, "nodes": nodes, "renderers": renderers, "materials": state.get_materials(), "textures": textures, "particle_meshes": particle_meshes}
 
 
 ## A new instance of a packed scene with its own evaluator bound to it and its own materials, each MToon record's drawn
-## by `mtoon.gd` and each other material that bends a plug by `sps.gd`: `{root, evaluator}`, or `{error}`. Safe off the
-## main thread; the root is outside the tree.
+## by `mtoon.gd`, every other record's glTF fallback with the record's alpha mode, culling and order, and each material
+## that bends a plug by `sps.gd`: `{root, evaluator}`, or `{error}`. Safe off the main thread; the root is outside the
+## tree.
 static func instance(packed: Dictionary) -> Dictionary:
 	var evaluator: Variant = AvatarEvaluator.create(packed.model)
 	if evaluator is String:
@@ -83,9 +91,13 @@ static func instance(packed: Dictionary) -> Dictionary:
 	var renderers: Array = (packed.renderers as Array).map(func(p: NodePath) -> Variant: return root.get_node_or_null(p) if not p.is_empty() else null)
 	var materials: Array[Material] = []
 	var plugs: PackedInt32Array = evaluator.sps_materials()
-	var mtoon := MToon.materials(packed.json.get("materials", []), packed.textures, plugs)
+	var records: Array = packed.json.get("materials", [])
+	var mtoon := MToon.materials(records, packed.textures, plugs)
+	var priorities := RenderState.priorities(records)
 	for i in (packed.materials as Array).size():
 		var gltf := packed.materials[i] as Material
+		if gltf is BaseMaterial3D and i < records.size() and records[i] is Dictionary:
+			gltf = RenderState.apply(records[i], gltf, priorities[i])
 		if i < mtoon.size() and mtoon[i] != null:
 			materials.append(mtoon[i])
 		elif i in plugs and gltf is BaseMaterial3D:
@@ -93,7 +105,50 @@ static func instance(packed: Dictionary) -> Dictionary:
 		else:
 			materials.append(gltf.duplicate())
 	evaluator.bind(held, bones, placed, renderers, materials)
+	evaluator.bind_particles(_particles(packed, evaluator, root, materials))
 	return {"root": root, "evaluator": evaluator}
+
+
+## A multimesh under `root` for each particle system, drawn with its renderer's particle material. Only Unity's
+## particle shaders take each particle's colour; the toon shaders avatars draw particles with ignore it.
+static func _particles(packed: Dictionary, evaluator: AvatarEvaluator, root: Node3D, materials: Array[Material]) -> Array:
+	var slots := {}
+	for r: Dictionary in packed.json.get("renderers", []):
+		slots[int(r.node)] = r.materials
+	var out := []
+	for i in (packed.json.get("particleSystems", []) as Array).size():
+		var look := evaluator.particle_look(i)
+		var meshed: bool = look.mode == "Mesh"
+		if look.mode == "None" or meshed and not packed.particle_meshes.has(look.mesh):
+			out.append(null)
+			continue
+		var multimesh := MultiMesh.new()
+		multimesh.transform_format = MultiMesh.TRANSFORM_3D
+		multimesh.use_colors = true
+		multimesh.use_custom_data = true
+		multimesh.mesh = packed.particle_meshes.get(look.mesh) if meshed else QuadMesh.new()
+		var drawn := MultiMeshInstance3D.new()
+		drawn.name = "particles %d" % i
+		drawn.multimesh = multimesh
+		var slot: Array = slots.get(int(look.node), [])
+		var source: Variant = materials[int(slot[0])] if not slot.is_empty() and int(slot[0]) < materials.size() else null
+		if source is BaseMaterial3D:
+			var m := (source as BaseMaterial3D).duplicate() as BaseMaterial3D
+			var records: Array = packed.json.get("materials", [])
+			var record: Variant = records[int(slot[0])] if int(slot[0]) < records.size() else null
+			m.vertex_color_use_as_albedo = record is Dictionary and record.get("shader") == "particles"
+			m.billboard_keep_scale = true
+			if look.mode == "VerticalBillboard":
+				m.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+			elif look.mode == "Stretch" or look.mode == "Billboard" and look.alignment in ["View", "Facing"]:
+				m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+			drawn.material_override = m
+		elif source is Material:
+			drawn.material_override = source
+		root.add_child(drawn)
+		drawn.owner = root
+		out.append(drawn)
+	return out
 
 
 static func _name_all(n: Node, root: Node, named: Dictionary) -> void:

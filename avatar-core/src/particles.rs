@@ -1,0 +1,892 @@
+//! Unity's particle systems, simulated from their serialized modules in Unity's axes, as `docs/model.md` ("Particle
+//! systems") lists what each module contributes and what is not simulated.
+
+use std::collections::{BTreeMap, HashMap};
+
+use glam::{EulerRot, Quat, Vec3, Vec4};
+
+use crate::model::{AnimationCurve, Gradient, GradientMode, ParticleSystem, Serialized};
+use crate::physbones::Transform;
+use crate::Avatar;
+
+const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
+
+/// A live particle as renderers draw it: in the avatar root's space and glTF axes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Drawn {
+    pub position: Vec3,
+    /// The particle's rotation, its renderer's World, Local or Velocity alignment included; under View and Facing
+    /// alignment, the particle's own rotation, which a billboard replaces by facing the camera and turning by `roll`.
+    pub rotation: Quat,
+    /// The rotation about the axis a billboard faces along, in radians.
+    pub roll: f32,
+    pub size: Vec3,
+    /// Linear RGBA.
+    pub color: Vec4,
+    pub velocity: Vec3,
+}
+
+/// How a particle system renderer draws its particles, from its serialized properties.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub mode: RenderMode,
+    pub alignment: Alignment,
+    /// Unity's pivot in units of particle size, in glTF axes.
+    pub pivot: Vec3,
+    /// The glTF mesh a mesh renderer draws.
+    pub mesh: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenderMode {
+    Billboard,
+    Stretch,
+    HorizontalBillboard,
+    VerticalBillboard,
+    Mesh,
+    None,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Alignment {
+    View,
+    World,
+    Local,
+    Facing,
+    Velocity,
+}
+
+/// Which transform scale a system takes: its node's in the world, its node's own, or only its shape's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scaling {
+    Hierarchy,
+    Local,
+    Shape,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Space {
+    Local,
+    World,
+}
+
+#[derive(Clone, Debug)]
+enum MinMax {
+    Constant(f32),
+    Curve(f32, AnimationCurve),
+    Curves(f32, AnimationCurve, AnimationCurve),
+    Constants(f32, f32),
+}
+
+impl MinMax {
+    fn read(s: Option<&Serialized>) -> MinMax {
+        let Some(Serialized::Struct(f)) = s else { return MinMax::Constant(0.0) };
+        let scalar = float(f.get("scalar")).unwrap_or(0.0);
+        let curve = |k: &str| match f.get(k) {
+            Some(Serialized::Curve(c)) => c.clone(),
+            _ => AnimationCurve { keys: vec![] },
+        };
+        match int(f.get("minMaxState")).unwrap_or(0) {
+            1 => MinMax::Curve(scalar, curve("maxCurve")),
+            2 => MinMax::Curves(scalar, curve("minCurve"), curve("maxCurve")),
+            3 => MinMax::Constants(float(f.get("minScalar")).unwrap_or(0.0), scalar),
+            _ => MinMax::Constant(scalar),
+        }
+    }
+
+    fn at(&self, t: f32, r: f32) -> f32 {
+        match self {
+            MinMax::Constant(v) => *v,
+            MinMax::Curve(s, c) => s * c.evaluate(t),
+            MinMax::Curves(s, a, b) => s * lerp(a.evaluate(t), b.evaluate(t), r),
+            MinMax::Constants(a, b) => lerp(*a, *b, r),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Colors {
+    Color(Vec4),
+    Gradient(Gradient),
+    Colors(Vec4, Vec4),
+    Gradients(Gradient, Gradient),
+    Random(Gradient),
+}
+
+impl Colors {
+    fn read(s: Option<&Serialized>) -> Colors {
+        let Some(Serialized::Struct(f)) = s else { return Colors::Color(Vec4::ONE) };
+        let color = |k: &str| match f.get(k) {
+            Some(Serialized::Color(c)) => Vec4::new(c[0], c[1], c[2], c.get(3).copied().unwrap_or(1.0)),
+            _ => Vec4::ONE,
+        };
+        let gradient = |k: &str| match f.get(k) {
+            Some(Serialized::Gradient(g)) => g.clone(),
+            _ => Gradient { mode: GradientMode::Blend, color_keys: vec![], alpha_keys: vec![] },
+        };
+        match int(f.get("minMaxState")).unwrap_or(0) {
+            1 => Colors::Gradient(gradient("maxGradient")),
+            2 => Colors::Colors(color("minColor"), color("maxColor")),
+            3 => Colors::Gradients(gradient("minGradient"), gradient("maxGradient")),
+            4 => Colors::Random(gradient("maxGradient")),
+            _ => Colors::Color(color("maxColor")),
+        }
+    }
+
+    /// Unity's colour, gamma-encoded as it holds it.
+    fn at(&self, t: f32, r: f32) -> Vec4 {
+        match self {
+            Colors::Color(c) => *c,
+            Colors::Gradient(g) => sample(g, t),
+            Colors::Colors(a, b) => a.lerp(*b, r),
+            Colors::Gradients(a, b) => sample(a, t).lerp(sample(b, t), r),
+            Colors::Random(g) => sample(g, r),
+        }
+    }
+}
+
+fn sample(g: &Gradient, t: f32) -> Vec4 {
+    let fixed = g.mode == GradientMode::Fixed;
+    let rgb = keyed(&g.color_keys.iter().map(|k| (k.time, Vec4::new(k.color[0], k.color[1], k.color[2], 0.0))).collect::<Vec<_>>(), t, fixed, Vec4::ONE);
+    let a = keyed(&g.alpha_keys.iter().map(|k| (k.time, Vec4::splat(k.alpha))).collect::<Vec<_>>(), t, fixed, Vec4::ONE);
+    Vec4::new(rgb.x, rgb.y, rgb.z, a.w)
+}
+
+fn keyed(keys: &[(f32, Vec4)], t: f32, fixed: bool, none: Vec4) -> Vec4 {
+    let Some(first) = keys.first() else { return none };
+    if t <= first.0 {
+        return first.1;
+    }
+    for w in keys.windows(2) {
+        let ((t0, a), (t1, b)) = (w[0], w[1]);
+        if t <= t1 {
+            return if fixed { b } else if t1 > t0 { a.lerp(b, (t - t0) / (t1 - t0)) } else { b };
+        }
+    }
+    keys[keys.len() - 1].1
+}
+
+#[derive(Clone, Debug)]
+struct Burst {
+    time: f32,
+    count: MinMax,
+    cycles: u32,
+    interval: f32,
+    probability: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shape {
+    Sphere,
+    Hemisphere,
+    Cone,
+    ConeVolume,
+    Box,
+    Circle,
+    Edge,
+    Donut,
+    Rectangle,
+    Point,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Event {
+    Birth,
+    Death,
+}
+
+#[derive(Clone, Debug)]
+struct SubEmitter {
+    system: usize,
+    event: Event,
+    probability: f32,
+}
+
+/// A particle system's modules, read once from its serialized properties.
+#[derive(Clone, Debug)]
+struct Spec {
+    node: usize,
+    duration: f32,
+    looping: bool,
+    play_on_awake: bool,
+    delay: MinMax,
+    speed_scale: f32,
+    space: Space,
+    scaling: Scaling,
+    seed: u32,
+    max: usize,
+    lifetime: MinMax,
+    speed: MinMax,
+    size: [MinMax; 3],
+    size3d: bool,
+    rotation: [MinMax; 3],
+    rotation3d: bool,
+    color: Colors,
+    gravity: MinMax,
+    rate: MinMax,
+    rate_distance: MinMax,
+    bursts: Vec<Burst>,
+    shape: Option<(Shape, ShapeSpec)>,
+    velocity: Option<([MinMax; 3], Space, MinMax)>,
+    force: Option<([MinMax; 3], Space)>,
+    limit: Option<(MinMax, f32, MinMax)>,
+    size_over: Option<([MinMax; 3], bool)>,
+    rotation_over: Option<([MinMax; 3], bool)>,
+    color_over: Option<Colors>,
+    subs: Vec<SubEmitter>,
+    look: Look,
+}
+
+#[derive(Clone, Debug)]
+struct ShapeSpec {
+    radius: f32,
+    thickness: f32,
+    angle: f32,
+    length: f32,
+    arc: f32,
+    donut: f32,
+    transform: Transform,
+    random_direction: f32,
+    spherical_direction: f32,
+    random_position: f32,
+}
+
+#[derive(Clone, Debug)]
+struct Particle {
+    id: u64,
+    position: Vec3,
+    velocity: Vec3,
+    rotation: Vec3,
+    size: Vec3,
+    color: Vec4,
+    gravity: f32,
+    age: f32,
+    lifetime: f32,
+    random: u32,
+}
+
+/// An emitter: a system played on its node, or a sub-emitter at a parent particle.
+#[derive(Clone, Debug)]
+struct Emitter {
+    system: usize,
+    time: f32,
+    emitting: bool,
+    carry: f32,
+    last: Option<Vec3>,
+    follow: Option<(usize, u64)>,
+    at: Option<Vec3>,
+}
+
+/// Every particle system of one avatar.
+pub struct Particles {
+    specs: Vec<Spec>,
+    /// Systems in an order that steps each after every system that emits it as a sub-emitter.
+    order: Vec<usize>,
+    parent: Vec<Option<usize>>,
+    sub: Vec<bool>,
+    was_active: Vec<bool>,
+    particles: Vec<Vec<Particle>>,
+    emitters: Vec<Emitter>,
+    rng: Vec<u32>,
+    next_id: u64,
+    /// Each system's node in the world, unscaled, and the scale its scaling mode gives it.
+    worlds: Vec<Transform>,
+    scales: Vec<Vec3>,
+    root: Transform,
+}
+
+impl Particles {
+    pub fn new(avatar: &Avatar, parent: &[Option<usize>]) -> Particles {
+        let systems = &avatar.model.particle_systems;
+        let index: HashMap<usize, usize> = systems.iter().enumerate().map(|(i, p)| (p.node.0 as usize, i)).collect();
+        let specs: Vec<Spec> = systems.iter().map(|p| Spec::read(p, &index)).collect();
+        let mut sub = vec![false; specs.len()];
+        for s in &specs {
+            for e in &s.subs {
+                sub[e.system] = true;
+            }
+        }
+        let mut depth = vec![0usize; specs.len()];
+        for _ in 0..specs.len() {
+            for (i, s) in specs.iter().enumerate() {
+                for e in &s.subs {
+                    depth[e.system] = depth[e.system].max(depth[i] + 1).min(specs.len());
+                }
+            }
+        }
+        let mut order: Vec<usize> = (0..specs.len()).collect();
+        order.sort_by_key(|&i| depth[i]);
+        Particles {
+            rng: specs.iter().map(|s| s.seed.max(1)).collect(),
+            particles: vec![vec![]; specs.len()],
+            was_active: vec![false; specs.len()],
+            specs,
+            order,
+            parent: parent.to_vec(),
+            sub,
+            emitters: vec![],
+            next_id: 0,
+            worlds: vec![],
+            scales: vec![],
+            root: Transform::IDENTITY,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.specs.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.specs.is_empty()
+    }
+
+    /// The node system `s` sits on.
+    pub fn node(&self, s: usize) -> usize {
+        self.specs[s].node
+    }
+
+    pub fn look(&self, s: usize) -> Look {
+        self.specs[s].look
+    }
+
+    /// Advances every system `dt` seconds, the avatar root at `root` in the world (its scale unread, as the evaluator's
+    /// is), each node at `space` in its root space and `locals` in its parent's, `active` each node's own flag.
+    pub fn step(&mut self, dt: f32, root: &Transform, space: &[Transform], locals: &[Transform], active: &[bool]) {
+        self.root = unity(&Transform { scale: Vec3::ONE, ..*root });
+        let root_u = self.root;
+        let worlds: Vec<Transform> = self.specs.iter().map(|s| root_u.mul(&unity(&space[s.node]))).collect();
+        self.scales = self.specs.iter().zip(&worlds).map(|(s, w)| if s.scaling == Scaling::Local { locals[s.node].scale } else { w.scale }).collect();
+        self.worlds = worlds.into_iter().map(|w| Transform { scale: Vec3::ONE, ..w }).collect();
+        for k in 0..self.order.len() {
+            let s = self.order[k];
+            let on = crate::active_in_hierarchy(active, &self.parent, self.specs[s].node);
+            if !on {
+                self.particles[s].clear();
+                self.emitters.retain(|e| e.system != s);
+            } else if !self.was_active[s] && !self.sub[s] && self.specs[s].play_on_awake {
+                self.emitters.retain(|e| e.system != s || e.follow.is_some() || e.at.is_some());
+                let r = self.random(s);
+                let delay = self.specs[s].delay.at(0.0, r);
+                self.emitters.push(Emitter { system: s, time: -delay, emitting: true, carry: 0.0, last: None, follow: None, at: None });
+            }
+            self.was_active[s] = on;
+            if on {
+                self.advance(s, dt);
+            }
+        }
+        self.emitters.retain(|e| e.emitting || e.follow.is_some());
+    }
+
+    /// The live particles of system `s` after the last step.
+    pub fn drawn(&self, s: usize) -> Vec<Drawn> {
+        let spec = &self.specs[s];
+        let Some(world) = self.worlds.get(s) else { return vec![] };
+        let to_root = self.root.rotation.inverse();
+        let scale = self.size_scale(s);
+        self.particles[s]
+            .iter()
+            .map(|p| {
+                let t = (p.age / p.lifetime).clamp(0.0, 1.0);
+                let r = unit_random(p.random);
+                let (position, velocity) = match spec.space {
+                    Space::World => (p.position, p.velocity),
+                    Space::Local => (world.point(p.position), world.rotation * p.velocity),
+                };
+                let mut size = p.size * scale;
+                if let Some((curves, separate)) = &spec.size_over {
+                    let x = curves[0].at(t, r);
+                    size *= if *separate { Vec3::new(x, curves[1].at(t, r), curves[2].at(t, r)) } else { Vec3::splat(x) };
+                }
+                let mut color = p.color;
+                if let Some(c) = &spec.color_over {
+                    color *= c.at(t, r);
+                }
+                let own = Quat::from_euler(EulerRot::YXZ, p.rotation.y, p.rotation.x, p.rotation.z);
+                let aligned = match spec.look.alignment {
+                    Alignment::World => own,
+                    Alignment::Local => world.rotation * own,
+                    Alignment::Velocity => {
+                        let v = velocity.normalize_or_zero();
+                        (if v == Vec3::ZERO { Quat::IDENTITY } else { Quat::from_rotation_arc(Vec3::Z, v) }) * own
+                    }
+                    Alignment::View | Alignment::Facing => own,
+                };
+                Drawn {
+                    position: mirror(to_root * (position - self.root.translation)),
+                    rotation: mirror_rotation(to_root * aligned),
+                    roll: -p.rotation.z,
+                    size,
+                    color: Vec4::new(linear(color.x), linear(color.y), linear(color.z), color.w),
+                    velocity: mirror(to_root * velocity),
+                }
+            })
+            .collect()
+    }
+
+    /// What a system's particle sizes and speeds scale by.
+    fn size_scale(&self, s: usize) -> f32 {
+        if self.specs[s].scaling == Scaling::Shape { 1.0 } else { self.scales[s].abs().max_element() }
+    }
+
+    fn random(&mut self, s: usize) -> f32 {
+        next(&mut self.rng[s])
+    }
+
+    fn advance(&mut self, s: usize, dt: f32) {
+        let spec = self.specs[s].clone();
+        let world = self.worlds[s];
+        let dt = dt * spec.speed_scale;
+        let mut died: Vec<Vec3> = vec![];
+        let to_world = |p: Vec3| match spec.space {
+            Space::World => p,
+            Space::Local => world.point(p),
+        };
+        let gravity = match spec.space {
+            Space::World => GRAVITY,
+            Space::Local => world.rotation.inverse() * GRAVITY,
+        };
+        self.particles[s].retain_mut(|p| {
+            p.age += dt;
+            if p.age >= p.lifetime {
+                died.push(to_world(p.position));
+                return false;
+            }
+            let t = p.age / p.lifetime;
+            let r = unit_random(p.random);
+            p.velocity += gravity * p.gravity * dt;
+            if let Some((f, f_space)) = &spec.force {
+                p.velocity += in_space(Vec3::new(f[0].at(t, r), f[1].at(t, r), f[2].at(t, r)), *f_space, spec.space, &world) * dt;
+            }
+            if let Some((limit, dampen, drag)) = &spec.limit {
+                let speed = p.velocity.length();
+                let l = limit.at(t, r);
+                if speed > l && speed > 0.0 {
+                    p.velocity *= (speed - (speed - l) * dampen) / speed;
+                }
+                p.velocity *= (1.0 - drag.at(t, r) * dt).max(0.0);
+            }
+            let mut v = p.velocity;
+            if let Some((c, v_space, modifier)) = &spec.velocity {
+                v += in_space(Vec3::new(c[0].at(t, r), c[1].at(t, r), c[2].at(t, r)), *v_space, spec.space, &world);
+                v *= modifier.at(t, r);
+            }
+            p.position += v * dt;
+            if let Some((c, separate)) = &spec.rotation_over {
+                let z = c[2].at(t, r);
+                p.rotation += if *separate { Vec3::new(c[0].at(t, r), c[1].at(t, r), z) } else { Vec3::new(0.0, 0.0, z) } * dt;
+            }
+            true
+        });
+        for at in died {
+            for e in spec.subs.iter().filter(|e| e.event == Event::Death) {
+                if self.random(s) <= e.probability {
+                    self.emitters.push(Emitter { system: e.system, time: 0.0, emitting: true, carry: 0.0, last: None, follow: None, at: Some(at) });
+                }
+            }
+        }
+        let alive: HashMap<u64, usize> = self.particles.iter().enumerate().flat_map(|(i, ps)| ps.iter().map(move |p| (p.id, i))).collect();
+        for k in 0..self.emitters.len() {
+            if self.emitters[k].system != s {
+                continue;
+            }
+            let mut origin = world;
+            if let Some((ps, id)) = self.emitters[k].follow {
+                match alive.get(&id).and_then(|_| self.particles[ps].iter().find(|p| p.id == id)) {
+                    Some(p) => {
+                        let ws = self.worlds[ps];
+                        origin.translation = match self.specs[ps].space {
+                            Space::World => p.position,
+                            Space::Local => ws.point(p.position),
+                        };
+                    }
+                    None => {
+                        self.emitters[k].follow = None;
+                        self.emitters[k].emitting = false;
+                        continue;
+                    }
+                }
+            } else if let Some(at) = self.emitters[k].at {
+                origin.translation = at;
+            }
+            if !self.emitters[k].emitting {
+                continue;
+            }
+            let (t0, t1) = (self.emitters[k].time, self.emitters[k].time + dt);
+            self.emitters[k].time = t1;
+            if t1 <= 0.0 {
+                continue;
+            }
+            let d = spec.duration.max(1e-4);
+            let a = t0.max(0.0);
+            if !spec.looping && a >= d {
+                self.emitters[k].emitting = false;
+                continue;
+            }
+            let b = if spec.looping { t1 } else { t1.min(d) };
+            let tn = if spec.looping { (a % d) / d } else { a / d };
+            let moved = self.emitters[k].last.map_or(0.0, |l| l.distance(origin.translation));
+            self.emitters[k].last = Some(origin.translation);
+            let (r1, r2) = (self.random(s), self.random(s));
+            let e = &mut self.emitters[k];
+            e.carry += spec.rate.at(tn, r1) * (b - a) + spec.rate_distance.at(tn, r2) * moved;
+            let mut count = e.carry.floor().max(0.0) as usize;
+            e.carry -= count as f32;
+            if !spec.looping && t1 >= d {
+                e.emitting = false;
+            }
+            for burst in &spec.bursts {
+                for (lo, hi) in loop_spans(a, b, d, spec.looping) {
+                    let end = hi >= d && !spec.looping;
+                    let interval = burst.interval.max(1e-4);
+                    let first = ((lo - burst.time) / interval).ceil().max(0.0) as u32;
+                    for c in first.. {
+                        let tb = burst.time + c as f32 * interval;
+                        if burst.cycles > 0 && c >= burst.cycles || tb > hi || tb == hi && !end {
+                            break;
+                        }
+                        if tb >= lo && self.random(s) <= burst.probability {
+                            let r = self.random(s);
+                            count += burst.count.at(tn, r).round().max(0.0) as usize;
+                        }
+                    }
+                }
+            }
+            self.emit(s, count, &origin, tn, dt);
+        }
+    }
+
+    fn emit(&mut self, s: usize, count: usize, origin: &Transform, tn: f32, dt: f32) {
+        let spec = self.specs[s].clone();
+        let scale = self.size_scale(s);
+        let shape_scale = self.scales[s];
+        for _ in 0..count {
+            if self.particles[s].len() >= spec.max {
+                break;
+            }
+            let mut seed = self.rng[s];
+            let mut r = || next(&mut seed);
+            let lifetime = spec.lifetime.at(tn, r()).max(1e-4);
+            let speed = spec.speed.at(tn, r()) * scale;
+            let size = if spec.size3d { Vec3::new(spec.size[0].at(tn, r()), spec.size[1].at(tn, r()), spec.size[2].at(tn, r())) } else { Vec3::splat(spec.size[0].at(tn, r())) };
+            let rotation = if spec.rotation3d { Vec3::new(spec.rotation[0].at(tn, r()), spec.rotation[1].at(tn, r()), spec.rotation[2].at(tn, r())) } else { Vec3::new(0.0, 0.0, spec.rotation[2].at(tn, r())) };
+            let color = spec.color.at(tn, r());
+            let gravity = spec.gravity.at(tn, r());
+            let (local, direction) = match &spec.shape {
+                Some((shape, shape_spec)) => place(*shape, shape_spec, &mut r),
+                None => (Vec3::ZERO, Vec3::Z),
+            };
+            let random = (r() * u32::MAX as f32) as u32;
+            let age = r() * dt;
+            self.rng[s] = seed;
+            let position = origin.translation + origin.rotation * (shape_scale * local);
+            let velocity = origin.rotation * (direction * speed);
+            let (position, velocity) = match spec.space {
+                Space::World => (position, velocity),
+                Space::Local => {
+                    let inverse = self.worlds[s].rotation.inverse();
+                    (inverse * (position - self.worlds[s].translation), inverse * velocity)
+                }
+            };
+            let id = self.next_id;
+            self.next_id += 1;
+            self.particles[s].push(Particle { id, position: position + velocity * age, velocity, rotation, size, color, gravity, age, lifetime, random });
+            for e in spec.subs.iter().filter(|e| e.event == Event::Birth) {
+                if self.random(s) <= e.probability {
+                    self.emitters.push(Emitter { system: e.system, time: 0.0, emitting: true, carry: 0.0, last: None, follow: Some((s, id)), at: None });
+                }
+            }
+        }
+    }
+}
+
+/// The next of an xorshift sequence, in [0, 1).
+fn next(x: &mut u32) -> f32 {
+    *x ^= *x << 13;
+    *x ^= *x >> 17;
+    *x ^= *x << 5;
+    (*x >> 8) as f32 / (1u32 << 24) as f32
+}
+
+fn loop_spans(a: f32, b: f32, d: f32, looping: bool) -> Vec<(f32, f32)> {
+    if !looping {
+        return vec![(a, b)];
+    }
+    let (la, lb) = (a % d, a % d + (b - a));
+    if lb <= d { vec![(la, lb)] } else { vec![(la, d), (0.0, lb - d)] }
+}
+
+/// A point on the shape and its emission direction, in the system's frame, Unity's axes.
+fn place(shape: Shape, s: &ShapeSpec, r: &mut impl FnMut() -> f32) -> (Vec3, Vec3) {
+    let on_sphere = |r: &mut dyn FnMut() -> f32| {
+        let z = 2.0 * r() - 1.0;
+        let a = std::f32::consts::TAU * r();
+        let q = (1.0 - z * z).max(0.0).sqrt();
+        Vec3::new(q * a.cos(), q * a.sin(), z)
+    };
+    let radial = |r: &mut dyn FnMut() -> f32, power: f32| s.radius * lerp(1.0 - s.thickness, 1.0, r().powf(power));
+    let arc = |r: &mut dyn FnMut() -> f32| s.arc.to_radians() * r();
+    let (mut p, mut d) = match shape {
+        Shape::Sphere | Shape::Hemisphere => {
+            let mut d = on_sphere(r);
+            if shape == Shape::Hemisphere {
+                d.z = d.z.abs();
+            }
+            (d * radial(r, 1.0 / 3.0), d)
+        }
+        Shape::Cone | Shape::ConeVolume => {
+            let a = arc(r);
+            let rad = radial(r, 0.5);
+            let (c, sn) = (a.cos(), a.sin());
+            let spread = if s.radius > 0.0 { rad / s.radius } else { 0.0 };
+            let tilt = s.angle.to_radians() * spread;
+            let d = Vec3::new(c * tilt.sin(), sn * tilt.sin(), tilt.cos());
+            let p = Vec3::new(c * rad, sn * rad, 0.0);
+            if shape == Shape::ConeVolume { (p + d * s.length * r(), d) } else { (p, d) }
+        }
+        Shape::Box => (Vec3::new(r() - 0.5, r() - 0.5, r() - 0.5), Vec3::Z),
+        Shape::Circle => {
+            let a = arc(r);
+            let d = Vec3::new(a.cos(), a.sin(), 0.0);
+            (d * radial(r, 0.5), d)
+        }
+        Shape::Edge => (Vec3::new(s.radius * (2.0 * r() - 1.0), 0.0, 0.0), Vec3::Y),
+        Shape::Donut => {
+            let a = arc(r);
+            let ring = Vec3::new(a.cos(), a.sin(), 0.0);
+            let b = std::f32::consts::TAU * r();
+            let tube = (ring * b.cos() + Vec3::Z * b.sin()) * s.donut * lerp(1.0 - s.thickness, 1.0, r().sqrt());
+            (ring * s.radius + tube, tube.normalize_or_zero())
+        }
+        Shape::Rectangle => (Vec3::new(r() - 0.5, r() - 0.5, 0.0), Vec3::Z),
+        Shape::Point => (Vec3::ZERO, Vec3::Z),
+    };
+    if s.random_position > 0.0 {
+        p += on_sphere(r) * s.random_position * r().cbrt();
+    }
+    if s.spherical_direction > 0.0 {
+        d = d.lerp(p.normalize_or_zero(), s.spherical_direction).normalize_or_zero();
+    }
+    if s.random_direction > 0.0 {
+        d = d.lerp(on_sphere(r), s.random_direction).normalize_or_zero();
+    }
+    let t = &s.transform;
+    (t.point(p), (t.rotation * d).normalize_or_zero())
+}
+
+impl Spec {
+    fn read(p: &ParticleSystem, index: &HashMap<usize, usize>) -> Spec {
+        let s = &p.system;
+        let m = module(s, "InitialModule");
+        let mm = |f: &BTreeMap<String, Serialized>, k: &str| MinMax::read(f.get(k));
+        let enabled = |name: &str| module(s, name).filter(|f| matches!(f.get("enabled"), Some(Serialized::Bool(true))));
+        let initial = m.unwrap_or_default();
+        let emission = enabled("EmissionModule").unwrap_or_default();
+        let bursts = match emission.get("m_Bursts") {
+            Some(Serialized::Array(items)) => items
+                .iter()
+                .filter_map(|b| match b {
+                    Serialized::Struct(b) => Some(Burst {
+                        time: float(b.get("time")).unwrap_or(0.0),
+                        count: MinMax::read(b.get("countCurve")),
+                        cycles: int(b.get("cycleCount")).unwrap_or(1).max(0) as u32,
+                        interval: float(b.get("repeatInterval")).unwrap_or(0.01),
+                        probability: float(b.get("probability")).unwrap_or(1.0),
+                    }),
+                    _ => None,
+                })
+                .collect(),
+            _ => vec![],
+        };
+        let shape = enabled("ShapeModule").map(|f| {
+            let value = |k: &str| match f.get(k) {
+                Some(Serialized::Struct(v)) => float(v.get("value")).unwrap_or(0.0),
+                other => float(other).unwrap_or(0.0),
+            };
+            let kind = match int(f.get("type")).unwrap_or(4) {
+                0 | 1 => Shape::Sphere,
+                2 | 3 => Shape::Hemisphere,
+                4 | 7 => Shape::Cone,
+                8 | 9 => Shape::ConeVolume,
+                5 | 15 | 16 => Shape::Box,
+                10 | 11 => Shape::Circle,
+                12 => Shape::Edge,
+                17 => Shape::Donut,
+                18 => Shape::Rectangle,
+                _ => Shape::Point,
+            };
+            let shell = matches!(int(f.get("type")), Some(1 | 3 | 7 | 9 | 11));
+            let v3 = |k: &str, d: Vec3| match f.get(k) {
+                Some(Serialized::Vector3(v)) => Vec3::new(v[0], v[1], v[2]),
+                _ => d,
+            };
+            let e = v3("m_Rotation", Vec3::ZERO);
+            let spec = ShapeSpec {
+                radius: value("radius"),
+                thickness: if shell { 0.0 } else { float(f.get("radiusThickness")).unwrap_or(1.0) },
+                angle: float(f.get("angle")).unwrap_or(25.0),
+                length: float(f.get("length")).unwrap_or(5.0),
+                arc: value("arc"),
+                donut: float(f.get("donutRadius")).unwrap_or(0.2),
+                transform: Transform { translation: v3("m_Position", Vec3::ZERO), rotation: euler(e), scale: v3("m_Scale", Vec3::ONE) },
+                random_direction: float(f.get("randomDirectionAmount")).unwrap_or(0.0),
+                spherical_direction: float(f.get("sphericalDirectionAmount")).unwrap_or(0.0),
+                random_position: float(f.get("randomPositionAmount")).unwrap_or(0.0),
+            };
+            (kind, spec)
+        });
+        let space = |f: &BTreeMap<String, Serialized>, k: &str| if matches!(f.get(k), Some(Serialized::Bool(true)) | Some(Serialized::Int(1))) { Space::World } else { Space::Local };
+        let velocity = enabled("VelocityModule").map(|f| ([mm(&f, "x"), mm(&f, "y"), mm(&f, "z")], space(&f, "inWorldSpace"), if f.contains_key("speedModifier") { mm(&f, "speedModifier") } else { MinMax::Constant(1.0) }));
+        let force = enabled("ForceModule").map(|f| ([mm(&f, "x"), mm(&f, "y"), mm(&f, "z")], space(&f, "inWorldSpace")));
+        let limit = enabled("ClampVelocityModule").map(|f| (mm(&f, "magnitude"), float(f.get("dampen")).unwrap_or(0.0), mm(&f, "drag")));
+        let size_over = enabled("SizeModule").map(|f| ([mm(&f, "curve"), mm(&f, "y"), mm(&f, "z")], matches!(f.get("separateAxes"), Some(Serialized::Bool(true)))));
+        let rotation_over = enabled("RotationModule").map(|f| ([mm(&f, "x"), mm(&f, "y"), mm(&f, "curve")], matches!(f.get("separateAxes"), Some(Serialized::Bool(true)))));
+        let color_over = enabled("ColorModule").map(|f| Colors::read(f.get("gradient")));
+        let subs = enabled("SubModule")
+            .and_then(|f| match f.get("subEmitters") {
+                Some(Serialized::Array(items)) => Some(
+                    items
+                        .iter()
+                        .filter_map(|e| {
+                            let Serialized::Struct(e) = e else { return None };
+                            let Some(Serialized::Node(n)) = e.get("emitter") else { return None };
+                            let event = match int(e.get("type")) {
+                                Some(0) => Event::Birth,
+                                Some(2) => Event::Death,
+                                _ => return None,
+                            };
+                            Some(SubEmitter { system: *index.get(&(n.0 as usize))?, event, probability: float(e.get("emitProbability")).unwrap_or(1.0) })
+                        })
+                        .collect(),
+                ),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let r = &p.renderer;
+        let pivot = match r.get("m_Pivot") {
+            Some(Serialized::Vector3(v)) => Vec3::new(-v[0], v[1], v[2]),
+            _ => Vec3::ZERO,
+        };
+        let look = Look {
+            mode: match int(r.get("m_RenderMode")) {
+                Some(1) => RenderMode::Stretch,
+                Some(2) => RenderMode::HorizontalBillboard,
+                Some(3) => RenderMode::VerticalBillboard,
+                Some(4) => RenderMode::Mesh,
+                Some(5) => RenderMode::None,
+                _ => RenderMode::Billboard,
+            },
+            alignment: match int(r.get("m_RenderAlignment")) {
+                Some(1) => Alignment::World,
+                Some(2) => Alignment::Local,
+                Some(3) => Alignment::Facing,
+                Some(4) => Alignment::Velocity,
+                _ => Alignment::View,
+            },
+            pivot,
+            mesh: match r.get("m_Mesh") {
+                Some(Serialized::Mesh(m)) => Some(m.0),
+                _ => None,
+            },
+        };
+        Spec {
+            node: p.node.0 as usize,
+            duration: float(s.get("lengthInSec")).unwrap_or(5.0),
+            looping: matches!(s.get("looping"), Some(Serialized::Bool(true))),
+            play_on_awake: !matches!(s.get("playOnAwake"), Some(Serialized::Bool(false))),
+            delay: MinMax::read(s.get("startDelay")),
+            speed_scale: float(s.get("simulationSpeed")).unwrap_or(1.0),
+            space: if int(s.get("moveWithTransform")) == Some(0) { Space::Local } else { Space::World },
+            scaling: match int(s.get("scalingMode")) {
+                Some(0) => Scaling::Hierarchy,
+                Some(2) => Scaling::Shape,
+                _ => Scaling::Local,
+            },
+            seed: int(s.get("randomSeed")).unwrap_or(0) as u32 ^ 0x9e37_79b9,
+            max: int(initial.get("maxNumParticles")).unwrap_or(1000).max(0) as usize,
+            lifetime: mm(&initial, "startLifetime"),
+            speed: mm(&initial, "startSpeed"),
+            size: [mm(&initial, "startSize"), mm(&initial, "startSizeY"), mm(&initial, "startSizeZ")],
+            size3d: matches!(initial.get("size3D"), Some(Serialized::Bool(true))),
+            rotation: [mm(&initial, "startRotationX"), mm(&initial, "startRotationY"), mm(&initial, "startRotation")],
+            rotation3d: matches!(initial.get("rotation3D"), Some(Serialized::Bool(true))),
+            color: Colors::read(initial.get("startColor")),
+            gravity: mm(&initial, "gravityModifier"),
+            rate: if emission.is_empty() { MinMax::Constant(0.0) } else { mm(&emission, "rateOverTime") },
+            rate_distance: if emission.is_empty() { MinMax::Constant(0.0) } else { mm(&emission, "rateOverDistance") },
+            bursts,
+            shape,
+            velocity,
+            force,
+            limit,
+            size_over,
+            rotation_over,
+            color_over,
+            subs,
+            look,
+        }
+    }
+}
+
+fn module(s: &BTreeMap<String, Serialized>, name: &str) -> Option<BTreeMap<String, Serialized>> {
+    match s.get(name) {
+        Some(Serialized::Struct(f)) => Some(f.clone()),
+        _ => None,
+    }
+}
+
+fn float(s: Option<&Serialized>) -> Option<f32> {
+    match s? {
+        Serialized::Float(f) => Some(*f),
+        Serialized::Int(i) => Some(*i as f32),
+        _ => None,
+    }
+}
+
+fn int(s: Option<&Serialized>) -> Option<i64> {
+    match s? {
+        Serialized::Int(i) => Some(*i),
+        Serialized::Bool(b) => Some(*b as i64),
+        Serialized::Float(f) => Some(*f as i64),
+        _ => None,
+    }
+}
+
+/// Unity's Euler degrees, applied Z, then X, then Y.
+fn euler(e: Vec3) -> Quat {
+    Quat::from_euler(EulerRot::YXZ, e.y.to_radians(), e.x.to_radians(), e.z.to_radians())
+}
+
+fn in_space(v: Vec3, given: Space, sim: Space, world: &Transform) -> Vec3 {
+    match (given, sim) {
+        (Space::World, Space::Local) => world.rotation.inverse() * v,
+        (Space::Local, Space::World) => world.rotation * v,
+        _ => v,
+    }
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+fn unit_random(seed: u32) -> f32 {
+    let mut x = seed.wrapping_mul(747796405).wrapping_add(2891336453);
+    x = ((x >> ((x >> 28) + 4)) ^ x).wrapping_mul(277803737);
+    ((x >> 22) ^ x) as f32 / u32::MAX as f32
+}
+
+fn linear(c: f32) -> f32 {
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
+fn mirror(v: Vec3) -> Vec3 {
+    Vec3::new(-v.x, v.y, v.z)
+}
+
+fn mirror_rotation(q: Quat) -> Quat {
+    Quat::from_xyzw(q.x, -q.y, -q.z, q.w)
+}
+
+/// A pose in glTF axes in Unity's, or back.
+fn unity(t: &Transform) -> Transform {
+    Transform { translation: mirror(t.translation), rotation: mirror_rotation(t.rotation), scale: t.scale }
+}

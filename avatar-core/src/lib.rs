@@ -6,6 +6,7 @@ pub mod evaluate;
 pub mod glb;
 pub mod humanoid;
 pub mod model;
+pub mod particles;
 pub mod physbones;
 pub mod replay;
 pub mod sps;

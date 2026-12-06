@@ -130,12 +130,34 @@ natively, as a Godot extension, or compiled to WebAssembly. A runtime does not r
   vertex shader bends the plug's rest pose by it.
 - Humanoid: the animator's human stream (muscles, `RootT`, `RootQ`) poses the humanoid bones' local rotations and
   the hips' position as Unity's humanoid Avatar does.
+- Particle systems: Unity's particle systems simulated from their serialized modules, in Unity's axes; see
+  "Particle systems" below.
 - Output per frame: node local transforms, blendshape weights, node active and renderer enabled states, material
-  property overrides and slot choices, the particle system properties clips bind, and each plug's bend. Renderers apply it; they hold
-  no avatar logic.
+  property overrides and slot choices, the particle system properties clips bind, each particle system's live
+  particles, and each plug's bend. Renderers apply it; they hold no avatar logic.
 - Order per frame, as `avatar_core::evaluate::Evaluator` runs it: animator and the humanoid pose, constraints that read nothing a
-  PhysBone moves, PhysBones, the constraints that do, contacts, plugs; receiver and PhysBone parameters reach the next
-  frame's animator.
+  PhysBone moves, PhysBones, the constraints that do, contacts, particle systems on the frame's poses, plugs; receiver
+  and PhysBone parameters reach the next frame's animator.
+
+### Particle systems
+
+`avatar_core::particles` plays a system when its node becomes active in the hierarchy and `playOnAwake` is set, and
+clears it when the node goes inactive. A system another names as a sub-emitter plays only as that: a birth
+sub-emitter starts at each new particle of its parent and follows it while it lives, a death sub-emitter plays
+where a parent particle dies. Simulated: the main module's duration, looping, start delay, simulation speed,
+local or world space, hierarchy, local and shape scaling, random seed, maximum particles, start lifetime, speed, size and rotation
+(each in 3D), colour and gravity modifier, every min-max curve and gradient mode; emission's rate over time and
+distance and bursts with cycles, interval and probability; the shape module's sphere, hemisphere, cone, cone volume,
+box, circle, edge, donut and rectangle with their shells, radius thickness, arc, position, rotation, scale and random
+direction, spherical direction and random position; velocity, force and limit velocity (with drag) over lifetime;
+size, rotation and colour over lifetime. A renderer draws each live particle in the avatar root's space as its
+render mode says: billboards facing the camera (stretched ones unstretched), horizontal and vertical billboards, and
+meshes turned as their World, Local or Velocity alignment says (a View-aligned mesh as World) and offset by the pivot;
+only Unity's particle shaders take a particle's colour. Not simulated: prewarm, mesh, skinned-mesh and sprite emission
+shapes (they emit from the shape's centre), noise, inherit velocity, the by-speed modules, collision, trigger,
+external forces, lights, trails, texture sheet animation, custom data, sub-emitters on collision, trigger or manual
+events and the properties sub-emitters inherit, and properties clips animate. Unity's random sequence is its own: the
+same seed draws a different set of particles here.
 
 ## Importers
 

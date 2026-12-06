@@ -1990,7 +1990,7 @@
           "$ref": "#/$defs/Cull"
         },
         "blend": {
-          "description": "Absent for opaque and cut-out materials.",
+          "description": "Absent where the pass blends nothing. A pass that blends destination alpha alone draws opaque.",
           "anyOf": [
             {
               "$ref": "#/$defs/Blend"
