@@ -32,7 +32,6 @@ pub struct Replay {
     root: Transform,
     poses: Vec<(usize, Transform)>,
     standing: u32,
-    started: bool,
     fed: Fed,
 }
 
@@ -55,8 +54,12 @@ impl Default for Fed {
 }
 
 impl Replay {
-    /// `avatar` under the script of a recording, `file` giving each of its files' text by name.
-    pub fn new(avatar: &Avatar, file: impl Fn(&str) -> Result<String, String>) -> Result<Replay, String> {
+    /// `avatar` under the script of a recording, `file` giving each of its files' text by name, played on `ev`, the
+    /// avatar's evaluator, which has the avatar stand as the recording's did and must not have evaluated a frame.
+    pub fn new(avatar: &Avatar, ev: &mut Evaluator, file: impl Fn(&str) -> Result<String, String>) -> Result<Replay, String> {
+        if ev.evaluated() {
+            return Err("a replay starts before the avatar's first frame".into());
+        }
         let nodes = Nodes::read(avatar).map_err(|e| format!("{e:?}"))?;
         let names = paths(avatar, &nodes);
         let index: BTreeMap<&str, usize> = names.iter().enumerate().filter_map(|(i, n)| n.as_deref().map(|n| (n, i))).collect();
@@ -87,8 +90,9 @@ impl Replay {
         let time = graph_times(&file("time.tsv")?)?;
         let attached = *time.keys().next().ok_or("time.tsv holds no frames")?;
         let standing = standing(attached, first);
+        ev.stand(standing);
         let head = avatar.model.humanoid.bones.get(&HumanBodyBone::Head).map(|b| b.node.0 as usize);
-        Ok(Replay { head, roots, stood, inputs, time, attached, frames: first..=last, root: Transform::IDENTITY, poses: Vec::new(), standing, started: false, fed: Fed::default() })
+        Ok(Replay { head, roots, stood, inputs, time, attached, frames: first..=last, root: Transform::IDENTITY, poses: Vec::new(), standing, fed: Fed::default() })
     }
 
     /// The PhysBones steps the avatar stood loaded before the first frame ([`Evaluator::stand`]).
@@ -101,14 +105,10 @@ impl Replay {
         &self.fed
     }
 
-    /// Plays the script's next frame on `ev`, the avatar's evaluator, never evaluated before the first: its parameters,
-    /// the head where the last frame left it, the root and the body's poses. The frame, or None once the script has
-    /// ended.
+    /// Plays the script's next frame on `ev`, the evaluator it was made with: its parameters, the head where the last
+    /// frame left it, the root and the body's poses. The frame, or None once the script has ended.
     pub fn step(&mut self, ev: &mut Evaluator) -> Result<Option<usize>, String> {
         let Some(f) = self.frames.next() else { return Ok(None) };
-        if !std::mem::replace(&mut self.started, true) {
-            ev.stand(self.standing);
-        }
         let at = |f: usize| self.time.get(&f).copied().ok_or(format!("time.tsv holds no graph time for frame {f}"));
         let animator_dt = (at(f)? - if f <= self.attached { 0.0 } else { at(f - 1)? }) as f32;
         if let Some(&r) = self.roots.get(&f) {

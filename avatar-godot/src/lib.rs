@@ -67,12 +67,12 @@ pub struct AvatarHands {
 #[derive(GodotClass)]
 #[class(no_init, base = RefCounted)]
 pub struct AvatarEvaluator {
+    model: Gd<AvatarModel>,
     evaluator: Evaluator,
     slots: Vec<Vec<u32>>,
     physbones: usize,
     poses: Vec<(usize, Transform)>,
     scene: Option<Scene>,
-    evaluated: bool,
     replay: Option<Replay>,
 }
 
@@ -129,12 +129,12 @@ impl AvatarEvaluator {
         let m = model.bind();
         match Evaluator::new(&m.avatar) {
             Ok(evaluator) => Gd::from_object(AvatarEvaluator {
+                model: model.clone(),
                 evaluator,
                 slots: m.avatar.model.renderers.iter().map(|r| r.materials.iter().map(|x| x.0).collect()).collect(),
                 physbones: m.avatar.model.physbones.len(),
                 poses: vec![],
                 scene: None,
-                evaluated: false,
                 replay: None,
             })
             .to_variant(),
@@ -277,22 +277,24 @@ impl AvatarEvaluator {
     /// Before the first frame: the avatar stood loaded `frames` PhysBones steps already, as a recording's did.
     #[func]
     fn stand(&mut self, frames: i64) {
-        if self.evaluated {
-            godot_error!("avatar: the avatar has already been evaluated");
+        if self.evaluator.evaluated() || self.replay.is_some() {
+            godot_error!("avatar: the avatar has already been evaluated or is replaying");
             return;
         }
         self.evaluator.stand(frames.clamp(0, u32::MAX as i64) as u32);
     }
 
     /// Before the first frame: plays the script of the reference recording in the directory `dir` (`reference/run.sh`
-    /// output) on `model`, this evaluator's, through the core's `Replay`, a frame each `step`. Why it cannot, or "".
+    /// output) through the core's `Replay`, a frame each `step`, in place of `evaluate`. Why it cannot, or "".
     #[func]
-    fn replay(&mut self, model: Gd<AvatarModel>, dir: GString) -> GString {
-        if self.evaluated || self.replay.is_some() {
-            return GString::from("avatar: a replay starts before the first frame");
+    fn replay(&mut self, dir: GString) -> GString {
+        if self.replay.is_some() {
+            return GString::from("avatar: a replay is already playing");
         }
         let dir = std::path::PathBuf::from(dir.to_string());
-        match Replay::new(&model.bind().avatar, |name| std::fs::read_to_string(dir.join(name)).map_err(|e| format!("{name}: {e}"))) {
+        let model = self.model.clone();
+        let made = Replay::new(&model.bind().avatar, &mut self.evaluator, |name| std::fs::read_to_string(dir.join(name)).map_err(|e| format!("{name}: {e}")));
+        match made {
             Ok(r) => {
                 self.replay = Some(r);
                 GString::new()
@@ -301,22 +303,22 @@ impl AvatarEvaluator {
         }
     }
 
-    /// Evaluates the replay's next frame: the recording's frame number, or -1 once its script has ended or failed.
+    /// Evaluates the replay's next frame: the recording's frame number, null once its script has ended, or why it
+    /// failed.
     #[func]
-    fn step(&mut self) -> i64 {
-        let Some(r) = &mut self.replay else {
-            godot_error!("avatar: no replay");
-            return -1;
-        };
-        self.evaluated = true;
+    fn step(&mut self) -> Variant {
+        let Some(r) = &mut self.replay else { return GString::from("avatar: no replay is playing").to_variant() };
         match r.step(&mut self.evaluator) {
-            Ok(Some(f)) => f as i64,
-            Ok(None) => -1,
-            Err(e) => {
-                godot_error!("avatar: {e}");
-                -1
-            }
+            Ok(Some(f)) => (f as i64).to_variant(),
+            Ok(None) => Variant::nil(),
+            Err(e) => GString::from(e.as_str()).to_variant(),
         }
+    }
+
+    /// The avatar root in the world on the replay's last frame.
+    #[func]
+    fn replay_root(&self) -> Transform3D {
+        self.replay.as_ref().map_or(Transform3D::IDENTITY, |r| to_godot(&r.fed().root))
     }
 
     /// Evaluates a frame `dt` seconds after the last, the avatar root at `root` in the world, with the poses set
@@ -327,7 +329,10 @@ impl AvatarEvaluator {
     }
 
     fn frame(&mut self, dt: f32, animator_dt: f32, root: Transform, hands: VarArray) {
-        self.evaluated = true;
+        if self.replay.is_some() {
+            godot_error!("avatar: a replay's frames come from `step`");
+            return;
+        }
         let poses = std::mem::take(&mut self.poses);
         let others: Vec<HandCollider> = hands.iter_shared().filter_map(|h| h.try_to::<Gd<AvatarHands>>().ok()).flat_map(|h| h.bind().hands.clone()).collect();
         self.evaluator.evaluate_clocked(&Input { dt, root, poses: &poses, held: &[], senders: &[], hands: &others }, animator_dt);

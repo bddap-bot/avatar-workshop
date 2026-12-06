@@ -63,9 +63,10 @@ fn output(out: &Output, frame: usize, file: &mut impl Write, last: &mut BTreeMap
     }
 }
 
-/// `avatar` under the script of the recording in `dir`.
-pub fn replay(avatar: &Avatar, dir: &Path) -> Replay {
-    Replay::new(avatar, |name| {
+/// `avatar` under the script of the recording in `dir`, played on a new evaluator.
+pub fn replay(avatar: &Avatar, dir: &Path) -> (Replay, Evaluator) {
+    let mut evaluator = Evaluator::new(avatar).unwrap();
+    let replay = Replay::new(avatar, &mut evaluator, |name| {
         let path = dir.join(name);
         if path.exists() || path.with_extension("tsv.gz").exists() {
             Ok(text(&path))
@@ -73,7 +74,8 @@ pub fn replay(avatar: &Avatar, dir: &Path) -> Replay {
             Err(format!("the recording holds no {name}"))
         }
     })
-    .unwrap()
+    .unwrap();
+    (replay, evaluator)
 }
 
 /// Runs `avatar` under the script in `dir` for at most `frames` frames.
@@ -100,8 +102,7 @@ pub fn write(avatar: &Avatar, dir: &Path, frames: Option<usize>, out: &Path) -> 
 fn record(avatar: &Avatar, dir: &Path, frames: Option<usize>, run: &mut Run<impl Write>) -> usize {
     let nodes = Nodes::read(avatar).unwrap();
     let names = paths(avatar, &nodes);
-    let mut replay = replay(avatar, dir);
-    let mut evaluator = Evaluator::new(avatar).unwrap();
+    let (mut replay, mut evaluator) = replay(avatar, dir);
     let (mut params, mut states, mut outputs) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
     let (mut ran, mut found) = (0, None);
     writeln!(run.script, "0\tstand\t{}", replay.standing()).unwrap();

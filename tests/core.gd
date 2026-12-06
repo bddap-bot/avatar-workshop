@@ -144,7 +144,7 @@ func _init() -> void:
 ## The fixture's recording played through `replay`: frames in order from its first, the body where the recording stands it.
 func replay() -> void:
 	var model: Variant = read("unity-synthetic.glb")
-	var dir := OS.get_environment("TMPDIR").path_join("avatar-workshop-replay-%d" % OS.get_process_id())
+	var dir := OS.get_temp_dir().path_join("avatar-workshop-replay-%d" % OS.get_process_id())
 	DirAccess.make_dir_recursive_absolute(dir)
 	var hips := Vector3.INF
 	for file in ["track", "poses", "inputs", "time"]:
@@ -159,17 +159,22 @@ func replay() -> void:
 	check(hips != Vector3.INF, "the fixture's recording stands the hips by frame 59")
 	var used: AvatarEvaluator = AvatarEvaluator.create(model)
 	used.evaluate(1.0 / 60.0, Transform3D.IDENTITY, [])
-	check(used.replay(model, dir) != "", "a replay is refused once the avatar has been evaluated")
-	var missing: String = AvatarEvaluator.create(model).replay(model, dir.path_join("none"))
+	check(used.replay(dir) != "", "a replay is refused once the avatar has been evaluated")
+	var missing: String = AvatarEvaluator.create(model).replay(dir.path_join("none"))
 	check(missing.contains("track.tsv"), "a replay of a directory without a recording names the file it lacks: %s" % missing)
 	var ev: AvatarEvaluator = AvatarEvaluator.create(model)
-	check(ev.replay(model, dir) == "", "the fixture's recording replays")
+	check(ev.step() is String, "a step without a replay says why")
+	check(ev.replay(dir) == "", "the fixture's recording replays")
+	check(ev.replay(dir) != "", "a second replay of one avatar is refused")
 	var frames := []
 	for _i in 60:
 		frames.append(ev.step())
 	check(frames == range(60), "a replay steps the recording's frames in order from its first: %s" % [frames.slice(0, 3)])
 	var hip: int = JSON.parse_string(model.model()).humanoid.bones.Hips.node
 	check(ev.space(hip).origin.distance_to(hips) < 1e-5, "a replay stands the hips where the recording holds them: %s against %s" % [ev.space(hip).origin, hips])
+	ev.evaluate(1.0 / 60.0, Transform3D(Basis.IDENTITY, Vector3(5, 0, 0)), [])
+	check(ev.space(hip).origin.distance_to(hips) < 1e-5 and ev.step() == 60, "evaluate adds no frame to a replay")
+	check(ev.replay_root().is_equal_approx(Transform3D.IDENTITY), "the replay's root is the recording's: %s" % ev.replay_root())
 	for file in DirAccess.get_files_at(dir):
 		DirAccess.remove_absolute(dir.path_join(file))
 	DirAccess.remove_absolute(dir)

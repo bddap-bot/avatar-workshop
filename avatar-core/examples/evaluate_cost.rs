@@ -14,8 +14,7 @@ fn main() {
     let args = reference::args();
     let frames = args.iter().position(|a| a == "--frames").map_or(usize::MAX, |i| args[i + 1].parse().unwrap());
     let avatar = avatar_core::read(&std::fs::read(&args[2]).unwrap()).unwrap();
-    let mut replay = reference::run::replay(&avatar, std::path::Path::new(&args[1]));
-    let mut evaluator = avatar_core::evaluate::Evaluator::new(&avatar).unwrap();
+    let (mut replay, mut evaluator) = reference::run::replay(&avatar, std::path::Path::new(&args[1]));
     let mut ms = Vec::new();
     for _ in 0..frames {
         let t = Instant::now();

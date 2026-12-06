@@ -237,8 +237,13 @@ impl Evaluator {
     /// Before the first evaluation, has it take `frames` more PhysBones steps at the file's pose after the load step, for an
     /// avatar that stood loaded that many frames before it: the SDK's chains step on each of them.
     pub fn stand(&mut self, frames: u32) {
-        assert!(!self.physbones.started(), "the avatar has already been evaluated");
+        assert!(!self.evaluated(), "the avatar has already been evaluated");
         self.standing = frames;
+    }
+
+    /// Whether a frame has been evaluated.
+    pub fn evaluated(&self) -> bool {
+        self.physbones.started()
     }
 
     /// [`Animator::set_head`].

@@ -9,6 +9,10 @@ import json, sys, os, glob
 import numpy as np
 from PIL import Image
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "replay"))
+from ids import ids
+
 def srgb_to_lab(a):
     c = a.astype(np.float64) / 255.0
     lin = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
@@ -19,12 +23,6 @@ def srgb_to_lab(a):
 
 def load(p):
     return np.asarray(Image.open(p).convert("RGB"))
-
-def ids(img):
-    r, g, b = [img[..., k].astype(int) for k in range(3)]
-    ok = np.abs(b - 200) <= 6
-    i = np.round((r - 8) / 16).astype(int) + 16 * np.round((g - 8) / 16).astype(int)
-    return np.where(ok, i, -1)
 
 def features(m):
     if m.get("shader") != "mtoon":

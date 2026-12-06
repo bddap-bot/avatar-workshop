@@ -18,6 +18,8 @@ from PIL import Image, ImageDraw
 
 sys.dont_write_bytecode = True
 from names import names
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "replay"))
+from ids import ids
 
 CHANGED = 24 / 255
 VISIBLE = 0.002
@@ -82,19 +84,18 @@ def rest_overlap(reference, ref_rest, run_rest):
 
 def families(reference, runtime, renders):
     """Mean image error over the pixels the runtime's id render gives to each material record's shader family, and their
-    count, over every render: an id pixel's red and green name its material index, its blue is 200."""
-    ids = runtime / "id"
-    if not (ids / "materials.json").exists():
+    count, over every render."""
+    id_dir = runtime / "id"
+    if not (id_dir / "materials.json").exists():
         return None
-    shaders = [r.get("shader", "unknown") for r in json.loads((ids / "materials.json").read_text())]
+    shaders = [r.get("shader", "unknown") for r in json.loads((id_dir / "materials.json").read_text())]
     error, count = collections.Counter(), collections.Counter()
     for name in renders.values():
-        ref, run, id_ = image(reference / name), image(runtime / name), image(ids / name)
+        ref, run, id_ = image(reference / name), image(runtime / name), image(id_dir / name)
         if ref is None or run is None or id_ is None or not ref.shape == run.shape == id_.shape:
             continue
-        code = np.rint(id_ * 255).astype(int)
-        material = np.rint((code[..., 0] - 8) / 16).astype(int) + 16 * np.rint((code[..., 1] - 8) / 16).astype(int)
-        slot = (np.abs(code[..., 2] - 200) <= 4) & (material >= 0) & (material < len(shaders))
+        material = ids(np.rint(id_ * 255))
+        slot = (material >= 0) & (material < len(shaders))
         diff = np.abs(run - ref).mean(axis=2)
         for m in np.unique(material[slot]):
             mask = slot & (material == m)
