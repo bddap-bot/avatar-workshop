@@ -38,6 +38,17 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 	var renderers: Array[NodePath] = []
 	for r: Dictionary in json.get("renderers", []):
 		renderers.append(meshes[int(r["node"])])
+	# The importer drops the morph weights a node or its mesh holds, the renderer's authored blendshape weights.
+	var gltf_nodes: Array = state.json.get("nodes", [])
+	var gltf_meshes: Array = state.json.get("meshes", [])
+	for i in mini(gltf_nodes.size(), meshes.size()):
+		var node: Dictionary = gltf_nodes[i]
+		if meshes[i].is_empty() or not node.has("mesh"):
+			continue
+		var weights: Array = node.get("weights", gltf_meshes[int(node.mesh)].get("weights", []))
+		var mesh := root.get_node(meshes[i]) as MeshInstance3D
+		for k in mini(weights.size(), mesh.get_blend_shape_count()):
+			mesh.set_blend_shape_value(k, float(weights[k]))
 	for n in root.find_children("*", "", true, false):
 		n.owner = root
 	var images := state.get_images()

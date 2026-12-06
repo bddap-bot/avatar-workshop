@@ -137,6 +137,7 @@ func _init() -> void:
 	WorkerThreadPool.wait_for_task_completion(task)
 	replay()
 	skinned_transform()
+	authored_weights()
 	print("core: %s (%d checks)" % ["ok" if failures == 0 else "FAILED", checks])
 	quit(0 if failures == 0 else 1)
 
@@ -180,20 +181,26 @@ func replay() -> void:
 	DirAccess.remove_absolute(dir)
 
 
-## glTF ignores a skinned mesh node's own transform: turning it changes nothing `apply` writes to the mesh.
-func skinned_transform() -> void:
+## The synthetic fixture with its one `old` text replaced by `new`.
+func synthetic_with(old: String, new: String) -> Variant:
 	var glb := FileAccess.get_file_as_bytes(FIXTURES + "synthetic.glb")
 	var length := glb.decode_u32(12)
 	var source := glb.slice(20, 20 + length).get_string_from_utf8()
-	check(source.count("\"skin\":") == 1, "the synthetic fixture has one skinned mesh")
-	var text := source.replace("\"skin\":", "\"rotation\":[-0.7071068,0,0,0.7071068],\"skin\":").to_utf8_buffer()
+	check(source.count(old) == 1, "the synthetic fixture holds %s once" % old)
+	var text := source.replace(old, new).to_utf8_buffer()
 	while text.size() % 4 != 0:
 		text.append(0x20)
-	var turned := glb.slice(0, 20) + text + glb.slice(20 + length)
-	turned.encode_u32(8, turned.size())
-	turned.encode_u32(12, text.size())
-	var model: Variant = AvatarModel.read(turned)
-	check(model is AvatarModel, "a skinned mesh turned in its node reads: %s" % [model])
+	var edited := glb.slice(0, 20) + text + glb.slice(20 + length)
+	edited.encode_u32(8, edited.size())
+	edited.encode_u32(12, text.size())
+	var model: Variant = AvatarModel.read(edited)
+	check(model is AvatarModel, "the synthetic fixture with %s reads: %s" % [new, model])
+	return model
+
+
+## glTF ignores a skinned mesh node's own transform: turning it changes nothing `apply` writes to the mesh.
+func skinned_transform() -> void:
+	var model: Variant = synthetic_with("\"skin\":", "\"rotation\":[-0.7071068,0,0,0.7071068],\"skin\":")
 	if not model is AvatarModel:
 		return
 	var packed := AvatarScene.pack(model)
@@ -206,3 +213,31 @@ func skinned_transform() -> void:
 	ev.apply()
 	check(meshes.map(func(m: MeshInstance3D) -> Transform3D: return m.transform) == before, "apply leaves a skinned mesh where the importer put it")
 	(opened.root as Node).free()
+
+
+## A node's morph weights, or else its mesh's (the fixture's mesh holds zeros), are its renderer's authored blendshape weights, drawn where no animation
+## sets them: the fixture's animator drives every shape of its body but Smile, the 18th.
+func authored_weights() -> void:
+	var weights := []
+	weights.resize(18)
+	weights.fill(0)
+	weights[1] = 0.75
+	weights[17] = 0.25
+	var authored := "\"weights\":" + JSON.stringify(weights)
+	weights.fill(0.0)
+	var unset := "\"weights\":" + JSON.stringify(weights, "", false, true)
+	for edit in [["\"skin\":", authored + ",\"skin\":"], [unset, authored]]:
+		var model: Variant = synthetic_with(edit[0], edit[1])
+		if not model is AvatarModel:
+			continue
+		var opened := AvatarScene.instance(AvatarScene.pack(model))
+		var meshes := (opened.root as Node).find_children("*", "MeshInstance3D", true, false).filter(func(m: MeshInstance3D) -> bool: return m.get_blend_shape_count() == 18)
+		check(meshes.size() == 1, "the synthetic fixture's body has its 18 blendshapes")
+		if meshes.size() == 1:
+			var m: MeshInstance3D = meshes[0]
+			check(is_equal_approx(m.get_blend_shape_value(1), 0.75) and is_equal_approx(m.get_blend_shape_value(17), 0.25) and m.get_blend_shape_value(2) == 0.0, "authored blendshape weights in place of %s reach the mesh: %s" % [edit[0], [m.get_blend_shape_value(1), m.get_blend_shape_value(17)]])
+			var ev: AvatarEvaluator = opened.evaluator
+			ev.evaluate(1.0 / 60.0, Transform3D.IDENTITY, [])
+			ev.apply()
+			check(m.get_blend_shape_value(1) == 0.0 and is_equal_approx(m.get_blend_shape_value(17), 0.25), "a frame keeps the authored weight animation does not set, and sets the one it does: %s" % [[m.get_blend_shape_value(1), m.get_blend_shape_value(17)]])
+		(opened.root as Node).free()
