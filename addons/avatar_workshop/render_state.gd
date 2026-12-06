@@ -3,6 +3,9 @@ extends RefCounted
 ## How a material record draws: its blend, alpha clip, culling and order among blended materials, from the render
 ## state the exporter read and the properties its shader saved.
 
+static var _shaders := {}
+static var _lock := Mutex.new()
+
 const _FACTORS := ["zero", "one", "dstColor", "srcColor", "oneMinusDstColor", "srcAlpha", "oneMinusSrcColor", "dstAlpha", "oneMinusDstAlpha", "srcAlphaSaturate", "oneMinusSrcAlpha"]
 
 
@@ -13,8 +16,8 @@ static func blend(record: Dictionary) -> Array:
 	var pair := []
 	if b is Dictionary:
 		pair = [str(b.get("srcColor", "one")), str(b.get("dstColor", "zero"))]
-	elif _number(record, "_SrcBlend") != null and _number(record, "_DstBlend") != null:
-		pair = [_factor(_number(record, "_SrcBlend")), _factor(_number(record, "_DstBlend"))]
+	elif number(record, "_SrcBlend") != null and number(record, "_DstBlend") != null:
+		pair = [_factor(number(record, "_SrcBlend")), _factor(number(record, "_DstBlend"))]
 	return [] if pair.is_empty() or pair == ["one", "zero"] else pair
 
 
@@ -25,20 +28,20 @@ static func blended(record: Variant) -> bool:
 ## The alpha below which the shader discards a fragment, -1 where it discards none, or null for a shader whose modes
 ## are not known here.
 static func cutoff(record: Dictionary) -> Variant:
-	var mode: Variant = _number(record, "_Mode")
+	var mode: Variant = number(record, "_Mode")
 	var name := str(record.get("shaderName", ""))
 	var cut := (record.get("keywords", []) as Array).has("_ALPHATEST_ON") if record.get("keywords") is Array else false
 	match str(record.get("shader", "")):
 		"poiyomi":
 			cut = cut or mode in [1.0, 9.0]
 		"liltoon":
-			cut = cut or _number(record, "_TransparentMode") in [1.0, 2.0] or name.contains("Cutout") or name.contains("Transparent")
+			cut = cut or number(record, "_TransparentMode") in [1.0, 2.0] or name.contains("Cutout") or name.contains("Transparent")
 		"standard", "particles", "vrchat-mobile":
 			cut = cut or mode == 1.0
 		_:
 			if not cut:
 				return null
-	var c: Variant = _number(record, "_Cutoff")
+	var c: Variant = number(record, "_Cutoff")
 	return float(c) if cut and c != null else -1.0
 
 
@@ -79,7 +82,7 @@ static func apply(record: Dictionary, source: BaseMaterial3D, priority: int) -> 
 	var cut: Variant = cutoff(record)
 	if not pair.is_empty():
 		out.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		out.blend_mode = _godot_blend(pair)
+		out.blend_mode = godot_blend(pair)[0]
 		out.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_ALWAYS if record.get("depthWrite") == true else BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY
 		out.render_priority = priority
 	elif cut is float and cut >= 0.0:
@@ -90,22 +93,23 @@ static func apply(record: Dictionary, source: BaseMaterial3D, priority: int) -> 
 	return out
 
 
-static func _godot_blend(pair: Array) -> BaseMaterial3D.BlendMode:
+## A blend as Godot draws it: [BaseMaterial3D's blend mode, the spatial shader's render mode].
+static func godot_blend(pair: Array) -> Array:
 	match pair:
 		["one", "oneMinusSrcAlpha"]:
-			return BaseMaterial3D.BLEND_MODE_PREMULT_ALPHA
+			return [BaseMaterial3D.BLEND_MODE_PREMULT_ALPHA, "blend_premul_alpha"]
 		["one", "one"], ["srcAlpha", "one"], ["oneMinusDstColor", "one"]:
-			return BaseMaterial3D.BLEND_MODE_ADD
+			return [BaseMaterial3D.BLEND_MODE_ADD, "blend_add"]
 		["dstColor", "zero"], ["zero", "srcColor"], ["dstColor", "srcColor"]:
-			return BaseMaterial3D.BLEND_MODE_MUL
-	return BaseMaterial3D.BLEND_MODE_MIX
+			return [BaseMaterial3D.BLEND_MODE_MUL, "blend_mul"]
+	return [BaseMaterial3D.BLEND_MODE_MIX, "blend_mix"]
 
 
 static func _factor(n: float) -> String:
 	return _FACTORS[int(n)] if n >= 0 and n < _FACTORS.size() else "one"
 
 
-static func _number(record: Dictionary, name: String) -> Variant:
+static func number(record: Dictionary, name: String) -> Variant:
 	for section: String in ["declared", "properties"]:
 		var props: Variant = record.get(section)
 		var v: Variant = props.get(name) if props is Dictionary else null
@@ -114,3 +118,54 @@ static func _number(record: Dictionary, name: String) -> Variant:
 				if (v.get(k) is float or v.get(k) is int) and is_finite(float(v.get(k))):
 					return float(v.get(k))
 	return null
+
+
+## A colour property, stored sRGB-encoded as Unity holds it, decoded to linear; null where the shader saved none.
+static func color(record: Dictionary, name: String) -> Variant:
+	for section: String in ["declared", "properties"]:
+		var props: Variant = record.get(section)
+		var v: Variant = props.get(name) if props is Dictionary else null
+		var c: Variant = v.get("color") if v is Dictionary else null
+		if _numbers(c, 4):
+			return Color(c[0], c[1], c[2], c[3]).srgb_to_linear()
+	return null
+
+
+## A texture property's Unity tiling and offset and the model's texture index: {texture, st}, or null where it names no
+## texture.
+static func texture(record: Dictionary, name: String) -> Variant:
+	for section: String in ["declared", "properties"]:
+		var props: Variant = record.get(section)
+		var v: Variant = props.get(name) if props is Dictionary else null
+		var t: Variant = v.get("texture") if v is Dictionary else null
+		if not t is Dictionary or not (t.get("texture") is float or t.get("texture") is int):
+			continue
+		var tiling: Variant = t.get("tiling")
+		var offset: Variant = t.get("offset")
+		var st := Vector4(1, 1, 0, 0)
+		if _numbers(tiling, 2) and _numbers(offset, 2):
+			st = Vector4(tiling[0], tiling[1], offset[0], offset[1])
+		return {"texture": int(t.texture), "st": st}
+	return null
+
+
+static func _numbers(v: Variant, n: int) -> bool:
+	return v is Array and v.size() >= n and v.slice(0, n).all(func(e: Variant) -> bool: return (e is float or e is int) and is_finite(float(e)))
+
+
+## A material drawn by the spatial shader that includes `include` under `modes` and `defines`, its uniforms set from
+## `params`; materials with the same code share one shader. Safe on a worker.
+static func shader_material(include: String, modes: Array, defines: Array, params: Dictionary) -> ShaderMaterial:
+	var code := "shader_type spatial;\nrender_mode %s;\n%s#include \"%s\"\n" % [", ".join(modes), "".join(defines.map(func(d: String) -> String: return "#define %s\n" % d)), include]
+	_lock.lock()
+	if not _shaders.has(code):
+		var s := Shader.new()
+		s.code = code
+		_shaders[code] = s
+	var shader: Shader = _shaders[code]
+	_lock.unlock()
+	var out := ShaderMaterial.new()
+	out.shader = shader
+	for k: String in params:
+		out.set_shader_parameter(k, params[k])
+	return out

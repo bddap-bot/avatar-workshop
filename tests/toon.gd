@@ -1,0 +1,110 @@
+extends SceneTree
+
+const Toon = preload("res://addons/avatar_workshop/toon.gd")
+const MToon = preload("res://addons/avatar_workshop/mtoon.gd")
+var failures := 0
+var count := 0
+
+
+func check(ok: bool, label: String) -> void:
+	count += 1
+	if not ok:
+		printerr("FAIL: " + label)
+		failures += 1
+
+
+func f(v: float) -> Dictionary:
+	return {"float": v}
+
+
+func c(r: float, g: float, b: float, a := 1.0) -> Dictionary:
+	return {"color": [r, g, b, a]}
+
+
+func tex(i: int, tiling := [1.0, 1.0], offset := [0.0, 0.0]) -> Dictionary:
+	return {"texture": {"texture": i, "tiling": tiling, "offset": offset}}
+
+
+func mix() -> Dictionary:
+	return {"srcColor": "srcAlpha", "dstColor": "oneMinusSrcAlpha", "srcAlpha": "one", "dstAlpha": "one", "colorOp": "add", "alphaOp": "add"}
+
+
+func code(m: ShaderMaterial) -> String:
+	return m.shader.code
+
+
+func near(a: Variant, b: Variant) -> bool:
+	return a is Vector4 and b is Vector4 and a.is_equal_approx(b) or a is Vector3 and b is Vector3 and a.is_equal_approx(b) or (a is float and b is float and is_equal_approx(a, b))
+
+
+func _init() -> void:
+	var image := Image.create(2, 2, false, Image.FORMAT_RGBA8)
+	var textures: Array = [ImageTexture.create_from_image(image), ImageTexture.create_from_image(image)]
+	check(Toon.material({"shader": "mtoon"}, textures, null, 0, false) == null and Toon.material({"shader": "standard"}, textures, null, 0, false) == null and Toon.material("malformed", textures, null, 0, false) == null, "only lilToon and Poiyomi records are drawn as toon")
+
+	var lil := Toon.material({"shader": "liltoon", "cull": "off", "declared": {"_Color": c(0.5, 0.5, 0.5, 0.75), "_MainTex": tex(1, [2.0, 1.0], [0.25, 0.0]), "_UseShadow": f(0), "_LightMinLimit": f(0.1), "_LightMaxLimit": f(0.8), "_AsUnlit": f(0.25)}}, textures, null, 0, false)
+	var half := Color(0.5, 0.5, 0.5).srgb_to_linear().r
+	check(near(lil.get_shader_parameter("base_color"), Vector4(half, half, half, 0.75)), "the base colour is decoded from sRGB, its alpha kept")
+	check(lil.get_shader_parameter("base_texture") == textures[1] and near(lil.get_shader_parameter("uv_transform"), Vector4(2, 1, 0.25, 0)), "the main texture by index, with Unity's tiling and offset")
+	check(near(lil.get_shader_parameter("light_floor"), 0.1) and near(lil.get_shader_parameter("light_cap"), 0.8) and near(lil.get_shader_parameter("unlit"), 0.25), "lilToon's light limits and unlit share")
+	check(not code(lil).contains("SHADOW") and not code(lil).contains("BLEND") and code(lil).contains("cull_disabled"), "lilToon without shadows lights flat, opaque, two-sided")
+
+	var shaded := Toon.material({"shader": "liltoon", "declared": {"_UseShadow": f(1), "_ShadowColor": c(0.5, 0.25, 1.0), "_ShadowBorder": f(0.4), "_ShadowBlur": f(0.2), "_ShadowStrength": f(0.6), "_Shadow2ndColor": c(0.0, 0.0, 0.0, 0.5), "_Shadow2ndBorder": f(0.2), "_ShadowColorTex": tex(0), "_ShadowMainStrength": f(0.3), "_ShadowBorderRange": f(0.05)}}, textures, null, 0, false)
+	var sc := Color(0.5, 0.25, 1.0).srgb_to_linear()
+	check(code(shaded).contains("#define SHADOW") and near(shaded.get_shader_parameter("shadow_color"), Vector3(sc.r, sc.g, sc.b)), "lilToon's shadow colour, linear")
+	check(near(shaded.get_shader_parameter("shadow_border"), 0.4) and near(shaded.get_shader_parameter("shadow_blur"), 0.2) and near(shaded.get_shader_parameter("shadow_strength"), 0.6), "its border, blur and strength")
+	check(near(shaded.get_shader_parameter("shadow2_color"), Vector4(0, 0, 0, 0.5)) and near(shaded.get_shader_parameter("shadow2_border"), 0.2), "its second shadow by the colour's alpha")
+	check(shaded.get_shader_parameter("shadow_texture") == textures[0] and near(shaded.get_shader_parameter("shadow_main"), 0.3) and near(shaded.get_shader_parameter("shadow_edge_range"), 0.05), "its shadow colour texture, main colour share and border range")
+
+	var flat := Toon.material({"shader": "poiyomi", "renderQueue": 2460, "blend": mix(), "depthWrite": true, "declared": {"_LightingMode": f(5), "_Color": c(0.2, 0.2, 0.2), "_AlphaMod": f(-0.15), "_LightingCap": f(2.0), "_LightingMinLightBrightness": f(0.05)}}, textures, null, -6, false)
+	check(not code(flat).contains("SHADOW") and not code(flat).contains("LAMBERT"), "Poiyomi's Flat mode lights by the light colour alone")
+	check(near(flat.get_shader_parameter("alpha_offset"), -0.15) and near(flat.get_shader_parameter("light_cap"), 2.0) and near(flat.get_shader_parameter("light_floor"), 0.05), "its alpha offset, light cap and minimum brightness")
+	check(code(flat).contains("#define BLEND") and code(flat).contains("blend_mix") and code(flat).contains("depth_draw_always") and flat.render_priority == -6, "a blended record mixes in its queue's order with its depth writes")
+	check(Toon.material({"shader": "poiyomi", "declared": {"_LightingCapEnabled": f(0), "_LightingCap": f(1.0)}}, textures, null, 0, false).get_shader_parameter("light_cap") > 100.0, "a disabled cap does not clamp")
+	check(near(Toon.material({"shader": "poiyomi", "declared": {"_AlphaForceOpaque": f(1), "_AlphaMod": f(-0.5)}}, textures, null, 0, false).get_shader_parameter("alpha_offset"), 1.0), "forced opacity lifts alpha to one")
+
+	check(code(Toon.material({"shader": "poiyomi", "declared": {"_LightingMode": f(6)}}, textures, null, 0, false)).contains("#define LAMBERT"), "Realistic lights as Lambert")
+	var layered := Toon.material({"shader": "poiyomi", "declared": {"_LightingMode": f(1), "_ShadowColor": c(0.7, 0.75, 0.85), "_ShadowBorder": f(0.3)}}, textures, null, 0, false)
+	var lc := Color(0.7, 0.75, 0.85).srgb_to_linear()
+	check(code(layered).contains("#define SHADOW") and near(layered.get_shader_parameter("shadow_color"), Vector3(lc.r, lc.g, lc.b)) and near(layered.get_shader_parameter("shadow_border"), 0.3), "Multilayer Math shades as lilToon's shadows")
+	var layered_more := Toon.material({"shader": "poiyomi", "declared": {"_LightingMode": f(1), "_ShadowColorTex": tex(0), "_ShadowMainStrength": f(0.5), "_ShadowReceive": f(1)}}, textures, null, 0, false)
+	check(layered_more.get_shader_parameter("shadow_texture") == textures[0] and near(layered_more.get_shader_parameter("shadow_main"), 0.5) and near(layered_more.get_shader_parameter("shadow_receive"), 1.0) and near(layered_more.get_shader_parameter("shadow_edge_color"), Vector3(1, 0, 0)), "with its shadow colour texture, main colour share, shadow receiving and its own default border colour")
+	check(near(layered_more.get_shader_parameter("shadow2_color"), Vector4(0, 0, 0, 0)) and near(layered_more.get_shader_parameter("shadow2_blur"), 0.3), "Poiyomi's own defaults: no second shadow unless saved")
+	var tiled := Toon.material({"shader": "poiyomi", "declared": {"_LightingMode": f(1), "_MainTex": tex(1, [2.0, 2.0]), "_ShadowColorTex": tex(0, [3.0, 1.0], [0.5, 0.0])}}, textures, null, 0, false)
+	var lil_tiled := Toon.material({"shader": "liltoon", "declared": {"_UseShadow": f(1), "_MainTex": tex(1, [2.0, 2.0]), "_ShadowColorTex": tex(0, [3.0, 1.0])}}, textures, null, 0, false)
+	check(near(tiled.get_shader_parameter("shadow_st"), Vector4(3, 1, 0.5, 0)) and near(lil_tiled.get_shader_parameter("shadow_st"), Vector4(2, 2, 0, 0)) and near(tiled.get_shader_parameter("shadow_texture_tints"), 1.0) and lil_tiled.get_shader_parameter("shadow_texture_tints") == null, "Poiyomi samples its shadow texture through its own tiling, lilToon at the main texture's UVs")
+	var shademap := Toon.material({"shader": "poiyomi", "declared": {"_LightingMode": f(4), "_1st_ShadeColor": c(0.5, 0.5, 0.5), "_LightingShadowColor": c(1, 0, 0), "_ShadowStrength": f(0.5)}}, textures, null, 0, false)
+	check(code(shademap).contains("#define SHADOW") and near(shademap.get_shader_parameter("shadow_color"), Vector3(half, half, half)) and near(shademap.get_shader_parameter("shadow_strength"), 0.5), "ShadeMap falls back to one band in its first shade colour")
+	var ramp := Toon.material({"shader": "poiyomi", "declared": {"_LightingMode": f(0), "_LightingShadowColor": c(1, 0, 0)}}, textures, null, 0, false)
+	check(code(ramp).contains("#define SHADOW") and near(ramp.get_shader_parameter("shadow_color"), Vector3(1, 0, 0)), "a mode without its own form falls back to one band in its shadow tint")
+	check(not code(Toon.material({"shader": "poiyomi", "declared": {"_LightingMode": {"float": INF}}}, textures, null, 0, false)).contains("SHADOW"), "a missing or malformed mode is Poiyomi's default, Flat")
+
+	var matcap := Toon.material({"shader": "poiyomi", "declared": {"_LightingMode": f(5), "_MatcapEnable": f(1), "_MatcapUVMode": f(1), "_Matcap": tex(0, [1.0, 1.0], [0.1, 0.0]), "_MatcapColor": c(1, 1, 1), "_MatcapIntensity": f(0.5), "_MatcapReplace": f(0.2), "_MatcapMultiply": f(1), "_MatcapAdd": f(0.3), "_MatcapMixed": f(0.4), "_MatcapBorder": f(0.5), "_MatcapBaseColorMix": f(1), "_MatcapMask": tex(1), "_MatcapMaskChannel": f(2), "_MatcapMaskInvert": f(1)}}, textures, null, 0, false)
+	check(code(matcap).contains("#define MATCAP") and code(matcap).contains("#define MATCAP_TOP_PINCH") and matcap.get_shader_parameter("matcap_texture") == textures[0] and near(matcap.get_shader_parameter("matcap_st"), Vector4(1, 1, 0.1, 0)), "Poiyomi's first matcap, top pinch, with its texture's offset")
+	check(near(matcap.get_shader_parameter("matcap_color"), Vector4(0.5, 0.5, 0.5, 1)) and near(matcap.get_shader_parameter("matcap_blend"), Vector4(0.2, 1, 0.3, 0.4)) and near(matcap.get_shader_parameter("matcap_base_mix"), 1.0), "its intensity scales its colour; its replace, multiply, add and mixed shares and base colour share")
+	check(matcap.get_shader_parameter("matcap_mask") == textures[1] and near(matcap.get_shader_parameter("matcap_mask_channel"), Vector4(0, 0, 1, 0)) and near(matcap.get_shader_parameter("matcap_mask_invert"), 1.0), "its mask's channel, inverted")
+	check(not code(Toon.material({"shader": "poiyomi", "declared": {"_MatcapEnable": f(0), "_Matcap": tex(0)}}, textures, null, 0, false)).contains("MATCAP"), "a disabled matcap is not drawn")
+
+	var cut := Toon.material({"shader": "poiyomi", "declared": {"_Mode": f(1), "_Cutoff": f(0.35)}}, textures, null, 0, false)
+	check(code(cut).contains("#define CUTOUT") and near(cut.get_shader_parameter("alpha_cutoff"), 0.35), "a cut-out record clips at its cutoff")
+	var glowing := StandardMaterial3D.new()
+	glowing.emission_enabled = true
+	glowing.emission = Color(1, 0.5, 0)
+	glowing.emission_energy_multiplier = 2.0
+	glowing.emission_texture = textures[0]
+	var e := Color(1, 0.5, 0).srgb_to_linear() * 2.0
+	var lit := Toon.material({"shader": "liltoon"}, textures, glowing, 0, false)
+	check(near(lit.get_shader_parameter("emission"), Vector3(e.r, e.g, e.b)) and lit.get_shader_parameter("emission_texture") == textures[0], "emission is the glTF fallback's, linear")
+
+	var setting: Variant = ProjectSettings.get_setting(MToon.SQUARE_ROOT_SCENE_BUFFER, false)
+	ProjectSettings.set_setting(MToon.SQUARE_ROOT_SCENE_BUFFER, true)
+	var fitted := Toon.material({"shader": "poiyomi", "blend": mix()}, textures, null, 0, false)
+	var added := Toon.material({"shader": "poiyomi", "blend": {"srcColor": "one", "dstColor": "one"}}, textures, null, 0, false)
+	ProjectSettings.set_setting(MToon.SQUARE_ROOT_SCENE_BUFFER, setting)
+	check(code(fitted).contains("#define SQUARE_ROOT_BLEND") and code(fitted).contains("blend_premul_alpha") and not code(added).contains("SQUARE_ROOT_BLEND") and code(added).contains("blend_add"), "over a square-root scene buffer, alpha mixing fits linear mixing; an additive blend adds")
+	check(code(Toon.material({"shader": "liltoon"}, textures, null, 0, true)).contains("#define SPS"), "a plug material bends")
+
+	var junk := Toon.material({"shader": "poiyomi", "declared": {"_Color": {"color": ["x", 1]}, "_MainTex": {"texture": {"texture": 99, "tiling": ["a"], "offset": null}}, "_LightingMode": {"float": INF}, "_ShadowStrength": "bad", "_MatcapEnable": f(1), "_Matcap": tex(-3)}}, textures, null, 0, false)
+	check(junk != null and near(junk.get_shader_parameter("base_color"), Vector4(1, 1, 1, 1)) and junk.get_shader_parameter("base_texture") == null and near(junk.get_shader_parameter("uv_transform"), Vector4(1, 1, 0, 0)) and junk.get_shader_parameter("matcap_texture") == null, "malformed values fall back to the shaders' defaults")
+	print("toon: %s (%d checks)" % ["ok" if failures == 0 else "FAILED", count])
+	quit(0 if failures == 0 else 1)

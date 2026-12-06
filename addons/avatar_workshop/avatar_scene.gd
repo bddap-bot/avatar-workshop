@@ -5,6 +5,7 @@
 const MToon = preload("res://addons/avatar_workshop/mtoon.gd")
 const Sps = preload("res://addons/avatar_workshop/sps.gd")
 const RenderState = preload("res://addons/avatar_workshop/render_state.gd")
+const Toon = preload("res://addons/avatar_workshop/toon.gd")
 
 
 ## `{scene, model, json, textures, ...binding}` safe to share between instances, or `{error}` naming why the model has
@@ -72,7 +73,7 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 
 
 ## A new instance of a packed scene with its own evaluator bound to it and its own materials, each MToon record's drawn
-## by `mtoon.gd`, every other record's glTF fallback with the record's alpha mode, culling and order, and each material
+## by `mtoon.gd`, each lilToon and Poiyomi record's by `toon.gd`, every other record's glTF fallback with the record's alpha mode, culling and order, and each material
 ## that bends a plug by `sps.gd`: `{root, evaluator}`, or `{error}`. Safe off the main thread; the root is outside the
 ## tree.
 static func instance(packed: Dictionary) -> Dictionary:
@@ -96,10 +97,14 @@ static func instance(packed: Dictionary) -> Dictionary:
 	var priorities := RenderState.priorities(records)
 	for i in (packed.materials as Array).size():
 		var gltf := packed.materials[i] as Material
-		if gltf is BaseMaterial3D and i < records.size() and records[i] is Dictionary:
-			gltf = RenderState.apply(records[i], gltf, priorities[i])
+		var record: Variant = records[i] if i < records.size() else null
+		var toon := Toon.material(record, packed.textures, gltf, priorities[i] if i < priorities.size() else 0, i in plugs)
+		if gltf is BaseMaterial3D and record is Dictionary:
+			gltf = RenderState.apply(record, gltf, priorities[i])
 		if i < mtoon.size() and mtoon[i] != null:
 			materials.append(mtoon[i])
+		elif toon != null:
+			materials.append(toon)
 		elif i in plugs and gltf is BaseMaterial3D:
 			materials.append(Sps.standard(gltf))
 		else:

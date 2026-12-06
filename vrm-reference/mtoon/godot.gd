@@ -39,7 +39,7 @@ func _run(args: Array) -> void:
 		f.close()
 		packed.json = packed.json.duplicate()
 		packed.json.erase("materials")
-	var square_root: bool = await _square_root_scene()
+	var square_root: bool = await Draw.square_root_scene(self)
 	print("scene buffer mixes square roots: ", square_root)
 	ProjectSettings.set_setting(MToon.SQUARE_ROOT_SCENE_BUFFER, square_root)
 	var instance := AvatarScene.instance(packed)
@@ -72,33 +72,6 @@ func _run(args: Array) -> void:
 		await Draw.settled(self)
 		root.get_texture().get_image().save_png(out.path_join(v.name + ".png"))
 	quit()
-
-
-## Whether this engine's scene buffer mixes square roots: white at alpha 0.5 over black reads sRGB 137 there, 188 in
-## linear light.
-func _square_root_scene() -> bool:
-	var probe := Node3D.new()
-	var camera := Camera3D.new()
-	camera.position.z = 1.0
-	probe.add_child(camera)
-	for c: Color in [Color.BLACK, Color(1, 1, 1, 0.5)]:
-		var quad := MeshInstance3D.new()
-		quad.mesh = QuadMesh.new()
-		var m := StandardMaterial3D.new()
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA if c.a < 1.0 else BaseMaterial3D.TRANSPARENCY_DISABLED
-		m.albedo_color = c
-		quad.material_override = m
-		quad.position.z = 0.1 * (1.0 - c.a)
-		probe.add_child(quad)
-	root.add_child(probe)
-	camera.make_current()
-	for _i in 5:
-		await process_frame
-	var image := root.get_texture().get_image()
-	var mixed := image.get_pixel(image.get_width() / 2, image.get_height() / 2).r
-	probe.free()
-	return mixed < 0.64
 
 
 static func _vec(a: Array) -> Vector3:

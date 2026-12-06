@@ -8,6 +8,7 @@ extends SceneTree
 
 const AvatarScene = preload("res://addons/avatar_workshop/avatar_scene.gd")
 const Draw = preload("res://replay/draw.gd")
+const MToon = preload("res://addons/avatar_workshop/mtoon.gd")
 
 ## Where a blended surface's own alpha reaches this, its slot names the pixel.
 const BLENDED_CUTOFF := 0.5
@@ -58,6 +59,7 @@ func _run(args: Array) -> void:
 		f.close()
 		packed.json = packed.json.duplicate()
 		packed.json.erase("materials")
+	ProjectSettings.set_setting(MToon.SQUARE_ROOT_SCENE_BUFFER, await Draw.square_root_scene(self))
 	var instance := AvatarScene.instance(packed)
 	if instance.has("error"):
 		_fail(instance.error)

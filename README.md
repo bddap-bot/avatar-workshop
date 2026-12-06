@@ -193,8 +193,8 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
 - `AvatarScene.pack(model)` (`addons/avatar_workshop/avatar_scene.gd`) builds the model's scene once with Godot's
   glTF importer and packs it with what binds an evaluator to it, or returns `{error}`; `AvatarScene.instance(packed)`
   instantiates it with its own evaluator, `{root, evaluator}`, for each avatar wearing the model. It draws each
-  material record that is not MToon with its glTF fallback in the record's render state (`render_state.gd`): opaque,
-  cut out at the shader's cutoff, or blended as its pass blends colour (or, where the exporter could not read the
+  lilToon and Poiyomi record with `toon.gd` (below) and every other record that is not MToon with its glTF fallback,
+  each in the record's render state (`render_state.gd`): opaque, cut out at the shader's cutoff, or blended as its pass blends colour (or, where the exporter could not read the
   pass, as its saved `_SrcBlend` and `_DstBlend` say), with the record's culling, blended materials in their render
   queues' order; and each particle system as a `MultiMeshInstance3D` under the root, drawn with its renderer's
   material. `pack` takes the `GLTFState` a host's glTF document extensions read, and returns the glTF textures by index, as menu icons name them. Both are safe off the
@@ -315,11 +315,31 @@ with the same features share one shader. Global illumination equalization and MT
 shadow receiving and shading grade texture are not applied; scene ambient light reaches the lit colour. Malformed
 values fall back to MToon's defaults. [`vrm-reference/mtoon`](vrm-reference/mtoon) measures it against UniVRM.
 
+## lilToon and Poiyomi
+
+`AvatarScene.instance` draws each `liltoon` and `poiyomi` material record with `toon.gd`, lit as the shader lights
+it from the record's saved properties (`toon.gdshaderinc`) in the record's render state, with the glTF fallback's
+emission. The base colour and texture, with Unity's tiling and offset, are lit by each light's colour clamped to the
+shader's minimum and maximum, as both shaders clamp theirs, so a flat-lit surface lit past the maximum keeps its texture's
+colour, whichever way it faces. lilToon with shadows on darkens toward its shadow colour (with its shadow colour
+texture and main colour share) by its border, blur and strength over the half-Lambert term, then toward its second
+shadow colour by that colour's alpha, border and blur, with its border colour across the band's range; its
+monochrome and unlit shares apply. Poiyomi lights by its lighting mode: Flat by the light colour alone, Multilayer
+Math with lilToon's shadows under the same property names, Realistic as Lambert, and every other mode as one shadow
+band in its shadow tint (ShadeMap's first shade colour), the nearest toon form; its light cap, minimum brightness,
+monochrome and alpha offset apply, and its first matcap mixes into the base colour before lighting, by replace,
+multiply, add, screen and mixed shares, colour, intensity, border, base colour share and mask, in its normal or
+top-pinch UV mode. Godot adds the scene's ambient light outside that clamp and unshadowed, and clamps each light
+on its own, so several lights or strong ambient light read brighter than either shader draws them. Outlines, normal maps, lilToon's matcaps and rim lights,
+Poiyomi's rim lights, second matcap and matcap normals, decals, hue shift and dissolve are not drawn. Malformed values
+fall back to the shaders' defaults.
+
 UniVRM blends in linear light, as stock Godot's renderers do. An engine patched to store the square root of linear
 light in its scene buffer blends square roots instead, darkening a light blended layer over a dark one and a dark
 layer over a light one (an outline is a blended material's second pass, drawn over the material itself). A project on
 such an engine sets the project setting `avatar_workshop/rendering/square_root_scene_buffer`
-(`MToon.SQUARE_ROOT_SCENE_BUFFER`) to `true` before building materials: each blended material and its outline then
+(`MToon.SQUARE_ROOT_SCENE_BUFFER`) to `true` before building materials: each blended material and its outline, and
+each lilToon and Poiyomi material that mixes by alpha, then
 blend premultiplied, with the alpha and per-channel colour scale of a least-squares line fitting the linear mix over
 stored values 0-1, exact for black layers. The fit takes the material's unlit colour, so it is closest where the
 light leaves a colour about as bright as its albedo.
@@ -328,7 +348,8 @@ light leaves a colour about as bright as its albedo.
 
 `godot4 --headless --path . --script tests/core.gd` checks the Godot extension (above) and
 `godot4 --headless --path . --script tests/mtoon.gd` the MToon materials from records, render modes and order,
-optional features, linear colours and malformed input, and `godot4 --headless --path . --script tests/render_state.gd`
+optional features, linear colours and malformed input, `godot4 --headless --path . --script tests/toon.gd` the
+lilToon and Poiyomi materials, and `godot4 --headless --path . --script tests/render_state.gd`
 the render state other material records draw with. `godot4 --headless --path . --script tests/skin_bindings.gd` checks skin bindings
 (below). No asset downloads are needed.
 
@@ -801,7 +822,8 @@ draws it from `camera.json`'s camera and light into `OUT/render/`, under the sam
 glTF material unlit in a colour naming its index (red and green the index, blue 200; cut-out and blended materials keep
 their texture's holes) into `OUT/id/render/`, with the model's material records in `OUT/id/materials.json`. The camera
 and light stand where the harness set them, from the avatar root's pose on the recording's first frame; the avatar root
-follows `track.tsv`. A render waits until Godot has compiled every pipeline it draws: on an engine that counts the draws
+follows `track.tsv`. It sets `avatar_workshop/rendering/square_root_scene_buffer` from a probe of how its engine mixes
+blended layers, as `vrm-reference/mtoon/godot.gd` does. A render waits until Godot has compiled every pipeline it draws: on an engine that counts the draws
 it skipped until there are none, on another until the image has held still for two seconds. It needs the extension
 built (`avatar-godot/install.sh`), Godot 4.6 (`GODOT`, default `godot4`) and Vulkan; a software driver
 (`VK_ICD_FILENAMES` naming lavapipe) draws the same images on any host. Without a `DISPLAY` it starts a private Xvfb.

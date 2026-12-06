@@ -49,3 +49,30 @@ static func settled(tree: SceneTree) -> void:
 				still = Time.get_ticks_msec()
 	for _i in 3:
 		await tree.process_frame
+
+
+## Whether this engine's scene buffer mixes square roots: white at alpha 0.5 over black reads sRGB 137 there, 188 in
+## linear light.
+static func square_root_scene(tree: SceneTree) -> bool:
+	var probe := Node3D.new()
+	var camera := Camera3D.new()
+	camera.position.z = 1.0
+	probe.add_child(camera)
+	for c: Color in [Color.BLACK, Color(1, 1, 1, 0.5)]:
+		var quad := MeshInstance3D.new()
+		quad.mesh = QuadMesh.new()
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA if c.a < 1.0 else BaseMaterial3D.TRANSPARENCY_DISABLED
+		m.albedo_color = c
+		quad.material_override = m
+		quad.position.z = 0.1 * (1.0 - c.a)
+		probe.add_child(quad)
+	tree.root.add_child(probe)
+	camera.make_current()
+	for _i in 5:
+		await tree.process_frame
+	var image := tree.root.get_texture().get_image()
+	var mixed := image.get_pixel(image.get_width() / 2, image.get_height() / 2).r
+	probe.free()
+	return mixed < 0.64

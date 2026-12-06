@@ -10,10 +10,6 @@ const RenderState = preload("res://addons/avatar_workshop/render_state.gd")
 ## A project whose scene buffer stores the square root of linear light sets this, so blended materials mix as UniVRM's.
 const SQUARE_ROOT_SCENE_BUFFER := "avatar_workshop/rendering/square_root_scene_buffer"
 
-static var _shaders := {}
-static var _lock := Mutex.new()
-
-
 ## For each record, its ShaderMaterial with the outline as its next pass, or null for a record that is not MToon.
 ## `textures` holds the model's textures by index; the records `plugs` holds the indices of bend a plug
 ## (`sps.gdshaderinc`). Blended materials draw in their render queues' order, each outline right after its own
@@ -77,7 +73,7 @@ static func _material_of(record: Dictionary, textures: Array, priority: int, plu
 		u.matcap_color = Vector3.ONE
 	if u.uv_animation_speed != Vector3.ZERO:
 		defines.append("UV_ANIMATION")
-	var out := _material(modes, defines, u)
+	var out := RenderState.shader_material(INCLUDE, modes, defines, u)
 	if blended:
 		out.render_priority = priority
 	var mode := int(_float(p, "_OutlineWidthMode", 0.0))
@@ -90,7 +86,7 @@ static func _material_of(record: Dictionary, textures: Array, priority: int, plu
 		if tex != null:
 			u.outline_width_texture = tex
 			outline.append("OUTLINE_TEXTURE")
-		out.next_pass = _material(["cull_front"] + modes.slice(1), outline, u)
+		out.next_pass = RenderState.shader_material(INCLUDE, ["cull_front"] + modes.slice(1), outline, u)
 		out.next_pass.render_priority = out.render_priority + (1 if blended else 0)
 	return out
 
@@ -142,22 +138,6 @@ static func _uniforms(p: Dictionary, v0: bool) -> Dictionary:
 		u.outline_screen_fade = 2.0
 		u.uv_animation_speed = Vector3(_float(p, "_UvAnimScrollXSpeed", 0.0), _float(p, "_UvAnimScrollYSpeed", 0.0), _float(p, "_UvAnimRotationSpeed", 0.0))
 	return u
-
-
-static func _material(modes: Array, defines: Array, params: Dictionary) -> ShaderMaterial:
-	var code := "shader_type spatial;\nrender_mode %s;\n%s#include \"%s\"\n" % [", ".join(modes), "".join(defines.map(func(d: String) -> String: return "#define %s\n" % d)), INCLUDE]
-	_lock.lock()
-	if not _shaders.has(code):
-		var s := Shader.new()
-		s.code = code
-		_shaders[code] = s
-	var shader: Shader = _shaders[code]
-	_lock.unlock()
-	var out := ShaderMaterial.new()
-	out.shader = shader
-	for k: String in params:
-		out.set_shader_parameter(k, params[k])
-	return out
 
 
 ## A colour property, stored sRGB-encoded as Unity holds it, decoded to linear.
