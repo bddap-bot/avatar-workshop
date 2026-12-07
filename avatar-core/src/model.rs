@@ -665,14 +665,16 @@ pub struct GradientAlphaKey {
     pub alpha: f32,
 }
 
-/// A cube texture: six glTF images, its faces in Unity's order (+X, -X, +Y, -Y, +Z, -Z), each its
-/// texels in `Cubemap.GetPixels` order with the first row last, as Unity's PNG encoder writes a
+/// A cube texture as Unity holds it: each mip level six glTF images, its faces in Unity's order (+X, -X, +Y, -Y,
+/// +Z, -Z), each its texels in `Cubemap.GetPixels` order with the first row last, as Unity's PNG encoder writes a
 /// texture. The faces stay in Unity's axes: a glTF direction samples them with its X negated.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Cubemap {
-    /// Each face is a 16-bit RGBA PNG of linear values, each sample the bits of an IEEE 754 half float.
-    pub faces: [ImageIndex; 6],
+    /// The base level first, each next one half as wide, down to the last Unity holds: one level, or every level
+    /// to one texel. Each face is a 16-bit RGBA PNG of linear values, each sample the bits of an IEEE 754 half
+    /// float. A convolved cube texture's levels are Unity's blurred ones, which no runtime derives.
+    pub levels: Vec<[ImageIndex; 6]>,
     pub filter: Filter,
 }
 

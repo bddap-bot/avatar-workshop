@@ -246,6 +246,12 @@ Without `-awAvatar`, the scene must hold exactly one active avatar.
 Each texture is written at its imported size for the active build target; a PNG or JPEG source is copied
 unchanged only when the import keeps its size. Any other texture that is readable 8-bit RGBA and no normal map is
 stored as its own bytes, as a plug's bake needs them; the rest are drawn into an 8-bit target first.
+A cube texture is written at every mip level Unity holds, so a convolved reflection keeps Unity's blurred
+levels. `avatar-core/fixtures/unity-cubemap.glb` is the fixture exported with a cube texture imported with Unity's
+specular convolution, and `fixtures/reference/cubemap/levels.tsv` that texture's texels at each level as Unity holds
+them; `reference/Editor/CubemapLevels.cs` writes both (run it with
+`-executeMethod AvatarWorkshop.Reference.CubemapLevels.Run` and `AW_OUT` in a project with the VRChat SDK), and
+`cargo test --test contract` requires the export to equal them.
 `avatar-core/fixtures/unity-synthetic.glb` is the `avatar.glb` of a [reference harness](#reference-harness)
 recording of the fixture, and `cargo test` reads it. `cargo run --example read -- <file.glb>...`, run in `avatar-core/`, reads exports and prints
 their sections and their `unsupported` report. Like every tool here that reads an avatar or its recording, it
@@ -402,6 +408,8 @@ the render state other material records draw with. `godot4 --headless --path . -
 (below). `tests/render.sh particle_billboard.gd` renders particle quads under the lilToon and MToon particle billboard
 variants and `tests/render.sh toon_render.gd` Poiyomi's colour adjustment, alpha dithering and rim lights, with Vulkan
 (`VK_ICD_FILENAMES` naming lavapipe draws them on any host; without a `DISPLAY` it starts a private Xvfb).
+`tests/render.sh cubemap_render.gd` samples the cube texture `AvatarScene.pack` builds from
+`avatar-core/fixtures/unity-cubemap.glb` at every texel of every mip level and requires Unity's own texels there.
 No asset downloads are needed.
 
 ## Reference harness

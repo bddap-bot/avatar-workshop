@@ -22,14 +22,18 @@ namespace AvatarWorkshop.Exporter
         int Cubemap(Cubemap c)
         {
             if (cubemapIndex.TryGetValue(c, out int i)) return i;
-            int w = c.width;
-            var faces = Enumerable.Range(0, 6).Select(f => Face(c, f)).ToArray();
-            var images = new List<object>();
-            for (int f = 0; f < 6; f++)
-                images.Add(gltf.Image(Png16(faces[f], w), "image/png", $"{c.name} {(CubemapFace)f}"));
+            var levels = new List<object>();
+            for (int m = 0; m < c.mipmapCount; m++)
+            {
+                int w = Math.Max(1, c.width >> m);
+                var images = new List<object>();
+                for (int f = 0; f < 6; f++)
+                    images.Add(gltf.Image(Png16(Face(c, f, m), w), "image/png", $"{c.name} {(CubemapFace)f} {m}"));
+                levels.Add(images);
+            }
             cubemapRecords.Add(new Obj
             {
-                { "faces", images },
+                { "levels", levels },
                 { "filter", c.filterMode switch { FilterMode.Point => "point", FilterMode.Trilinear => "trilinear", _ => "bilinear" } },
             });
             i = cubemapRecords.Count - 1;
@@ -105,13 +109,13 @@ namespace AvatarWorkshop.Exporter
             o.WriteByte((byte)v);
         }
 
-        // A face's linear texels in Cubemap.GetPixels order: the GPU's read turned by the flip measured on a cubemap of
-        // known texels.
-        static Color[] Face(Texture cube, int face)
+        // A face's linear texels at mip level `mip` in Cubemap.GetPixels order: the GPU's read turned by the flip
+        // measured on a cubemap of known texels.
+        static Color[] Face(Texture cube, int face, int mip)
         {
             var flip = faceFlip ??= MeasureFlip();
-            var read = GpuFace(cube, face);
-            int w = cube.width;
+            var read = GpuFace(cube, face, mip);
+            int w = Math.Max(1, cube.width >> mip);
             var o = new Color[read.Length];
             for (int y = 0; y < w; y++)
                 for (int x = 0; x < w; x++)
@@ -121,16 +125,16 @@ namespace AvatarWorkshop.Exporter
 
         // ConvertTexture reads nothing on some devices (measured: zeros under Mesa's OpenGL), so a face is copied as
         // it is stored into a 2D texture, which Blit decodes from any format and colour space.
-        static Color[] GpuFace(Texture cube, int face)
+        static Color[] GpuFace(Texture cube, int face, int mip)
         {
-            int w = cube.width;
+            int w = Math.Max(1, cube.width >> mip);
             var stored = new Texture2D(w, w, cube.graphicsFormat, TextureCreationFlags.None);
             var rt = RenderTexture.GetTemporary(new RenderTextureDescriptor(w, w, RenderTextureFormat.ARGBFloat, 0) { sRGB = false });
             var read = new Texture2D(w, w, TextureFormat.RGBAFloat, false, true);
             var previous = RenderTexture.active;
             try
             {
-                Graphics.CopyTexture(cube, face, 0, stored, 0, 0);
+                Graphics.CopyTexture(cube, face, mip, stored, 0, 0);
                 Graphics.Blit(stored, rt);
                 RenderTexture.active = rt;
                 read.ReadPixels(new Rect(0, 0, w, w), 0, 0);
@@ -164,7 +168,7 @@ namespace AvatarWorkshop.Exporter
                     bool all = true;
                     for (int f = 0; f < 6 && all; f++)
                     {
-                        var read = GpuFace(probe, f);
+                        var read = GpuFace(probe, f, 0);
                         for (int py = 0; py < w && all; py++)
                             for (int px = 0; px < w && all; px++)
                             {

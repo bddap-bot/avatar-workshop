@@ -806,7 +806,7 @@ fn model() -> AwAvatar {
             .collect(),
         materials: [vec![opaque, blended, face], others.to_vec()].concat(),
         cubemaps: vec![Cubemap {
-            faces: [0, 1, 2, 3, 4, 5].map(|i| ImageIndex(CUBE_FACES + i)),
+            levels: vec![[0, 1, 2, 3, 4, 5].map(|i| ImageIndex(CUBE_FACES + i))],
             filter: Filter::Trilinear,
         }],
         physbones: vec![

@@ -17,6 +17,14 @@ const CHUNK_BIN: &[u8; 4] = b"BIN\0";
 /// recursion limit of 128.
 pub const MAX_JSON_BYTES: usize = 64 << 20;
 
+/// A cubemap's decoded faces (`Avatar::cubemap_faces`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CubeFaces {
+    pub width: u32,
+    pub levels: usize,
+    pub faces: [Vec<u8>; 6],
+}
+
 /// An avatar file: the glTF document without `AW_avatar`, its binary chunk, and the model.
 /// The writer pads `bin` to four bytes, so it reads back padded.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,6 +41,33 @@ impl Avatar {
         let view = self.gltf.get("bufferViews")?.get(view.as_u64()? as usize)?;
         let start = view.get("byteOffset").and_then(|o| o.as_u64()).unwrap_or(0) as usize;
         self.bin.get(start..start.checked_add(view.get("byteLength")?.as_u64()? as usize)?)
+    }
+
+    /// Cubemap `cubemap`'s faces as linear RGBA half floats, little-endian, in Unity's face order, each face its
+    /// levels one after another, each level's rows in `Cubemap.GetPixels` order (the order a cube texture's rows take
+    /// on the GPU, the first nearest +Y on a side face); None unless every face of every level is a square 16-bit
+    /// RGBA PNG of its level's width (`Cubemap::levels`).
+    pub fn cubemap_faces(&self, cubemap: usize) -> Option<CubeFaces> {
+        let levels = &self.model.cubemaps.get(cubemap)?.levels;
+        let width = self.image_size(levels.first()?[0].0 as usize)?[0];
+        if levels.len() != 1 && levels.len() != (u32::BITS - width.leading_zeros()) as usize {
+            return None;
+        }
+        let mut faces: [Vec<u8>; 6] = Default::default();
+        for (k, level) in levels.iter().enumerate() {
+            let side = (width >> k).max(1);
+            for (image, bytes) in level.iter().zip(faces.iter_mut()) {
+                let mut reader = png::Decoder::new(std::io::Cursor::new(self.image(image.0 as usize)?)).read_info().ok()?;
+                let mut buf = vec![0; reader.output_buffer_size()?];
+                let info = reader.next_frame(&mut buf).ok()?;
+                if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Sixteen || info.width != side || info.height != side {
+                    return None;
+                }
+                let row = side as usize * 8;
+                bytes.extend(buf[..row * side as usize].rchunks_exact(row).flat_map(|r| r.chunks_exact(2).flat_map(|s| [s[1], s[0]])));
+            }
+        }
+        Some(CubeFaces { width, levels: levels.len(), faces })
     }
 
     /// A glTF image's width and height, read from its PNG or JPEG header; None for any other or a malformed one.

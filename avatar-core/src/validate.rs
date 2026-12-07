@@ -127,6 +127,10 @@ pub fn validate(gltf: &Map<String, Value>, model: &AwAvatar) -> Result<(), Inval
         Ok(())
     })?;
 
+    if let Some(i) = model.cubemaps.iter().position(|c| c.levels.is_empty()) {
+        return Err(invalid(format!("/cubemaps/{i}/levels"), "a cubemap with no levels"));
+    }
+
     if let Some(m) = &model.humanoid.muscles {
         if !(m.scale > 0.0) {
             return Err(invalid("/humanoid/muscles/scale", format!("human scale {}", m.scale)));

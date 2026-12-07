@@ -14,7 +14,7 @@ pub mod sps;
 pub mod validate;
 pub mod vrm;
 
-pub use glb::{read, write, Avatar, Error, MAX_JSON_BYTES};
+pub use glb::{read, write, Avatar, CubeFaces, Error, MAX_JSON_BYTES};
 pub use model::AwAvatar;
 
 pub(crate) fn lerp(a: f32, b: f32, t: f32) -> f32 {

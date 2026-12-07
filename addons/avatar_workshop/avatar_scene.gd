@@ -8,7 +8,7 @@ const RenderState = preload("res://addons/avatar_workshop/render_state.gd")
 const Toon = preload("res://addons/avatar_workshop/toon.gd")
 
 
-## `{scene, model, json, textures, ...binding}` safe to share between instances, or `{error}` naming why the model has
+## `{scene, model, json, textures, cubemaps, ...binding}` safe to share between instances, or `{error}` naming why the model has
 ## no scene. `state` carries what the host's glTF document extensions read; the scene nodes it names are freed on
 ## return. Safe to call off the main thread.
 static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
@@ -64,12 +64,20 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 	var textures: Array[Texture2D] = []
 	for t: GLTFTexture in state.get_textures():
 		textures.append(images[t.src_image] if t.src_image >= 0 and t.src_image < images.size() else null)
+	var cubemaps: Array[Cubemap] = []
+	for i in (json.get("cubemaps", []) as Array).size():
+		var faces := model.cubemap(i)
+		var cube: Cubemap = null
+		if faces.size() == 6:
+			cube = Cubemap.new()
+			cube.create_from_images(faces)
+		cubemaps.append(cube)
 	var scene := PackedScene.new()
 	err = scene.pack(root)
 	root.free()
 	if err != OK:
 		return {"error": "pack: %s" % error_string(err)}
-	return {"scene": scene, "model": model, "json": json, "skeletons": skeletons, "bones": bones, "nodes": nodes, "renderers": renderers, "materials": state.get_materials(), "textures": textures, "particle_meshes": particle_meshes}
+	return {"scene": scene, "model": model, "json": json, "skeletons": skeletons, "bones": bones, "nodes": nodes, "renderers": renderers, "materials": state.get_materials(), "textures": textures, "cubemaps": cubemaps, "particle_meshes": particle_meshes}
 
 
 ## A new instance of a packed scene with its own evaluator bound to it and its own materials, each MToon record's drawn

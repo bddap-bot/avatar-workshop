@@ -576,7 +576,7 @@ fn the_fixture_carries_particle_systems_and_cubemaps() {
         _ => None,
     });
     assert_eq!(fallback.map(|c| c.0), Some(0), "a material property names the cubemap");
-    for face in cubemap.faces {
+    for face in cubemap.levels[0] {
         let image = &avatar.gltf["images"][face.0 as usize];
         assert_eq!(image["mimeType"], "image/png");
         let view = &avatar.gltf["bufferViews"][image["bufferView"].as_u64().unwrap() as usize];
@@ -585,6 +585,16 @@ fn the_fixture_carries_particle_systems_and_cubemaps() {
         assert_eq!(&png[1..4], b"PNG");
         assert_eq!((png[24], png[25]), (16, 6), "a 16-bit RGBA face");
     }
+
+    let decoded = avatar.cubemap_faces(0).expect("its faces decode");
+    assert_eq!((decoded.width, decoded.levels), (1, 1));
+    for (face, bytes) in cubemap.levels[0].iter().zip(&decoded.faces) {
+        let mut reader = png::Decoder::new(std::io::Cursor::new(avatar.image(face.0 as usize).unwrap())).read_info().unwrap();
+        let mut png = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut png).unwrap();
+        assert_eq!(bytes[..], png.chunks_exact(2).flat_map(|s| [s[1], s[0]]).collect::<Vec<u8>>()[..], "each half float little-endian");
+    }
+    assert_eq!(avatar.cubemap_faces(1), None);
 
     let ev = avatar_core::evaluate::Evaluator::new(&avatar).unwrap();
     let rate = ev.output().particles.iter().find(|(n, p, _)| *n == node.0 && p == "EmissionModule.rateOverTime.scalar");
@@ -607,8 +617,11 @@ fn particle_systems_and_cubemaps_refer_only_to_what_exists() {
     refused_at(&avatar, "/renderer/m_Mesh/mesh");
 
     let mut avatar = fixture::avatar();
-    avatar.model.cubemaps[0].faces[5] = ImageIndex(99);
-    refused_at(&avatar, "/cubemaps/0/faces/5");
+    avatar.model.cubemaps[0].levels[0][5] = ImageIndex(99);
+    refused_at(&avatar, "/cubemaps/0/levels/0/5");
+    let mut avatar = fixture::avatar();
+    avatar.model.cubemaps[0].levels.clear();
+    refused_at(&avatar, "/cubemaps/0/levels");
 
 
     let mut avatar = fixture::avatar();
@@ -635,4 +648,49 @@ fn particle_systems_and_cubemaps_refer_only_to_what_exists() {
     let mut avatar = fixture::avatar();
     avatar.gltf["nodes"].as_array_mut().unwrap()[12]["mesh"] = 1.into();
     refused_at(&avatar, "/renderers/1/node");
+}
+
+fn half(bits: u16) -> f32 {
+    let (sign, exp, frac) = (if bits >> 15 == 1 { -1.0 } else { 1.0 }, (bits >> 10) & 0x1f, (bits & 0x3ff) as f32);
+    sign * match exp {
+        0 => frac * 2f32.powi(-24),
+        31 => f32::INFINITY,
+        _ => (1.0 + frac / 1024.0) * 2f32.powi(exp as i32 - 15),
+    }
+}
+
+/// `fixtures/unity-cubemap.glb` exports the fixture with a cube texture Unity imports with its specular convolution;
+/// `fixtures/reference/cubemap/levels.tsv` is that texture's texels at each level as `Cubemap.GetPixels` reads them
+/// (`reference/Editor/CubemapLevels.cs`).
+#[test]
+fn an_exported_convolved_cubemap_holds_unitys_own_levels() {
+    use avatar_core::model::MaterialProperty;
+    let avatar = read(&std::fs::read(path("fixtures/unity-cubemap.glb")).unwrap()).unwrap();
+    let cubemap = avatar.model.materials.iter().find_map(|m| match m.properties.get("_Tex") {
+        Some(MaterialProperty::Texture(t)) => t.cubemap,
+        _ => None,
+    });
+    let cube = avatar.cubemap_faces(cubemap.expect("a material names the cube texture").0 as usize).expect("its levels decode");
+    let unity: Vec<Vec<f32>> = std::fs::read_to_string(path("fixtures/reference/cubemap/levels.tsv"))
+        .unwrap()
+        .lines()
+        .skip(1)
+        .map(|l| l.split('\t').map(|v| v.parse().unwrap()).collect())
+        .collect();
+    let widths: Vec<usize> = (0..cube.levels).map(|k| (cube.width as usize >> k).max(1)).collect();
+    assert_eq!(cube.levels, 5, "a 16-texel cube texture's every level");
+    assert_eq!(unity.len(), 6 * widths.iter().map(|w| w * w).sum::<usize>());
+    let texel = |face: usize, level: usize, x: usize, y: usize| -> [f32; 4] {
+        let at = (widths[..level].iter().map(|w| w * w).sum::<usize>() + y * widths[level] + x) * 8;
+        std::array::from_fn(|c| half(u16::from_le_bytes([cube.faces[face][at + 2 * c], cube.faces[face][at + 2 * c + 1]])))
+    };
+    for row in &unity {
+        let [level, face, x, y] = [0, 1, 2, 3].map(|i| row[i] as usize);
+        assert_eq!(texel(face, level, x, y), [row[4], row[5], row[6], row[7]], "level {level} face {face} texel ({x}, {y})");
+    }
+    let boxed = (0..6).flat_map(|f| (0..8).flat_map(move |y| (0..8).map(move |x| (f, x, y)))).map(|(f, x, y)| {
+        let mean = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(i, j)| texel(f, 0, 2 * x + i, 2 * y + j)[0]).iter().sum::<f32>() / 4.0;
+        (mean - texel(f, 1, x, y)[0]).abs()
+    });
+    assert!(boxed.fold(0.0, f32::max) > 0.5, "Unity's level 1 is a glossy blur, not a box filter of its base");
 }

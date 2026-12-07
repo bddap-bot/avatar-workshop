@@ -69,6 +69,19 @@ impl AvatarModel {
         GString::from(serde_json::to_string(&self.avatar.model).expect("a model serializes").as_str())
     }
 
+    /// Cubemap `cubemap` as six `FORMAT_RGBAH` images in Godot's layer order, which is Unity's, rows as the GPU reads a
+    /// cube face, each holding the mip levels Unity holds; an empty array for one out of range or whose faces do not
+    /// decode (`Avatar::cubemap_faces`).
+    #[func]
+    fn cubemap(&self, cubemap: i32) -> Array<Gd<Image>> {
+        let Some(cube) = usize::try_from(cubemap).ok().and_then(|c| self.avatar.cubemap_faces(c)) else { return Array::new() };
+        let side = i32::try_from(cube.width).unwrap_or(0);
+        cube.faces
+            .iter()
+            .filter_map(|f| Image::create_from_data(side, side, cube.levels > 1, Format::RGBAH, &PackedByteArray::from(f.as_slice())))
+            .collect()
+    }
+
     /// Material `material`'s Poiyomi AudioLink terms as a dictionary of `avatar_core::audio_link::poiyomi::Terms`'
     /// fields, an absent term null; null for a material without them or out of range.
     #[func]
