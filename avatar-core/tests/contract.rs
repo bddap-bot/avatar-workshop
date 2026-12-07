@@ -688,4 +688,25 @@ fn an_exported_convolved_cubemap_holds_unitys_own_levels() {
         (mean - texel(f, 1, x, y)[0]).abs()
     });
     assert!(boxed.fold(0.0, f32::max) > 0.5, "Unity's level 1 is a glossy blur, not a box filter of its base");
+
+    let at = cubemap.unwrap().0 as usize;
+    let mut edited = avatar.clone();
+    edited.model.cubemaps[at].levels.truncate(1);
+    let base = edited.cube_texture(at).expect("a base level alone decodes");
+    assert!(!base.mipmaps && base.faces.iter().all(|f| f.len() == 16 * 16 * 8));
+    edited.model.cubemaps[at].levels = avatar.model.cubemaps[at].levels[..3].to_vec();
+    assert_eq!(edited.cube_texture(at), None, "a partial chain");
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, 16, 16);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.write_header().unwrap().write_image_data(&[128; 16 * 16 * 4]).unwrap();
+    edited.model.cubemaps[at].levels = avatar.model.cubemaps[at].levels.clone();
+    let view = edited.gltf["bufferViews"].as_array().unwrap().len();
+    edited.gltf["bufferViews"].as_array_mut().unwrap().push(json!({"buffer": 0, "byteOffset": edited.bin.len(), "byteLength": png.len()}));
+    edited.bin.extend(&png);
+    let image = edited.gltf["images"].as_array().unwrap().len();
+    edited.gltf["images"].as_array_mut().unwrap().push(json!({"bufferView": view, "mimeType": "image/png"}));
+    edited.model.cubemaps[at].levels[0][2] = avatar_core::model::ImageIndex(image as u32);
+    assert_eq!(edited.image_size(image), Some([16, 16]));
+    assert_eq!(edited.cube_texture(at), None, "an 8-bit face");
 }
