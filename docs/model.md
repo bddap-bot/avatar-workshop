@@ -156,8 +156,28 @@ meshes turned as their World, Local or Velocity alignment says (a View-aligned m
 only Unity's particle shaders take a particle's colour. Not simulated: prewarm, mesh, skinned-mesh and sprite emission
 shapes (they emit from the shape's centre), noise, inherit velocity, the by-speed modules, collision, trigger,
 external forces, lights, trails, texture sheet animation, custom data, sub-emitters on collision, trigger or manual
-events and the properties sub-emitters inherit, and properties clips animate. Unity's random sequence is its own: the
-same seed draws a different set of particles here.
+events and the properties sub-emitters inherit. Unity's random sequence is its own: the same seed draws a different
+set of particles here.
+
+A clip drives any number a system's serialized properties hold (a module's `enabled`, `looping`, a min-max curve's
+`scalar`, a colour's component, a shape's `radius.value`): each frame whose bound values changed, the system is read
+again from its serialized properties with them written over, the one reading import uses, so a clip reaches every
+property listed above. The system keeps its living particles and its emitters; a lower maximum drops its newest.
+
+A particle system renderer's slot and material property bindings are output as a mesh renderer's are. For a mesh
+renderer the Godot extension applies the slot swap and leaves the material properties to the host's material renderer
+(`AvatarEvaluator.materials()`). For a particle system it draws the material in the renderer's first slot after the
+swap, and the particles draw their own copy of it with the bound main colour or tint and main texture tiling and
+offset (`_MainTex_ST`) written over it where the material's shader declares them; no other bound property reaches it.
+Each copy billboards as the renderer says: a camera-facing billboard (stretched ones draw as these) faces the camera,
+turned by the particle's roll, a vertical one turns about Y alone, both keeping the particle's scale. A `BaseMaterial3D`
+copy does so by its billboard mode and takes the values as albedo and UV1. A `ShaderMaterial` copy draws each pass
+with its shader's `PARTICLE_BILLBOARD` or `PARTICLE_BILLBOARD_Y` variant where the shader honours it, as the lilToon,
+Poiyomi and MToon shaders do (`particle_billboard.gdshaderinc`), each variant compiled once for every avatar, and
+takes `_Color` linear as `base_color` and `_MainTex_ST` in Unity's UV space as `uv_transform` where the pass declares
+them, as those materials take the record's own; a value the shader does not declare starts from the saved one, as
+`toon.gd` reads it. Each copy is kept for the material it copies, so a clip swapping back reuses it. Any other material
+is drawn as it is and takes no bound values.
 
 ## Importers
 

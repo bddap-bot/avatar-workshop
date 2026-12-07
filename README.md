@@ -196,8 +196,7 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
   lilToon and Poiyomi record with `toon.gd` (below) and every other record that is not MToon with its glTF fallback,
   each in the record's render state (`render_state.gd`): opaque, cut out at the shader's cutoff, or blended as its pass blends colour (or, where the exporter could not read the
   pass, as its saved `_SrcBlend` and `_DstBlend` say), with the record's culling, blended materials in their render
-  queues' order; and each particle system as a `MultiMeshInstance3D` under the root, drawn with its renderer's
-  material. `pack` takes the `GLTFState` a host's glTF document extensions read, and returns the glTF textures by index, as menu icons name them. Both are safe off the
+  queues' order; and each particle system as a `MultiMeshInstance3D` under the root. `pack` takes the `GLTFState` a host's glTF document extensions read, and returns the glTF textures by index, as menu icons name them. Both are safe off the
   main thread; the root is outside the tree.
 - `AvatarEvaluator` drives `Evaluator`: `set_parameter`, `set_builtin`, `set_eyes`, `set_head`, `pose(node,
   root_space)` for the bones the host moves, `evaluate(dt, root, others)` with each other avatar's `hands(player)` and `sockets(player)` (and
@@ -206,7 +205,13 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
   before the first frame, which plays the script of the reference recording in `dir` through the core's `Replay`, one frame
   each `step()`, which returns the recording's frame number, -1 at its end),
   `grab`, `hold`, `release`, then `apply()` writes node poses, each bound particle system's live particles
-  (`bind_particles`, after `bind`; `particle_look(system)` gives its render mode, alignment, mesh and node), renderer visibility (each renderer alone, its node and every ancestor active), blendshapes,
+  (`bind_particles`, after `bind`; `particle_look(system)` gives its render mode, alignment, mesh and node) and the
+  material each draws, the one in its renderer's first slot as the frame's slot choices leave it, with the main colour
+  or tint and main texture tiling and offset (`_MainTex_ST`) that the frame's material properties set where its shader
+  declares them written over its own copy, billboarded as the renderer says: a `BaseMaterial3D`'s copy, taking each
+  particle's colour under Unity's particle shaders, or a `ShaderMaterial`'s, every pass drawn with its shader's
+  particle billboard variant, with `base_color` and `uv_transform` as `toon.gd` and `mtoon.gd` set them from `_Color`
+  and `_MainTex`; renderer visibility (each renderer alone, its node and every ancestor active), blendshapes,
   material slots and each plug's bend onto the bound scene, and hides SPS's socket and resolver markers; call it each frame once the scene is in the tree, since Godot resets a renderer's visibility as it enters. `bind` gives each renderer its own slots. `shown`, `space`, `local`,
   `parameters`, `saved`, `states`, `physbone_bones`, `parent` (a top node, -1, is the core's avatar root) and `materials` (the animated material properties, which a
   host's material renderer applies) read the last frame. A node or PhysBone index out of range is refused
@@ -377,7 +382,9 @@ on constructed materials and textures.
 optional features, linear colours and malformed input, `godot4 --headless --path . --script tests/toon.gd` the
 lilToon and Poiyomi materials, and `godot4 --headless --path . --script tests/render_state.gd`
 the render state other material records draw with. `godot4 --headless --path . --script tests/skin_bindings.gd` checks skin bindings
-(below). No asset downloads are needed.
+(below). `tests/particle_billboard.sh` renders particle quads under the lilToon and MToon particle billboard variants
+with Vulkan (`VK_ICD_FILENAMES` naming lavapipe draws them on any host; without a `DISPLAY` it starts a private Xvfb).
+No asset downloads are needed.
 
 ## Reference harness
 

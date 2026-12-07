@@ -47,11 +47,15 @@ uniform float matcap_mask_invert = 0.0;
 
 #include "res://addons/avatar_workshop/square_root_blend.gdshaderinc"
 #include "res://addons/avatar_workshop/sps.gdshaderinc"
+#include "res://addons/avatar_workshop/particle_billboard.gdshaderinc"
 
 varying vec3 shade;
 varying vec3 shade2;
 
 void vertex() {
+#if defined(PARTICLE_BILLBOARD) || defined(PARTICLE_BILLBOARD_Y)
+	particle_billboard(MODEL_MATRIX, VIEW_MATRIX, INV_VIEW_MATRIX, INSTANCE_CUSTOM.x, MODELVIEW_MATRIX, MODELVIEW_NORMAL_MATRIX);
+#endif
 #ifdef SPS
 	sps_bend(VERTEX_ID, MODEL_MATRIX, VERTEX, NORMAL, TANGENT);
 #endif
@@ -92,7 +96,11 @@ void fragment() {
 #endif
 	ALBEDO = base.rgb;
 #ifdef SHADOW
+#ifdef SHADOW_OWN_ST
 	vec4 tex = texture(shadow_texture, unity_space(UV, shadow_st));
+#else
+	vec4 tex = texture(shadow_texture, unity_space(UV, uv_transform));
+#endif
 	shade = mix(mix(base.rgb, tex.rgb, tex.a), base.rgb * mix(vec3(1.0), tex.rgb, tex.a), shadow_texture_tints) * shadow_color;
 	shade = mix(shade, shade * base.rgb, shadow_main);
 	shade2 = base.rgb * shadow2_color.rgb;

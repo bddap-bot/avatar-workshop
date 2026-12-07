@@ -110,16 +110,12 @@ static func instance(packed: Dictionary) -> Dictionary:
 		else:
 			materials.append(gltf.duplicate())
 	evaluator.bind(held, bones, placed, renderers, materials)
-	evaluator.bind_particles(_particles(packed, evaluator, root, materials))
+	evaluator.bind_particles(_particles(packed, evaluator, root))
 	return {"root": root, "evaluator": evaluator}
 
 
-## A multimesh under `root` for each particle system, drawn with its renderer's particle material. Only Unity's
-## particle shaders take each particle's colour; the toon shaders avatars draw particles with ignore it.
-static func _particles(packed: Dictionary, evaluator: AvatarEvaluator, root: Node3D, materials: Array[Material]) -> Array:
-	var slots := {}
-	for r: Dictionary in packed.json.get("renderers", []):
-		slots[int(r.node)] = r.materials
+## A multimesh under `root` for each particle system, which `bind_particles` gives its material.
+static func _particles(packed: Dictionary, evaluator: AvatarEvaluator, root: Node3D) -> Array:
 	var out := []
 	for i in (packed.json.get("particleSystems", []) as Array).size():
 		var look := evaluator.particle_look(i)
@@ -135,21 +131,6 @@ static func _particles(packed: Dictionary, evaluator: AvatarEvaluator, root: Nod
 		var drawn := MultiMeshInstance3D.new()
 		drawn.name = "particles %d" % i
 		drawn.multimesh = multimesh
-		var slot: Array = slots.get(int(look.node), [])
-		var source: Variant = materials[int(slot[0])] if not slot.is_empty() and int(slot[0]) < materials.size() else null
-		if source is BaseMaterial3D:
-			var m := (source as BaseMaterial3D).duplicate() as BaseMaterial3D
-			var records: Array = packed.json.get("materials", [])
-			var record: Variant = records[int(slot[0])] if int(slot[0]) < records.size() else null
-			m.vertex_color_use_as_albedo = record is Dictionary and record.get("shader") == "particles"
-			m.billboard_keep_scale = true
-			if look.mode == "VerticalBillboard":
-				m.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
-			elif look.mode == "Stretch" or look.mode == "Billboard" and look.alignment in ["View", "Facing"]:
-				m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-			drawn.material_override = m
-		elif source is Material:
-			drawn.material_override = source
 		root.add_child(drawn)
 		drawn.owner = root
 		out.append(drawn)

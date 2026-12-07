@@ -46,6 +46,7 @@ vec2 unity_uv(vec2 uv) {
 #include "res://addons/avatar_workshop/square_root_blend.gdshaderinc"
 
 #include "res://addons/avatar_workshop/sps.gdshaderinc"
+#include "res://addons/avatar_workshop/particle_billboard.gdshaderinc"
 
 varying vec3 shade;
 varying float shift;
@@ -53,6 +54,9 @@ varying vec3 lit_rim;
 varying vec3 normal;
 
 void vertex() {
+#if defined(PARTICLE_BILLBOARD) || defined(PARTICLE_BILLBOARD_Y)
+	particle_billboard(MODEL_MATRIX, VIEW_MATRIX, INV_VIEW_MATRIX, INSTANCE_CUSTOM.x, MODELVIEW_MATRIX, MODELVIEW_NORMAL_MATRIX);
+#endif
 #ifdef SPS
 	sps_bend(VERTEX_ID, MODEL_MATRIX, VERTEX, NORMAL, TANGENT);
 #endif

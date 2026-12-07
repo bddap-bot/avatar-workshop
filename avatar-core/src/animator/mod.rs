@@ -376,12 +376,8 @@ pub fn authored_all(avatar: &Avatar, targets: &Targets) -> Vec<f32> {
 /// materials whose shader declares the property, a texture's `_ST` as its tiling and offset.
 pub(crate) fn material_default(avatar: &Avatar, node: u32, prop: &str) -> f32 {
     let m = &avatar.model;
-    let (base, comp) = match prop.rsplit_once('.') {
-        Some((b, c)) if c.len() == 1 && "rgbaxyzw".contains(c) => (b, Some(c)),
-        _ => (prop, None),
-    };
+    let (base, i) = crate::model::material_channel(prop);
     let Some(r) = m.renderers.iter().find(|r| r.node.0 == node) else { return 0.0 };
-    let i = comp.map(|c| "rgbaxyzw".find(c).unwrap() % 4);
     if let Some(texture) = base.strip_suffix("_ST") {
         let found = r.materials.iter().filter_map(|i| m.materials.get(i.0 as usize)).find_map(|x| x.declared.get(texture));
         if let Some(MaterialProperty::Texture(t)) = found {

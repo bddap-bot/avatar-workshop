@@ -517,34 +517,97 @@ impl ParticleSystem {
 /// The number at a serialized property path, as a curve binding names it: a float, an integer, a
 /// flag as 0 or 1, or one component of a vector or colour.
 pub fn serialized_value(fields: &BTreeMap<String, Serialized>, property: &str) -> Option<f32> {
-    let mut parts = property.split('.').peekable();
-    let mut at = fields.get(parts.next()?)?;
-    while let Some(part) = parts.next() {
-        at = match at {
-            Serialized::Struct(fields) => fields.get(part)?,
-            Serialized::Array(items) if part == "Array" => {
-                let index = parts.next()?.strip_prefix("data[")?.strip_suffix(']')?;
-                items.get(index.parse::<usize>().ok()?)?
-            }
-            Serialized::Vector2(v) => return component(v, "xy", part, parts.peek()),
-            Serialized::Vector3(v) => return component(v, "xyz", part, parts.peek()),
-            Serialized::Color(v) => return component(v, "rgba", part, parts.peek()),
+    SerializedPath::resolve(fields, property).map(|(_, v)| v)
+}
+
+/// Where a curve binding's serialized property path names a number in the properties it was resolved against.
+#[derive(Clone, Debug)]
+pub struct SerializedPath {
+    keys: Vec<PathKey>,
+    component: Option<usize>,
+}
+
+#[derive(Clone, Debug)]
+enum PathKey {
+    Field(String),
+    Index(usize),
+}
+
+impl SerializedPath {
+    /// The path `property` names in `fields` and the number there, as [`serialized_value`] reads it.
+    pub fn resolve(fields: &BTreeMap<String, Serialized>, property: &str) -> Option<(SerializedPath, f32)> {
+        let mut parts = property.split('.').peekable();
+        let first = parts.next()?;
+        let mut keys = vec![PathKey::Field(first.into())];
+        let mut at = fields.get(first)?;
+        let mut component = None;
+        while let Some(part) = parts.next() {
+            at = match at {
+                Serialized::Struct(inner) => {
+                    keys.push(PathKey::Field(part.into()));
+                    inner.get(part)?
+                }
+                Serialized::Array(items) if part == "Array" => {
+                    let index = parts.next()?.strip_prefix("data[")?.strip_suffix(']')?.parse::<usize>().ok()?;
+                    keys.push(PathKey::Index(index));
+                    items.get(index)?
+                }
+                Serialized::Vector2(_) | Serialized::Vector3(_) | Serialized::Color(_) if parts.peek().is_none() => {
+                    component = Some(channel(part)?);
+                    at
+                }
+                _ => return None,
+            };
+        }
+        let value = match (at, component) {
+            (Serialized::Vector2(v), Some(i)) => *v.get(i)?,
+            (Serialized::Vector3(v), Some(i)) => *v.get(i)?,
+            (Serialized::Color(v), Some(i)) => *v.get(i)?,
+            (Serialized::Bool(b), None) => *b as u8 as f32,
+            (Serialized::Int(i), None) => *i as f32,
+            (Serialized::Float(f), None) => *f,
             _ => return None,
         };
+        Some((SerializedPath { keys, component }, value))
     }
-    match at {
-        Serialized::Bool(b) => Some(*b as u8 as f32),
-        Serialized::Int(i) => Some(*i as f32),
-        Serialized::Float(f) => Some(*f),
-        _ => None,
+
+    /// Writes `value` at this path in `fields`, which hold the shape it was resolved against, as an animation curve
+    /// sets it: a flag on when nonzero, an integer rounded.
+    pub fn set(&self, fields: &mut BTreeMap<String, Serialized>, value: f32) {
+        let mut at: Option<&mut Serialized> = None;
+        for key in &self.keys {
+            at = match (at, key) {
+                (None, PathKey::Field(k)) => fields.get_mut(k),
+                (Some(Serialized::Struct(inner)), PathKey::Field(k)) => inner.get_mut(k),
+                (Some(Serialized::Array(items)), PathKey::Index(i)) => items.get_mut(*i),
+                _ => None,
+            };
+        }
+        match (at, self.component) {
+            (Some(Serialized::Vector2(v)), Some(i)) => v[i] = value,
+            (Some(Serialized::Vector3(v)), Some(i)) => v[i] = value,
+            (Some(Serialized::Color(v)), Some(i)) => v[i] = value,
+            (Some(Serialized::Bool(b)), None) => *b = value != 0.0,
+            (Some(Serialized::Int(i)), None) => *i = value.round() as i64,
+            (Some(Serialized::Float(f)), None) => *f = value,
+            _ => unreachable!("a serialized path written over properties of another shape"),
+        }
     }
 }
 
-fn component(v: &[f32], names: &str, part: &str, rest: Option<&&str>) -> Option<f32> {
-    if rest.is_some() || part.len() != 1 {
+fn channel(c: &str) -> Option<usize> {
+    if c.len() != 1 {
         return None;
     }
-    v.get(names.find(part)?).copied()
+    "rgbaxyzw".find(c).map(|i| i % 4)
+}
+
+/// A material property binding's property and the component it names.
+pub fn material_channel(property: &str) -> (&str, Option<usize>) {
+    match property.rsplit_once('.').and_then(|(base, c)| Some((base, channel(c)?))) {
+        Some((base, c)) => (base, Some(c)),
+        None => (property, None),
+    }
 }
 
 /// A serialized Unity value as Unity's serialization holds it.
@@ -649,6 +712,13 @@ pub struct Material {
     pub blend: Option<Blend>,
     pub depth_write: bool,
     pub depth_test: CompareFunction,
+}
+
+impl Material {
+    /// The property `name` as the material draws it: its shader's declared value, else the saved one.
+    pub fn property(&self, name: &str) -> Option<&MaterialProperty> {
+        self.declared.get(name).or_else(|| self.properties.get(name))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

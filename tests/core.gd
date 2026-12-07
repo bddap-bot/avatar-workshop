@@ -140,6 +140,9 @@ func _init() -> void:
 	authored_weights()
 	plugs()
 	audio_link()
+	particle_materials()
+	particle_standard_material()
+	particle_billboards()
 	print("core: %s (%d checks)" % ["ok" if failures == 0 else "FAILED", checks])
 	quit(0 if failures == 0 else 1)
 
@@ -183,13 +186,17 @@ func replay() -> void:
 	DirAccess.remove_absolute(dir)
 
 
-## The synthetic fixture with its one `old` text replaced by `new`.
-func synthetic_with(old: String, new: String, file := "synthetic.glb") -> Variant:
+## The synthetic fixture with its one `old` text replaced by `new`, and each key of `more` by its value.
+func synthetic_with(old: String, new: String, file := "synthetic.glb", more := {}) -> Variant:
 	var glb := FileAccess.get_file_as_bytes(FIXTURES + file)
 	var length := glb.decode_u32(12)
 	var source := glb.slice(20, 20 + length).get_string_from_utf8()
-	check(source.count(old) == 1, "the synthetic fixture holds %s once" % old)
-	var text := source.replace(old, new).to_utf8_buffer()
+	var edits := {old: new}
+	edits.merge(more)
+	for o: String in edits:
+		check(source.count(o) == 1, "the synthetic fixture holds %s once" % o)
+		source = source.replace(o, edits[o])
+	var text := source.to_utf8_buffer()
 	while text.size() % 4 != 0:
 		text.append(0x20)
 	var edited := glb.slice(0, 20) + text + glb.slice(20 + length)
@@ -284,6 +291,100 @@ func plugs() -> void:
 	check(far.get_shader_parameter("sps_frame").x == 0.0, "without them it does not")
 	(opened.root as Node).free()
 	(other.root as Node).free()
+
+
+## The emitter's multimesh after `frames` frames, the synthetic fixture's first clip binding `property` on it at 0.25
+## and `more` edited into the fixture; null where the fixture does not read.
+func particle_drawn(property: String, frames: int, more := {}) -> MultiMeshInstance3D:
+	var model: Variant = synthetic_with("\"_TintColor.a\"", "\"%s\"" % property, "synthetic.glb", more)
+	if not model is AvatarModel:
+		return null
+	var opened := AvatarScene.instance(AvatarScene.pack(model))
+	var ev: AvatarEvaluator = opened.evaluator
+	for i in frames:
+		ev.evaluate(1.0 / 60.0, Transform3D.IDENTITY, [])
+		ev.apply()
+	var drawn := (opened.root as Node).find_children("particles *", "MultiMeshInstance3D", true, false)
+	check(drawn.size() == 1, "the synthetic fixture's one particle system draws: %d" % drawn.size())
+	var out: MultiMeshInstance3D = drawn[0] if drawn.size() == 1 else null
+	if out != null:
+		out.get_parent().remove_child(out)
+	(opened.root as Node).free()
+	return out
+
+
+## Under a lilToon or Poiyomi record, a particle system draws its own copy of the material in its renderer's first slot,
+## as a clip swaps it, taking the record's bound `_Color` and main texture tiling and offset as `toon.gd` sets them,
+## linear and in Unity's UV space: the synthetic fixture's first clip, which plays from the first frame, swaps the
+## emitter's first material from its lilToon record to its Poiyomi one, which declares both.
+func particle_materials() -> void:
+	var authored := particle_drawn("_Color.a", 0)
+	var lil := authored.material_override as ShaderMaterial if authored else null
+	check(lil != null and lil.get_shader_parameter("base_color") == Vector4(1, 1, 1, 1), "before a frame it draws its renderer's authored first material, whose record declares no colour")
+	var swapped := particle_drawn("_Color.a", 1)
+	var poi := swapped.material_override as ShaderMaterial if swapped else null
+	var tint := Color(1, 0.9, 0.8).srgb_to_linear()
+	var base: Variant = poi.get_shader_parameter("base_color") if poi else null
+	check(base is Vector4 and (base as Vector4).is_equal_approx(Vector4(tint.r, tint.g, tint.b, 0.25)), "the clip's slot swap and colour reach the particles' material: %s" % [base])
+	var saved := {"\"declared\":{\"_ClearCoatFallback\":{\"texture\":{\"cubemap\":0,\"tiling\":[1.0,1.0],\"offset\":[0.0,0.0]}},\"_Color\":{\"color\":[1.0,0.8999999761581421,0.800000011920929,1.0]},": "\"declared\":{\"_ClearCoatFallback\":{\"texture\":{\"cubemap\":0,\"tiling\":[1.0,1.0],\"offset\":[0.0,0.0]}},"}
+	var from_saved := particle_drawn("_Color.a", 1, saved)
+	var saved_base: Variant = (from_saved.material_override as ShaderMaterial).get_shader_parameter("base_color") if from_saved and from_saved.material_override is ShaderMaterial else null
+	check(saved_base is Vector4 and (saved_base as Vector4).is_equal_approx(Vector4(tint.r, tint.g, tint.b, 0.25)), "a colour the shader does not declare is the saved one, as toon.gd reads it: %s" % [saved_base])
+	if from_saved:
+		from_saved.free()
+	var tiled := particle_drawn("_MainTex_ST.w", 1)
+	var st: Variant = (tiled.material_override as ShaderMaterial).get_shader_parameter("uv_transform") if tiled and tiled.material_override is ShaderMaterial else null
+	check(st is Vector4 and (st as Vector4).is_equal_approx(Vector4(1, 1, 0, 0.25)), "a bound main texture offset stays in Unity's UV space: %s" % [st])
+	for d: MultiMeshInstance3D in [authored, swapped, tiled]:
+		if d:
+			d.free()
+
+
+## A particle system under a lilToon or Poiyomi record draws every pass of its own copy with the shader variant its
+## renderer's billboard asks for (`particle_billboard.gdshaderinc`), keeping the material's uniforms: the synthetic
+## fixture's emitter draws meshes, here also camera-facing and vertical billboards.
+func particle_billboards() -> void:
+	var code := func(d: MultiMeshInstance3D) -> String:
+		var m := d.material_override as ShaderMaterial if d else null
+		return m.shader.code if m and m.shader else ""
+	var modes := {4: "", 0: "#define PARTICLE_BILLBOARD\n", 3: "#define PARTICLE_BILLBOARD_Y\n"}
+	for mode: int in modes:
+		var edit := {"\"m_RenderMode\":{\"int\":4}": "\"m_RenderMode\":{\"int\":%d}" % mode}
+		for frames in [0, 1]:
+			var d := particle_drawn("_Color.a", frames, edit)
+			var c: String = code.call(d)
+			var variant: String = modes[mode]
+			check(c.contains("toon.gdshaderinc") and (c.contains(variant) if variant else not c.contains("PARTICLE_BILLBOARD")), "render mode %d, frame %d: the particles draw the %s variant" % [mode, frames, variant.strip_edges() if variant else "plain"])
+			if frames == 1 and d:
+				check((d.material_override as ShaderMaterial).get_shader_parameter("base_texture") is Texture2D, "render mode %d: the variant keeps the swapped-in material's texture" % mode)
+			if d:
+				d.free()
+	var one := particle_drawn("_Color.a", 0, {"\"m_RenderMode\":{\"int\":4}": "\"m_RenderMode\":{\"int\":0}"})
+	var other := particle_drawn("_Color.a", 0, {"\"m_RenderMode\":{\"int\":4}": "\"m_RenderMode\":{\"int\":0}"})
+	var shader_of := func(d: MultiMeshInstance3D) -> Shader: return (d.material_override as ShaderMaterial).shader if d and d.material_override is ShaderMaterial else null
+	check(shader_of.call(one) != null and shader_of.call(one) == shader_of.call(other), "two avatars' particles share one billboard variant")
+	for d: MultiMeshInstance3D in [one, other]:
+		if d:
+			d.free()
+
+
+## Under a record drawn with its glTF fallback, a particle system draws its own copy of that standard material,
+## billboarded and keeping scale, with the bound colour and main texture offset in Godot's flipped V: the synthetic
+## fixture's first clip swaps the emitter's first material to its Standard record, here declaring both.
+func particle_standard_material() -> void:
+	var standard := {
+		"{\"renderer\":12,\"slot\":0,\"keys\":[{\"time\":0.0,\"material\":0}]}": "{\"renderer\":12,\"slot\":0,\"keys\":[{\"time\":0.0,\"material\":4}]}",
+		"\"shaderName\":\"Standard\",\"properties\":{},\"declared\":{}": "\"shaderName\":\"Standard\",\"properties\":{},\"declared\":{\"_Color\":{\"color\":[1,1,1,1]},\"_MainTex\":{\"texture\":{\"texture\":0,\"tiling\":[1,1],\"offset\":[0,0]}}}",
+	}
+	var coloured := particle_drawn("_Color.a", 1, standard)
+	var m := coloured.material_override as BaseMaterial3D if coloured else null
+	check(m != null and is_equal_approx(m.albedo_color.a, 0.25) and m.billboard_keep_scale and not m.vertex_color_use_as_albedo, "the clip's colour reaches a copy of the standard material: %s" % [m.albedo_color if m else null])
+	var tiled := particle_drawn("_MainTex_ST.w", 1, standard)
+	var t := tiled.material_override as BaseMaterial3D if tiled else null
+	check(t != null and t.uv1_scale == Vector3.ONE and is_equal_approx(t.uv1_offset.y, -0.25), "a bound main texture V offset of 0.25 is Godot's 1 - 1 - 0.25: %s" % [t.uv1_offset if t else null])
+	for d: MultiMeshInstance3D in [coloured, tiled]:
+		if d:
+			d.free()
 
 
 ## Whether `mesh`'s first surface holds the vertices of glTF `node`'s mesh in the glTF's order.

@@ -1,10 +1,11 @@
-//! Particle systems: emission, lifetime, world-space simulation, birth sub-emitters and activation.
+//! Particle systems: emission, lifetime, world-space simulation, birth sub-emitters, activation and the properties
+//! clips animate.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use avatar_core::evaluate::{Evaluator, Input};
-use avatar_core::model::{NodeIndex, ParticleSystem, Serialized};
+use avatar_core::model::{AnimationCurve, Binding, Curve, Keyframe, LayerContent, NodeIndex, ParticleSystem, PlayableLayerType, Serialized, WeightedMode};
 use avatar_core::physbones::Transform;
 use glam::{Quat, Vec3};
 
@@ -140,4 +141,66 @@ fn the_root_scale_is_not_read() {
     };
     let (a, b) = (run(1.0), run(2.0));
     assert!(a.iter().zip(&b).all(|(a, b)| a.position.distance(b.position) < 1e-5 && a.size == b.size), "{a:?} {b:?}");
+}
+
+/// The synthetic fixture, its default FX state left to play its first clip and nothing else, with one looping system on
+/// the emitter that clip animates, 60 particles a second when emission is on, and that clip binding only `property` on
+/// it, at `value`.
+fn clip_driven(emission: bool, property: &str, value: f32) -> avatar_core::Avatar {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut avatar = avatar_core::read(&std::fs::read(root.join("fixtures/synthetic.glb")).unwrap()).unwrap();
+    let emitter = avatar.model.particle_systems[0].node;
+    let Serialized::Struct(system) = fields(vec![
+        ("lengthInSec", Serialized::Float(1.0)),
+        ("looping", Serialized::Bool(true)),
+        ("moveWithTransform", Serialized::Int(1)),
+        ("randomSeed", Serialized::Int(3)),
+        (
+            "InitialModule",
+            fields(vec![
+                ("startLifetime", constant(5.0)),
+                ("startSpeed", constant(0.0)),
+                ("startSize", constant(0.1)),
+                ("startColor", fields(vec![("minMaxState", Serialized::Int(0)), ("maxColor", Serialized::Color([1.0, 1.0, 1.0, 1.0]))])),
+                ("maxNumParticles", Serialized::Int(1000)),
+            ]),
+        ),
+        ("EmissionModule", fields(vec![("enabled", Serialized::Bool(emission)), ("rateOverTime", constant(60.0))])),
+    ]) else {
+        unreachable!()
+    };
+    avatar.model.particle_systems = vec![ParticleSystem { node: emitter, system, renderer: BTreeMap::new() }];
+    let fx = avatar.model.layers.get_mut(&PlayableLayerType::Fx).and_then(|l| l.controller.as_mut()).unwrap();
+    let LayerContent::StateMachine { state_machine } = &mut fx.layers[0].content else { unreachable!() };
+    state_machine.states[0].transitions.clear();
+    state_machine.states[0].behaviours.clear();
+    let clip = &mut avatar.model.clips[0];
+    clip.curves.retain(|c| !matches!(&c.binding, Binding::NodeActive { node } | Binding::ParticleSystem { node, .. } if *node == emitter));
+    let key = Keyframe { time: 0.0, value, in_tangent: 0.0, out_tangent: 0.0, in_weight: 1.0 / 3.0, out_weight: 1.0 / 3.0, weighted_mode: WeightedMode::None };
+    clip.curves.push(Curve { binding: Binding::ParticleSystem { node: emitter, property: property.into() }, curve: AnimationCurve { keys: vec![key] } });
+    avatar
+}
+
+fn run(avatar: &avatar_core::Avatar, frames: usize) -> Evaluator {
+    let mut ev = Evaluator::new(avatar).unwrap();
+    for _ in 0..frames {
+        ev.evaluate(&input(1.0 / 60.0, Transform::IDENTITY));
+    }
+    ev
+}
+
+#[test]
+fn a_clip_enabling_emission_starts_births_at_a_system_silent_at_rest() {
+    assert_eq!(counts(&run(&clip_driven(false, "EmissionModule.enabled", 0.0), 30)), vec![0], "emission off at rest births nothing");
+    let on = counts(&run(&clip_driven(false, "EmissionModule.enabled", 1.0), 30))[0];
+    assert!((25..=31).contains(&on), "the clip turns emission on from its first frame: {on} births in half a second at 60 a second");
+}
+
+#[test]
+fn a_clip_setting_a_start_colour_colours_new_particles() {
+    let white = run(&clip_driven(true, "InitialModule.startColor.maxColor.r", 1.0), 10);
+    let cyan = run(&clip_driven(true, "InitialModule.startColor.maxColor.r", 0.0), 10);
+    let reds = |ev: &Evaluator| ev.particles().drawn(0).iter().map(|d| d.color.x).collect::<Vec<_>>();
+    assert!(!reds(&white).is_empty() && reds(&white).iter().all(|r| *r == 1.0), "{:?}", reds(&white));
+    assert!(!reds(&cyan).is_empty() && reds(&cyan).iter().all(|r| *r == 0.0), "{:?}", reds(&cyan));
 }

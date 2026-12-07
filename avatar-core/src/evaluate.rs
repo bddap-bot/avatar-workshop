@@ -131,6 +131,15 @@ impl Evaluator {
         let m = &avatar.model;
         let count = nodes.parent.len();
         let mut transforms: Vec<Option<TransformTargets>> = (0..count).map(|_| None).collect();
+        let particle_bindings: Vec<(usize, u32, String)> = animator
+            .targets()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| match t {
+                Target::ParticleSystem(n, p) => Some((i, *n, p.clone())),
+                _ => None,
+            })
+            .collect();
         let mut e = Evaluator {
             constraints: Constraints::new(avatar)?,
             physbones: PhysBones::new(avatar)?,
@@ -144,8 +153,8 @@ impl Evaluator {
             blendshapes: vec![],
             materials: vec![],
             slots: vec![],
-            particle_bindings: vec![],
-            systems: Particles::new(avatar, &nodes.parent),
+            systems: Particles::new(avatar, &nodes.parent, &particle_bindings),
+            particle_bindings,
             physbone_parameters: m
                 .physbones
                 .iter()
@@ -190,7 +199,6 @@ impl Evaluator {
                 Target::BlendShape(n, s) => e.blendshapes.push((i, *n, s.clone())),
                 Target::MaterialProperty(n, p) => e.materials.push((i, *n, p.clone())),
                 Target::Slot(n, s) => e.slots.push((i, *n, *s)),
-                Target::ParticleSystem(n, p) => e.particle_bindings.push((i, *n, p.clone())),
                 _ => {}
             }
         }
@@ -494,6 +502,7 @@ impl Evaluator {
             self.animator.set(n, v);
         }
         self.output.space = space(parent, &self.order, &locals, &[]);
+        self.systems.animate(self.animator.values());
         self.systems.step(input.dt, &input.root, &self.output.space, &locals, &active);
         self.output.locals = locals;
         self.output.active = active;

@@ -80,8 +80,7 @@ static func _liltoon(record: Dictionary, textures: Array, u: Dictionary, defines
 	if _float(record, "_UseShadow", 0.0) == 0.0:
 		return
 	defines.append("SHADOW")
-	_shadows(record, textures, u, LILTOON_SHADOWS)
-	u.shadow_st = u.get("uv_transform", Vector4(1, 1, 0, 0))
+	_shadows(record, textures, u, defines, LILTOON_SHADOWS)
 
 
 static func _poiyomi(record: Dictionary, textures: Array, u: Dictionary, defines: Array[String]) -> void:
@@ -99,7 +98,7 @@ static func _poiyomi(record: Dictionary, textures: Array, u: Dictionary, defines
 			defines.append("LAMBERT")
 		POIYOMI_MULTILAYER:
 			defines.append("SHADOW")
-			_shadows(record, textures, u, POIYOMI_SHADOWS)
+			_shadows(record, textures, u, defines, POIYOMI_SHADOWS)
 		_:
 			defines.append("SHADOW")
 			var tint: Color = _color(record, "_1st_ShadeColor" if mode == POIYOMI_SHADEMAP else "_LightingShadowColor", Color.WHITE)
@@ -144,7 +143,7 @@ static func _matcap(record: Dictionary, textures: Array, u: Dictionary, defines:
 
 ## lilToon's shadows, which Poiyomi's Multilayer Math saves under the same names, each missing property at its own
 ## shader's default.
-static func _shadows(record: Dictionary, textures: Array, u: Dictionary, defaults: Dictionary) -> void:
+static func _shadows(record: Dictionary, textures: Array, u: Dictionary, defines: Array[String], defaults: Dictionary) -> void:
 	var first: Color = _color(record, "_ShadowColor", defaults.color)
 	u.shadow_color = Vector3(first.r, first.g, first.b)
 	u.shadow_border = _float(record, "_ShadowBorder", 0.5)
@@ -161,6 +160,7 @@ static func _shadows(record: Dictionary, textures: Array, u: Dictionary, default
 	if tex != null and _texture(textures, tex.texture) != null:
 		u.shadow_texture = _texture(textures, tex.texture)
 		if defaults.own_st:
+			defines.append("SHADOW_OWN_ST")
 			u.shadow_st = tex.st
 			u.shadow_texture_tints = 1.0
 	var edge: Color = _color(record, "_ShadowBorderColor", defaults.edge)

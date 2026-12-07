@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use glam::{EulerRot, Quat, Vec3, Vec4};
 
-use crate::model::{AnimationCurve, Gradient, GradientMode, ParticleSystem, Serialized};
+use crate::model::{AnimationCurve, Gradient, GradientMode, ParticleSystem, Serialized, SerializedPath};
 use crate::physbones::Transform;
 use crate::{lerp, Avatar};
 
@@ -195,7 +195,7 @@ enum Event {
     Death,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct SubEmitter {
     system: usize,
     event: Event,
@@ -279,11 +279,11 @@ struct Emitter {
 
 /// Every particle system of one avatar.
 pub struct Particles {
+    index: HashMap<usize, usize>,
     specs: Vec<Spec>,
-    /// Systems in an order that steps each after every system that emits it as a sub-emitter.
-    order: Vec<usize>,
+    driven: Vec<Driven>,
+    plan: Plan,
     parent: Vec<Option<usize>>,
-    sub: Vec<bool>,
     was_active: Vec<bool>,
     particles: Vec<Vec<Particle>>,
     emitters: Vec<Emitter>,
@@ -296,39 +296,65 @@ pub struct Particles {
 }
 
 impl Particles {
-    pub fn new(avatar: &Avatar, parent: &[Option<usize>]) -> Particles {
+    /// Every system of `avatar`, each node's parent in `parent`, and the clip bindings that drive them, each an
+    /// animator value index, a system's node and a serialized property; a binding naming no system or no number the
+    /// system holds is dropped.
+    pub fn new(avatar: &Avatar, parent: &[Option<usize>], clip_bindings: &[(usize, u32, String)]) -> Particles {
         let systems = &avatar.model.particle_systems;
         let index: HashMap<usize, usize> = systems.iter().enumerate().map(|(i, p)| (p.node.0 as usize, i)).collect();
         let specs: Vec<Spec> = systems.iter().map(|p| Spec::read(p, &index)).collect();
-        let mut sub = vec![false; specs.len()];
-        for s in &specs {
-            for e in &s.subs {
-                sub[e.system] = true;
+        let mut driven: Vec<Driven> = vec![];
+        for (value, node, property) in clip_bindings {
+            let Some(&system) = index.get(&(*node as usize)) else { continue };
+            let Some((path, last)) = SerializedPath::resolve(&systems[system].system, property) else { continue };
+            let bound = Bound { value: *value, path, last };
+            match driven.iter_mut().find(|d| d.system == system) {
+                Some(d) => d.bindings.push(bound),
+                None => driven.push(Driven { system, source: systems[system].clone(), bindings: vec![bound] }),
             }
         }
-        let mut depth = vec![0usize; specs.len()];
-        for _ in 0..specs.len() {
-            for (i, s) in specs.iter().enumerate() {
-                for e in &s.subs {
-                    depth[e.system] = depth[e.system].max(depth[i] + 1).min(specs.len());
-                }
-            }
-        }
-        let mut order: Vec<usize> = (0..specs.len()).collect();
-        order.sort_by_key(|&i| depth[i]);
         Particles {
             rng: specs.iter().map(|s| s.seed.max(1)).collect(),
             particles: vec![vec![]; specs.len()],
             was_active: vec![false; specs.len()],
+            plan: Plan::of(&specs),
+            index,
             specs,
-            order,
+            driven,
             parent: parent.to_vec(),
-            sub,
             emitters: vec![],
             next_id: 0,
             worlds: vec![],
             scales: vec![],
             root: Transform::IDENTITY,
+        }
+    }
+
+    /// Reads again each system whose bound values in the animator's `values` changed since it was last read, with
+    /// them written over its serialized properties. A system keeps its living particles and emitters; a lower maximum
+    /// drops its newest.
+    pub fn animate(&mut self, values: &[f32]) {
+        let mut replan = false;
+        for d in &mut self.driven {
+            let mut changed = false;
+            for b in &mut d.bindings {
+                let v = values[b.value];
+                if v != b.last {
+                    b.last = v;
+                    b.path.set(&mut d.source.system, v);
+                    changed = true;
+                }
+            }
+            if !changed {
+                continue;
+            }
+            let spec = Spec::read(&d.source, &self.index);
+            replan |= spec.subs != self.specs[d.system].subs;
+            self.particles[d.system].truncate(spec.max);
+            self.specs[d.system] = spec;
+        }
+        if replan {
+            self.plan = Plan::of(&self.specs);
         }
     }
 
@@ -357,13 +383,13 @@ impl Particles {
         let worlds: Vec<Transform> = self.specs.iter().map(|s| root_u.mul(&unity(&space[s.node]))).collect();
         self.scales = self.specs.iter().zip(&worlds).map(|(s, w)| if s.scaling == Scaling::Local { locals[s.node].scale } else { w.scale }).collect();
         self.worlds = worlds.into_iter().map(|w| Transform { scale: Vec3::ONE, ..w }).collect();
-        for k in 0..self.order.len() {
-            let s = self.order[k];
+        for k in 0..self.plan.order.len() {
+            let s = self.plan.order[k];
             let on = crate::active_in_hierarchy(active, &self.parent, self.specs[s].node);
             if !on {
                 self.particles[s].clear();
                 self.emitters.retain(|e| e.system != s);
-            } else if !self.was_active[s] && !self.sub[s] && self.specs[s].play_on_awake {
+            } else if !self.was_active[s] && !self.plan.sub[s] && self.specs[s].play_on_awake {
                 self.emitters.retain(|e| e.system != s || e.follow.is_some() || e.at.is_some());
                 let r = self.random(s);
                 let delay = self.specs[s].delay.at(0.0, r);
@@ -596,6 +622,46 @@ impl Particles {
                 }
             }
         }
+    }
+}
+
+struct Driven {
+    system: usize,
+    source: ParticleSystem,
+    bindings: Vec<Bound>,
+}
+
+struct Bound {
+    value: usize,
+    path: SerializedPath,
+    last: f32,
+}
+
+struct Plan {
+    /// Systems in an order that steps each after every system that emits it as a sub-emitter.
+    order: Vec<usize>,
+    sub: Vec<bool>,
+}
+
+impl Plan {
+    fn of(specs: &[Spec]) -> Plan {
+        let mut sub = vec![false; specs.len()];
+        for s in specs {
+            for e in &s.subs {
+                sub[e.system] = true;
+            }
+        }
+        let mut depth = vec![0usize; specs.len()];
+        for _ in 0..specs.len() {
+            for (i, s) in specs.iter().enumerate() {
+                for e in &s.subs {
+                    depth[e.system] = depth[e.system].max(depth[i] + 1).min(specs.len());
+                }
+            }
+        }
+        let mut order: Vec<usize> = (0..specs.len()).collect();
+        order.sort_by_key(|&i| depth[i]);
+        Plan { order, sub }
     }
 }
 

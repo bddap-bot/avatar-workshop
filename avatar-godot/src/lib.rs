@@ -3,9 +3,11 @@
 //! computes the AudioLink texture its materials read.
 
 use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 
 use avatar_core::audio_link::{self, AudioLink};
 use avatar_core::evaluate::{Evaluator, Input};
+use avatar_core::model::{material_channel, MaterialProperty, ShaderFamily};
 use avatar_core::particles::{Alignment, Look, RenderMode};
 use glam::{Quat, Vec3};
 use avatar_core::physbones::{HandCollider, Toucher, Transform};
@@ -13,13 +15,20 @@ use avatar_core::replay::Replay;
 use avatar_core::sps::{Socket, SAMPLES};
 use avatar_core::Avatar;
 use godot::classes::image::Format;
-use godot::classes::{Image, ImageTexture, Json, Material, MeshInstance3D, MultiMeshInstance3D, Node3D, RenderingServer, ShaderMaterial, Skeleton3D};
+use godot::classes::base_material_3d::{BillboardMode, Flags};
+use godot::classes::{BaseMaterial3D, Image, ImageTexture, Json, Material, MeshInstance3D, MultiMeshInstance3D, Node3D, RenderingServer, ResourceLoader, Shader, ShaderInclude, ShaderMaterial, Skeleton3D};
 use godot::prelude::*;
 
 struct AvatarCore;
 
 #[gdextension]
-unsafe impl ExtensionLibrary for AvatarCore {}
+unsafe impl ExtensionLibrary for AvatarCore {
+    fn on_stage_deinit(stage: InitStage) {
+        if stage == InitStage::MainLoop {
+            VARIANTS.lock().unwrap().clear();
+        }
+    }
+}
 
 /// A model, from a model file or a VRM through the core's importer.
 #[derive(GodotClass)]
@@ -132,7 +141,52 @@ struct Scene {
     /// Each plug's bending materials, outline passes included.
     plugs: Vec<Vec<Gd<ShaderMaterial>>>,
     markers: Vec<bool>,
-    particles: Vec<Option<Gd<MultiMeshInstance3D>>>,
+    particles: Vec<Option<ParticleDraw>>,
+}
+
+struct ParticleDraw {
+    instance: Gd<MultiMeshInstance3D>,
+    material: Option<u32>,
+    /// Where `Output::materials`, which keeps the evaluator's binding order for its life, holds the values bound on
+    /// this system's renderer.
+    bound: Vec<usize>,
+    written: Vec<f32>,
+    /// What it has drawn with, by glTF material, kept so a clip swapping materials back and forth copies none again.
+    copies: HashMap<u32, Copy>,
+}
+
+/// What a particle system draws with: its own copy of a standard material, or of each pass of a shader material with
+/// whether that pass's shader declares `base_color` and `uv_transform`; or a material it shares.
+enum Copy {
+    Standard(Gd<BaseMaterial3D>),
+    Shader(Vec<(Gd<ShaderMaterial>, bool, bool)>),
+    Shared(Gd<Material>),
+}
+
+impl Copy {
+    fn material(&self) -> Gd<Material> {
+        match self {
+            Copy::Standard(m) => m.clone().upcast(),
+            Copy::Shader(passes) => passes[0].0.clone().upcast(),
+            Copy::Shared(m) => m.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Billboard {
+    Facing,
+    Vertical,
+}
+
+fn billboard(look: &Look) -> Option<Billboard> {
+    if look.mode == RenderMode::VerticalBillboard {
+        Some(Billboard::Vertical)
+    } else if faced(look) {
+        Some(Billboard::Facing)
+    } else {
+        None
+    }
 }
 
 /// A material and the passes drawn after it.
@@ -182,7 +236,7 @@ fn to_godot(t: &Transform) -> Transform3D {
 /// custom data whose first value is a camera-facing billboard's roll. Stretched billboards draw as plain ones.
 fn instance(look: &Look, d: &avatar_core::particles::Drawn, out: &mut [f32]) {
     let size = glam::Mat3::from_diagonal(d.size);
-    let faced = look.mode == RenderMode::Stretch || look.mode == RenderMode::Billboard && matches!(look.alignment, Alignment::View | Alignment::Facing);
+    let faced = faced(look);
     let (basis, origin) = match look.mode {
         RenderMode::Mesh => {
             let m = glam::Mat3::from_quat(d.rotation) * size;
@@ -198,6 +252,173 @@ fn instance(look: &Look, d: &avatar_core::particles::Drawn, out: &mut [f32]) {
     }
     out[12..16].copy_from_slice(&d.color.to_array());
     out[16] = if faced { d.roll } else { 0.0 };
+}
+
+fn faced(look: &Look) -> bool {
+    look.mode == RenderMode::Stretch || look.mode == RenderMode::Billboard && matches!(look.alignment, Alignment::View | Alignment::Facing)
+}
+
+/// A particle system's copy of `source`: a standard material made to billboard as its renderer says and to take each
+/// particle's colour under one of Unity's particle shaders, which alone do; a shader material with every pass drawn
+/// with its shader's `PARTICLE_BILLBOARD` or `PARTICLE_BILLBOARD_Y` variant where the shader honours it
+/// (`particle_billboard.gdshaderinc`); any other material shared as it is.
+fn particle_copy(source: &Gd<Material>, look: &Look, particle_shader: bool) -> Copy {
+    if source.clone().try_cast::<ShaderMaterial>().is_ok() {
+        let define = billboard(look).map(|b| if b == Billboard::Vertical { "PARTICLE_BILLBOARD_Y" } else { "PARTICLE_BILLBOARD" });
+        let mut copies: Vec<Gd<ShaderMaterial>> = passes(source).iter().map(|p| p.duplicate_resource()).collect();
+        for k in 0..copies.len() {
+            if let Some(v) = define.and_then(|d| variant(&copies[k].get_shader()?, d)) {
+                copies[k].set_shader(&v);
+            }
+            if let Some(next) = copies.get(k + 1).cloned() {
+                copies[k].set_next_pass(&next);
+            }
+        }
+        return Copy::Shader(copies.into_iter().map(|c| {
+            let (base, uv) = (declares(&c, "base_color"), declares(&c, "uv_transform"));
+            (c, base, uv)
+        }).collect());
+    }
+    let Ok(m) = source.clone().try_cast::<BaseMaterial3D>() else { return Copy::Shared(source.clone()) };
+    let mut m = m.duplicate_resource();
+    m.set_flag(Flags::ALBEDO_FROM_VERTEX_COLOR, particle_shader);
+    m.set_flag(Flags::BILLBOARD_KEEP_SCALE, true);
+    match billboard(look) {
+        Some(Billboard::Vertical) => m.set_billboard_mode(BillboardMode::FIXED_Y),
+        Some(Billboard::Facing) => m.set_billboard_mode(BillboardMode::PARTICLES),
+        None => {}
+    }
+    Copy::Standard(m)
+}
+
+/// Each shader's billboard variant by the shader's code and the variant's define, none where the shader does not honour
+/// it; shared by every instance, as `RenderState` shares one shader among materials of one code, so no instance
+/// compiles a variant another already has.
+static VARIANTS: LazyLock<Mutex<HashMap<(String, &'static str), Option<SharedShader>>>> = LazyLock::new(Default::default);
+
+struct SharedShader(Gd<Shader>);
+
+// A Shader's reference count is atomic and every use of one in `VARIANTS` holds its lock, as `RenderState` shares
+// shaders across worker threads under its own.
+unsafe impl Send for SharedShader {}
+
+fn variant(shader: &Gd<Shader>, define: &'static str) -> Option<Gd<Shader>> {
+    let code = shader.get_code().to_string();
+    let mut variants = VARIANTS.lock().unwrap();
+    let found = variants.entry((code, define)).or_insert_with_key(|(code, define)| {
+        let defined = code.replacen("shader_type spatial;\n", &format!("shader_type spatial;\n#define {define}\n"), 1);
+        (defined != *code && honours_billboard(code)).then(|| {
+            let mut v = Shader::new_gd();
+            v.set_code(&defined);
+            SharedShader(v)
+        })
+    });
+    found.as_ref().map(|v| v.0.clone())
+}
+
+/// Whether shader `code` or a file it includes reads a particle billboard define.
+fn honours_billboard(code: &str) -> bool {
+    code.contains("PARTICLE_BILLBOARD")
+        || code.lines().filter_map(|l| l.trim().strip_prefix("#include")?.trim().strip_prefix('"')?.strip_suffix('"')).any(|path| {
+            ResourceLoader::singleton().load(path).and_then(|r| r.try_cast::<ShaderInclude>().ok()).is_some_and(|i| honours_billboard(&i.get_code().to_string()))
+        })
+}
+
+fn declares(m: &Gd<ShaderMaterial>, uniform: &str) -> bool {
+    m.get_shader().is_some_and(|s| s.get_shader_uniform_list().iter_shared().any(|u| u.try_to::<VarDictionary>().ok().and_then(|d| d.get("name")).is_some_and(|n| n.to_string() == uniform)))
+}
+
+/// A shader material takes the record's `_Color` and `_MainTex` tiling and offset as `toon.gd` and `mtoon.gd` set them:
+/// `base_color` linear, `uv_transform` in Unity's UV space.
+fn paint<'a>(copy: &Copy, record: &avatar_core::model::Material, bound: impl Iterator<Item = (&'a str, f32)>) {
+    let mut st = match record.property("_MainTex") {
+        Some(MaterialProperty::Texture(t)) => Some([t.tiling[0], t.tiling[1], t.offset[0], t.offset[1]]),
+        _ => None,
+    };
+    let mut base = match record.property("_Color") {
+        Some(MaterialProperty::Color(c)) => Some(*c),
+        _ => None,
+    };
+    let (mut st_bound, mut base_bound) = (false, false);
+    for (property, value) in bound {
+        let (name, channel) = material_channel(property);
+        let i = channel.unwrap_or(0);
+        match name {
+            "_Color" | "_TintColor" | "_BaseColor" if matches!(record.property(name), Some(MaterialProperty::Color(_))) => {
+                if let Copy::Standard(m) = copy {
+                    let mut m = m.clone();
+                    let c = m.get_albedo();
+                    let mut a = [c.r, c.g, c.b, c.a];
+                    a[i] = value;
+                    m.set_albedo(Color::from_rgba(a[0], a[1], a[2], a[3]));
+                }
+                if let (Some(c), "_Color") = (&mut base, name) {
+                    c[i] = value;
+                    base_bound = true;
+                }
+            }
+            "_MainTex_ST" => {
+                if let Some(st) = &mut st {
+                    st[i] = value;
+                    st_bound = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    let st = st.filter(|_| st_bound);
+    match copy {
+        Copy::Standard(m) => {
+            if let Some([tx, ty, ox, oy]) = st {
+                let mut m = m.clone();
+                m.set_uv1_scale(Vector3::new(tx, ty, 1.0));
+                // The exporter writes Unity's V as 1 - V, which turns Unity's offset o into 1 - tiling - o.
+                m.set_uv1_offset(Vector3::new(ox, 1.0 - ty - oy, 0.0));
+            }
+        }
+        Copy::Shader(passes) => {
+            for (m, has_base, has_uv) in passes {
+                let mut m = m.clone();
+                if let (true, Some([r, g, b, a])) = (*has_base, base.filter(|_| base_bound)) {
+                    let c = Color::from_rgba(r, g, b, a).srgb_to_linear();
+                    m.set_shader_parameter("base_color", &Vector4::new(c.r, c.g, c.b, c.a).to_variant());
+                }
+                if let (true, Some([tx, ty, ox, oy])) = (*has_uv, st) {
+                    m.set_shader_parameter("uv_transform", &Vector4::new(tx, ty, ox, oy).to_variant());
+                }
+            }
+        }
+        Copy::Shared(_) => {}
+    }
+}
+
+fn dress_particles(s: &mut Scene, e: &Evaluator, slots: &[Vec<u32>], records: &[avatar_core::model::Material]) {
+    let out = e.output();
+    for (k, draw) in s.particles.iter_mut().enumerate() {
+        let Some(draw) = draw else { continue };
+        let node = e.particles().node(k) as u32;
+        let authored = s.renderer_of.get(&node).and_then(|r| slots[*r].first().copied());
+        let material = out.slots.iter().find(|(n, slot, _)| *n == node && *slot == 0).map(|x| x.2).or(authored);
+        let swapped = material != draw.material;
+        if swapped {
+            let drawn = material.and_then(|i| {
+                let source = s.materials.get(i as usize)?;
+                let particle_shader = records.get(i as usize).is_some_and(|r| r.shader == ShaderFamily::Particles);
+                Some(draw.copies.entry(i).or_insert_with(|| particle_copy(source, &e.particles().look(k), particle_shader)).material())
+            });
+            draw.instance.set_material_override(drawn.as_ref());
+            draw.material = material;
+        }
+        let values = draw.bound.iter().map(|&i| out.materials[i].2);
+        if !swapped && values.clone().eq(draw.written.iter().copied()) {
+            continue;
+        }
+        draw.written.clear();
+        draw.written.extend(values);
+        let record = material.and_then(|i| records.get(i as usize));
+        let Some((copy, record)) = material.and_then(|i| draw.copies.get(&i)).zip(record) else { continue };
+        paint(copy, record, draw.bound.iter().map(|&i| (out.materials[i].1.as_str(), out.materials[i].2)));
+    }
 }
 
 fn who(other: bool) -> Toucher {
@@ -294,14 +515,23 @@ impl AvatarEvaluator {
     }
 
     /// Binds, after `bind`, each particle system's multimesh, in the model's particle system order: `apply` writes its
-    /// live particles into it, a mesh renderer's as its mesh, the rest as unit quads.
+    /// live particles into it, a mesh renderer's as its mesh, the rest as unit quads, and draws it with the material in
+    /// its renderer's first slot, as a clip swaps it and with the material values clips bind on that renderer.
     #[func]
     fn bind_particles(&mut self, systems: Array<Variant>) {
         let Some(s) = &mut self.scene else {
             godot_error!("avatar: bind the scene before its particle systems");
             return;
         };
-        s.particles = (0..self.evaluator.particles().len()).map(|i| systems.get(i).and_then(|v| v.try_to::<Gd<MultiMeshInstance3D>>().ok())).collect();
+        s.particles = (0..self.evaluator.particles().len())
+            .map(|i| {
+                let instance = systems.get(i).and_then(|v| v.try_to::<Gd<MultiMeshInstance3D>>().ok())?;
+                let node = self.evaluator.particles().node(i) as u32;
+                let bound = self.evaluator.output().materials.iter().enumerate().filter(|(_, x)| x.0 == node).map(|(at, _)| at).collect();
+                Some(ParticleDraw { instance, material: None, bound, written: vec![], copies: HashMap::new() })
+            })
+            .collect();
+        dress_particles(s, &self.evaluator, &self.slots, &self.model.bind().avatar.model.materials);
     }
 
     /// Particle system `system`'s renderer settings: `mode`, `alignment` (Unity's names), `mesh`, the glTF mesh a mesh
@@ -519,7 +749,7 @@ impl AvatarEvaluator {
             }
         }
         for (k, m) in s.particles.iter_mut().enumerate() {
-            let Some(m) = m else { continue };
+            let Some(ParticleDraw { instance: m, .. }) = m else { continue };
             let p = e.particles();
             let shown = renderer(&(p.node(k) as u32)).is_some_and(|r| e.shown(r));
             server.instance_set_visible(m.get_instance(), shown && m.is_visible_in_tree());
@@ -545,6 +775,7 @@ impl AvatarEvaluator {
                 m.set_surface_override_material(*slot as i32, mat);
             }
         }
+        dress_particles(s, e, &self.slots, &self.model.bind().avatar.model.materials);
         for (bend, bending) in out.plugs.iter().zip(&s.plugs) {
             let at = bend.as_ref().map_or(Vector4::ZERO, |b| Vector4::new(b.weight, b.scale, b.span, b.shapes.len() as f32)).to_variant();
             let v = |x: Vec3, w: f32| Vector4::new(x.x, x.y, x.z, w);
