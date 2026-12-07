@@ -2,6 +2,7 @@
 //! systems") lists what each module contributes and what is not simulated.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use glam::{EulerRot, Quat, Vec3, Vec4};
 
@@ -283,7 +284,7 @@ pub struct Particles {
     index: HashMap<usize, usize>,
     /// Each system's renderer's mesh bounds' size, for its pivot as a clip rereads the system.
     bounds: Vec<Vec3>,
-    specs: Vec<Spec>,
+    specs: Vec<Arc<Spec>>,
     driven: Vec<Driven>,
     plan: Plan,
     parent: Vec<Option<usize>>,
@@ -306,7 +307,7 @@ impl Particles {
         let systems = &avatar.model.particle_systems;
         let index: HashMap<usize, usize> = systems.iter().enumerate().map(|(i, p)| (p.node.0 as usize, i)).collect();
         let bounds: Vec<Vec3> = systems.iter().map(|p| mesh_bounds(avatar, p)).collect();
-        let specs: Vec<Spec> = systems.iter().zip(&bounds).map(|(p, b)| Spec::read(p, &index, *b)).collect();
+        let specs: Vec<Arc<Spec>> = systems.iter().zip(&bounds).map(|(p, b)| Arc::new(Spec::read(p, &index, *b))).collect();
         let mut driven: Vec<Driven> = vec![];
         for (value, node, property) in clip_bindings {
             let Some(&system) = index.get(&(*node as usize)) else { continue };
@@ -356,7 +357,7 @@ impl Particles {
             let spec = Spec::read(&d.source, &self.index, self.bounds[d.system]);
             replan |= spec.subs != self.specs[d.system].subs;
             self.particles[d.system].truncate(spec.max);
-            self.specs[d.system] = spec;
+            self.specs[d.system] = Arc::new(spec);
         }
         if replan {
             self.plan = Plan::of(&self.specs);
@@ -512,14 +513,13 @@ impl Particles {
                 }
             }
         }
-        let alive: HashMap<u64, usize> = self.particles.iter().enumerate().flat_map(|(i, ps)| ps.iter().map(move |p| (p.id, i))).collect();
         for k in 0..self.emitters.len() {
             if self.emitters[k].system != s {
                 continue;
             }
             let mut origin = world;
             if let Some((ps, id)) = self.emitters[k].follow {
-                match alive.get(&id).and_then(|_| self.particles[ps].iter().find(|p| p.id == id)) {
+                match self.particles[ps].iter().find(|p| p.id == id) {
                     Some(p) => {
                         let ws = self.worlds[ps];
                         origin.translation = match self.specs[ps].space {
@@ -646,7 +646,7 @@ struct Plan {
 }
 
 impl Plan {
-    fn of(specs: &[Spec]) -> Plan {
+    fn of(specs: &[Arc<Spec>]) -> Plan {
         let mut sub = vec![false; specs.len()];
         for s in specs {
             for e in &s.subs {
