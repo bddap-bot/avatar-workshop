@@ -85,11 +85,17 @@ static func _liltoon(record: Dictionary, textures: Array, u: Dictionary, defines
 
 static func _poiyomi(record: Dictionary, textures: Array, u: Dictionary, defines: Array[String]) -> void:
 	u.alpha_offset = 1.0 if _float(record, "_AlphaForceOpaque", 0.0) == 1.0 else _float(record, "_AlphaMod", 0.0)
+	if _float(record, "_AlphaDithering", 0.0) == 1.0:
+		defines.append("DITHER")
+		u.dither_gradient = _float(record, "_AlphaDitherGradient", 0.1)
+		u.dither_bias = _float(record, "_AlphaDitherBias", 0.0)
 	u.light_floor = _float(record, "_LightingMinLightBrightness", 0.0)
 	u.light_cap = _float(record, "_LightingCap", 1.0) if _float(record, "_LightingCapEnabled", 1.0) == 1.0 else 1e4
 	u.monochrome = _float(record, "_LightingMonochromatic", 0.0)
 	u.monochrome_weights = Vector3(0.299, 0.587, 0.114)
+	_color_adjust(record, textures, u, defines)
 	_matcap(record, textures, u, defines)
+	_rims(record, textures, u, defines)
 	var mode := int(_float(record, "_LightingMode", POIYOMI_FLAT))
 	match mode:
 		POIYOMI_FLAT:
@@ -109,6 +115,26 @@ static func _poiyomi(record: Dictionary, textures: Array, u: Dictionary, defines
 			u.shadow_receive = 1.0
 
 
+## Poiyomi's colour adjustment (README.md, "lilToon and Poiyomi").
+static func _color_adjust(record: Dictionary, textures: Array, u: Dictionary, defines: Array[String]) -> void:
+	if _float(record, "_MainColorAdjustToggle", 0.0) != 1.0:
+		return
+	defines.append("COLOR_ADJUST")
+	if _float(record, "_MainHueShiftToggle", 0.0) == 1.0:
+		defines.append("HUE_SHIFT")
+		u.hue_shift = _float(record, "_MainHueShift", 0.0)
+		u.hue_shift_speed = _float(record, "_MainHueShiftSpeed", 0.0)
+		u.hue_space = _float(record, "_MainHueShiftColorSpace", 0.0)
+		if _float(record, "_MainHueShiftSelectOrShift", 1.0) == 0.0:
+			defines.append("HUE_SET")
+		if _float(record, "_MainHueShiftReplace", 1.0) == 0.0:
+			defines.append("HUE_OFFSET")
+	u.gamma = _float(record, "_MainGamma", 1.0)
+	u.saturation = _float(record, "_Saturation", 0.0)
+	u.brightness = _float(record, "_MainBrightness", 0.0)
+	_bind(record, textures, u, "_MainColorAdjustTexture", "adjust_mask")
+
+
 ## Poiyomi's first matcap, mixed into the base colour before lighting: its texture, colour, intensity, border, base
 ## colour share, mask and its replace, multiply, add, screen, mixed and emission shares, in its normal or top-pinch UV
 ## mode (the nearest of the two for the rest).
@@ -118,11 +144,7 @@ static func _matcap(record: Dictionary, textures: Array, u: Dictionary, defines:
 	defines.append("MATCAP")
 	if _float(record, "_MatcapUVMode", 1.0) == 1.0:
 		defines.append("MATCAP_TOP_PINCH")
-	var tex: Variant = RenderState.texture(record, "_Matcap")
-	if tex != null:
-		u.matcap_st = tex.st
-		if _texture(textures, tex.texture) != null:
-			u.matcap_texture = _texture(textures, tex.texture)
+	_bind(record, textures, u, "_Matcap", "matcap_texture", "matcap_st")
 	var c: Color = _color(record, "_MatcapColor", Color.WHITE)
 	var intensity := _float(record, "_MatcapIntensity", 1.0)
 	u.matcap_color = Vector4(c.r * intensity, c.g * intensity, c.b * intensity, c.a)
@@ -131,14 +153,67 @@ static func _matcap(record: Dictionary, textures: Array, u: Dictionary, defines:
 	u.matcap_blend = Vector4(_float(record, "_MatcapReplace", 1.0), _float(record, "_MatcapMultiply", 0.0), _float(record, "_MatcapAdd", 0.0), _float(record, "_MatcapMixed", 0.0))
 	u.matcap_screen = _float(record, "_MatcapScreen", 0.0)
 	u.matcap_emission = _float(record, "_MatcapEmissionStrength", 0.0)
-	var mask: Variant = RenderState.texture(record, "_MatcapMask")
-	if mask != null and _texture(textures, mask.texture) != null:
-		u.matcap_mask = _texture(textures, mask.texture)
-		u.matcap_mask_st = mask.st
-		var channel := Vector4.ZERO
-		channel[clampi(int(_float(record, "_MatcapMaskChannel", 0.0)), 0, 3)] = 1.0
-		u.matcap_mask_channel = channel
+	if _bind(record, textures, u, "_MatcapMask", "matcap_mask"):
+		u.matcap_mask_channel = _channel(record, "_MatcapMaskChannel")
 	u.matcap_mask_invert = _float(record, "_MatcapMaskInvert", 0.0)
+
+
+## Poiyomi's two rim lights in its own style (README.md, "lilToon and Poiyomi"), each its own define, RIM0 and RIM1.
+static func _rims(record: Dictionary, textures: Array, u: Dictionary, defines: Array[String]) -> void:
+	var floats := {"power": PackedFloat32Array([1, 1]), "width": PackedFloat32Array([0.8, 0.8]), "sharpness": PackedFloat32Array([0.25, 0.25]), "blend": PackedFloat32Array([1, 1]), "base_mix": PackedFloat32Array([0, 0]), "brightness": PackedFloat32Array([1, 1]), "emission": PackedFloat32Array([0, 0]), "bias": PackedFloat32Array([0, 0])}
+	var ints := {"invert": PackedInt32Array([0, 0]), "mode": PackedInt32Array([0, 0]), "mask_invert": PackedInt32Array([0, 0])}
+	var vectors := {"color": PackedVector4Array([Vector4.ONE, Vector4.ONE]), "texture_st": PackedVector4Array([Vector4(1, 1, 0, 0), Vector4(1, 1, 0, 0)]), "mask_st": PackedVector4Array([Vector4(1, 1, 0, 0), Vector4(1, 1, 0, 0)]), "mask_channel": PackedVector4Array([Vector4(1, 0, 0, 0), Vector4(1, 0, 0, 0)])}
+	var any := false
+	for i in 2:
+		var p := "_Rim" if i == 0 else "_Rim2"
+		if _float(record, "_EnableRimLighting" if i == 0 else "_EnableRim2Lighting", 0.0) != 1.0 or _float(record, p + "Style", 0.0) != 0.0:
+			continue
+		any = true
+		defines.append("RIM%d" % i)
+		for k in ["power", "width", "sharpness", "brightness"]:
+			floats[k][i] = _float(record, p + k.capitalize(), floats[k][i])
+		floats.blend[i] = _float(record, p + "BlendStrength", 1.0)
+		floats.base_mix[i] = _float(record, p + "BaseColorMix", 0.0)
+		floats.emission[i] = _float(record, p + "Strength", 0.0)
+		floats.bias[i] = _float(record, p + "BiasIntensity", 0.0)
+		ints.invert[i] = int(_float(record, p + "LightingInvert", 0.0) != 0.0)
+		ints.mask_invert[i] = int(_float(record, p + "MaskInvert", 0.0) != 0.0)
+		ints.mode[i] = int(_float(record, "_RimPoiBlendMode" if i == 0 else "_RimPoi2BlendMode", 0.0))
+		var c: Color = _color(record, p + "LightColor", Color.WHITE)
+		vectors.color[i] = Vector4(c.r, c.g, c.b, c.a)
+		var rim := {}
+		if _bind(record, textures, rim, p + "Tex", "texture"):
+			u["rim%d_texture" % i] = rim.texture
+			vectors.texture_st[i] = rim.texture_st
+		if _bind(record, textures, rim, p + "Mask", "mask"):
+			u["rim%d_mask" % i] = rim.mask
+			vectors.mask_st[i] = rim.mask_st
+		vectors.mask_channel[i] = _channel(record, p + "MaskChannel")
+	if not any:
+		return
+	for table: Dictionary in [floats, ints, vectors]:
+		for k: String in table:
+			u["rim_" + k] = table[k]
+
+
+## Binds `property`'s texture, if the model holds it, to `uniform`, and its tiling and offset to `st`.
+static func _bind(record: Dictionary, textures: Array, u: Dictionary, property: String, uniform: String, st := "") -> bool:
+	var tex: Variant = RenderState.texture(record, property)
+	if tex == null or _texture(textures, tex.texture) == null:
+		return false
+	u[uniform] = _texture(textures, tex.texture)
+	u[st if st != "" else uniform + "_st"] = tex.st
+	return true
+
+
+## The channel `name` picks, red unless it names one.
+static func _channel(record: Dictionary, name: String) -> Vector4:
+	var out := Vector4(1, 0, 0, 0)
+	var i := _float(record, name, 0.0)
+	if i in [1.0, 2.0, 3.0]:
+		out = Vector4.ZERO
+		out[int(i)] = 1.0
+	return out
 
 
 ## lilToon's shadows, which Poiyomi's Multilayer Math saves under the same names, each missing property at its own

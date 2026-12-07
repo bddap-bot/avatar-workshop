@@ -1657,7 +1657,9 @@ namespace AvatarWorkshop.Reference
             camera.backgroundColor = new Color(0.5f, 0.5f, 0.5f, 1);
             camera.enabled = false;
             const int w = 384, h = 640;
-            target = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 };
+            var msaa = Mathf.Max(1, QualitySettings.antiAliasing);
+            target = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32) { antiAliasing = msaa };
+            camera.allowMSAA = msaa > 1;
             camera.targetTexture = target;
             camera.aspect = w / (float)h;
             var light = new GameObject("AWLight").AddComponent<Light>();
@@ -1674,6 +1676,7 @@ namespace AvatarWorkshop.Reference
                 ["rotation_euler"] = new[] { 0f, 180f, 0f },
                 ["fov_vertical"] = fov,
                 ["width"] = w, ["height"] = h,
+                ["msaa"] = msaa,
                 ["background"] = new[] { 0.5f, 0.5f, 0.5f },
                 ["ambient"] = new[] { 0.35f, 0.35f, 0.35f },
                 ["light_euler"] = new[] { 40f, 160f, 0f },

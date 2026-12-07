@@ -333,11 +333,19 @@ shadow colour by that colour's alpha, border and blur, with its border colour ac
 monochrome and unlit shares apply. Poiyomi lights by its lighting mode: Flat by the light colour alone, Multilayer
 Math with lilToon's shadows under the same property names, Realistic as Lambert, and every other mode as one shadow
 band in its shadow tint (ShadeMap's first shade colour), the nearest toon form; its light cap, minimum brightness,
-monochrome and alpha offset apply, and its first matcap mixes into the base colour before lighting, by replace,
+monochrome and alpha offset apply, and its alpha dithering lowers alpha by an 8x8 Bayer threshold over screen pixels,
+counted up from the bottom as Unity counts them, less its bias, times its gradient and alpha's distance from one. Its colour
+adjustment turns the base colour's hue (in OKLab, HSV or a mix; shifting or selecting it, replacing by the
+adjustment mask's red or offsetting by it, turning at its speed), then applies its gamma, saturation and brightness,
+each by its channel of that mask. Its first matcap mixes into the base colour before lighting, by replace,
 multiply, add, screen and mixed shares, colour, intensity, border, base colour share and mask, in its normal or
-top-pinch UV mode. Godot adds the scene's ambient light outside that clamp and unshadowed, and clamps each light
-on its own, so several lights or strong ambient light read brighter than either shader draws them. Outlines, normal maps, lilToon's matcaps and rim lights,
-Poiyomi's rim lights, second matcap and matcap normals, decals, hue shift and dissolve are not drawn. Malformed values
+top-pinch UV mode, and then each of its two rim lights in Poiyomi's own style, by how far the view turns from the
+surface (inverted, raised to its power, cut by its width and sharpness, scaled by its mask and bias), in its colour,
+texture, base colour share and brightness, added, replacing, multiplying, mixed or screened at its blend alpha,
+with its emission. Godot adds the scene's ambient light outside that clamp and unshadowed, and clamps each light
+on its own, so several lights or strong ambient light read brighter than either shader draws them. Outlines, normal maps, lilToon's matcaps, rim lights and hue shift,
+Poiyomi's rim lights in other styles and their hue shifts, shadow masks and alpha, its second matcap, matcap normals,
+PBR and clear coat layers, decals and dissolve are not drawn. Malformed values
 fall back to the shaders' defaults.
 
 UniVRM blends in linear light, as stock Godot's renderers do. An engine patched to store the square root of linear
@@ -383,8 +391,9 @@ on constructed materials and textures.
 optional features, linear colours and malformed input, `godot4 --headless --path . --script tests/toon.gd` the
 lilToon and Poiyomi materials, and `godot4 --headless --path . --script tests/render_state.gd`
 the render state other material records draw with. `godot4 --headless --path . --script tests/skin_bindings.gd` checks skin bindings
-(below). `tests/particle_billboard.sh` renders particle quads under the lilToon and MToon particle billboard variants
-with Vulkan (`VK_ICD_FILENAMES` naming lavapipe draws them on any host; without a `DISPLAY` it starts a private Xvfb).
+(below). `tests/render.sh particle_billboard.gd` renders particle quads under the lilToon and MToon particle billboard
+variants and `tests/render.sh toon_render.gd` Poiyomi's colour adjustment, alpha dithering and rim lights, with Vulkan
+(`VK_ICD_FILENAMES` naming lavapipe draws them on any host; without a `DISPLAY` it starts a private Xvfb).
 No asset downloads are needed.
 
 ## Reference harness
@@ -451,7 +460,7 @@ each muscle sample with the core's sampling of the same clip alone.
 | `moved.tsv` | the poses the SDK's dynamics left on what its constraints and contacts read from PhysBones: each transform at or under a PhysBone bone that is a constraint's source, world-up object or target's parent, or a contact sender or receiver, taken at `constrained.tsv`'s stage as a `root` row in `poses.tsv`'s layout, each written when it changes. A recording fails if one is gone, or a frame has no constrained poses |
 | `clocks.tsv` | each layer's current state's normalized time as its animator holds it, every frame from the one the graph is created on, one column per `<playable>:<layer>`, with `>` and the next state's during a transition; a recording fails if a layer holds no state time on a frame, and the replay fails if a frame has no row |
 | `grabs.tsv` | empty but for the fixture, which after the built-in steps has its tail, antenna and left ear grabbed through the SDK's own grab call (a ray at the bone, as its editor grab helper casts), the held point moved and let go, the tail once posed; each row is `frame, event, bone, x,y,z`, the event `grab` (at the point the SDK grabbed), `miss`, `hold` (the held point that frame), `release` or `pose` |
-| `render/`, `renders.tsv`, `camera.json` | a render at the end of every swept step from a fixed camera and light, and of each control's `base` step, which comes before the control's first swept step and holds what its sweep holds with the swept parameters at rest |
+| `render/`, `renders.tsv`, `camera.json` | a render at the end of every swept step from a fixed camera and light, multisampled as the project's active quality level samples (`camera.json`'s `msaa`), and of each control's `base` step, which comes before the control's first swept step and holds what its sweep holds with the swept parameters at rest |
 | `menu.tsv` | every menu control: indexed path, name path (control names joined by `/`), type, parameter |
 | `time.tsv` | the time of the emulator's playable graph after each frame's evaluation, every frame from the one the graph is created on, so the first evaluation's delta shows; a recording fails if the graph is gone on a frame |
 | `avatar.glb`, `census.json`, `export.txt` | the exporter's model and census of the build this recording runs, written as the last step of its build preprocess, with the build tools' generated names and ids (and, as the emulator skips the SDK's material locking, unlocked shaders); `cargo run --release --example census -- avatar.glb census.json` in `avatar-core/` checks one; `export.txt` lists what the model does not represent |
@@ -852,7 +861,8 @@ swept step's to `compare-steps.tsv` in `RUNTIME`. Where `RUNTIME/id` holds the r
 
 `replay/render.sh RECORDING OUT` is that runtime for an export: it plays `RECORDING`'s script on `RECORDING/avatar.glb`
 through `AvatarScene` and the core's `Replay` (`AvatarEvaluator.replay`, above) and, at each frame `renders.tsv` names,
-draws it from `camera.json`'s camera and light into `OUT/render/`, under the same names, then draws it again with each
+draws it from `camera.json`'s camera and light, with its `msaa` samples per pixel (a recording without them is refused), into `OUT/render/`, under the same names,
+then draws it again without multisampling, with each
 glTF material unlit in a colour naming its index (red and green the index, blue 200; cut-out and blended materials keep
 their texture's holes) into `OUT/id/render/`, with the model's material records in `OUT/id/materials.json`. The camera
 and light stand where the harness set them, from the avatar root's pose on the recording's first frame; the avatar root

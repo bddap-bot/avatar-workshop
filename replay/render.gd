@@ -13,6 +13,10 @@ const MToon = preload("res://addons/avatar_workshop/mtoon.gd")
 ## Where a blended surface's own alpha reaches this, its slot names the pixel.
 const BLENDED_CUTOFF := 0.5
 
+## The colour pass draws with the harness's sample count; the id pass without, as a mix of two slots' colours names
+## neither.
+const MSAA := {1: Viewport.MSAA_DISABLED, 2: Viewport.MSAA_2X, 4: Viewport.MSAA_4X, 8: Viewport.MSAA_8X}
+
 
 func _init() -> void:
 	_run.call_deferred(Array(OS.get_cmdline_user_args()))
@@ -49,7 +53,14 @@ func _run(args: Array) -> void:
 		_fail(packed.error)
 		return
 	DirAccess.make_dir_recursive_absolute(out.path_join("render"))
-	if args.size() > 2 and args[2] == "id":
+	var id_pass: bool = args.size() > 2 and args[2] == "id"
+	if not id_pass:
+		var samples: Variant = spec.get("msaa")
+		if not (samples is float and MSAA.has(int(samples)) and samples == int(samples)):
+			_fail("the recording's camera.json records no sample count Godot draws (msaa %s): record it again" % samples)
+			return
+		root.msaa_3d = MSAA[int(samples)]
+	else:
 		if (packed.materials as Array).size() > Draw.SLOTS:
 			_fail("%d materials: the id pass names at most %d" % [(packed.materials as Array).size(), Draw.SLOTS])
 			return

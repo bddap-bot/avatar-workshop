@@ -5,6 +5,8 @@ uniform sampler2D base_texture : source_color, hint_default_white, filter_linear
 uniform vec4 uv_transform = vec4(1.0, 1.0, 0.0, 0.0);
 uniform float alpha_offset = 0.0;
 uniform float alpha_cutoff = 0.5;
+uniform float dither_gradient = 0.1;
+uniform float dither_bias = 0.0;
 uniform vec3 emission = vec3(0.0);
 uniform sampler2D emission_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
 // Godot's UV scale (xy) and offset (zw) of the emission texture.
@@ -32,6 +34,36 @@ uniform float shadow2_border = 0.5;
 uniform float shadow2_blur = 0.1;
 uniform vec3 shadow_edge_color = vec3(0.0);
 uniform float shadow_edge_range = 0.0;
+uniform float hue_shift = 0.0;
+uniform float hue_shift_speed = 0.0;
+// 0: OKLab, 1: HSV, between: a mix of the two.
+uniform float hue_space = 0.0;
+uniform float gamma = 1.0;
+uniform float saturation = 0.0;
+uniform float brightness = 0.0;
+uniform sampler2D adjust_mask : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform vec4 adjust_mask_st = vec4(1.0, 1.0, 0.0, 0.0);
+uniform int rim_invert[2];
+uniform float rim_power[2];
+uniform float rim_width[2];
+uniform float rim_sharpness[2];
+// 0 add, 1 replace, 2 multiply, 3 mixed, 4 screen.
+uniform int rim_mode[2];
+uniform float rim_blend[2];
+uniform float rim_base_mix[2];
+uniform float rim_brightness[2];
+uniform float rim_emission[2];
+uniform vec4 rim_color[2];
+uniform vec4 rim_texture_st[2];
+uniform vec4 rim_mask_st[2];
+uniform vec4 rim_mask_channel[2];
+uniform int rim_mask_invert[2];
+// How far the mask's alpha scales the view term.
+uniform float rim_bias[2];
+uniform sampler2D rim0_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D rim1_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D rim0_mask : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D rim1_mask : hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform sampler2D matcap_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform vec4 matcap_st = vec4(1.0, 1.0, 0.0, 0.0);
 uniform vec4 matcap_color = vec4(1.0);
@@ -63,9 +95,99 @@ vec2 unity_space(vec2 uv, vec4 st) {
 	return vec2(s.x, 1.0 - s.y);
 }
 
+#ifdef DITHER
+const float BAYER[64] = float[](
+	0.015625, 0.765625, 0.203125, 0.953125, 0.0625, 0.8125, 0.25, 1.0,
+	0.515625, 0.265625, 0.703125, 0.453125, 0.5625, 0.3125, 0.75, 0.5,
+	0.140625, 0.890625, 0.078125, 0.828125, 0.1875, 0.9375, 0.125, 0.875,
+	0.640625, 0.390625, 0.578125, 0.328125, 0.6875, 0.4375, 0.625, 0.375,
+	0.046875, 0.796875, 0.234375, 0.984375, 0.03125, 0.78125, 0.21875, 0.96875,
+	0.546875, 0.296875, 0.734375, 0.484375, 0.53125, 0.28125, 0.71875, 0.46875,
+	0.171875, 0.921875, 0.109375, 0.859375, 0.15625, 0.90625, 0.09375, 0.84375,
+	0.671875, 0.421875, 0.609375, 0.359375, 0.65625, 0.40625, 0.59375, 0.34375);
+#endif
+
+#ifdef HUE_SHIFT
+// HUE_SET sets the hue to the shift instead of turning it.
+vec3 hue_shifted(vec3 c, float shift) {
+	vec3 lms = pow(max(mat3(vec3(0.4122214708, 0.2119034982, 0.0883024619), vec3(0.5363325363, 0.6806995451, 0.2817188376), vec3(0.0514459929, 0.1073969566, 0.6299787005)) * c, vec3(0.0)), vec3(1.0 / 3.0));
+	vec3 lab = mat3(vec3(0.2104542553, 1.9779984951, 0.0259040371), vec3(0.7936177850, -2.4285922050, 0.7827717662), vec3(-0.0040720468, 0.4505937099, -0.8086757660)) * lms;
+#ifdef HUE_SET
+	lab.yz = vec2(length(lab.yz), 0.0);
+	float select = 0.0;
+#else
+	float select = 1.0;
+#endif
+	float s = sin(shift * TAU);
+	float co = cos(shift * TAU);
+	lab.yz = vec2(co * lab.y - s * lab.z, s * lab.y + co * lab.z);
+	lms = mat3(vec3(1.0), vec3(0.3963377774, -0.1055613458, -0.0894841775), vec3(0.2158037573, -0.0638541728, -1.2914855480)) * lab;
+	vec3 from_oklab = mat3(vec3(4.0767416621, -1.2684380046, -0.0041960863), vec3(-3.3077115913, 2.6097574011, -0.7034186147), vec3(0.2309699292, -0.3413193965, 1.7076147010)) * (lms * lms * lms);
+	vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+	vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+	vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+	float d = q.x - min(q.w, q.y);
+	vec3 hsv = vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)) * select + shift, d / (q.x + 1e-10), q.x);
+	vec3 rgb = hsv.z * mix(vec3(1.0), clamp(abs(fract(hsv.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0), hsv.y);
+	return mix(from_oklab, rgb, clamp(hue_space, 0.0, 1.0));
+}
+#endif
+
+#if defined(RIM0) || defined(RIM1)
+void rim(int i, vec4 tex, vec4 mask, float facing, inout vec3 base, inout vec3 glow) {
+	float m = dot(mask, rim_mask_channel[i]);
+	m = rim_mask_invert[i] != 0 ? 1.0 - m : m;
+	float v = pow(rim_invert[i] != 0 ? 1.0 - facing : facing, rim_power[i]) * mix(1.0, mask.a, rim_bias[i]);
+	float width = mix(-0.05, 1.0, rim_width[i]);
+	vec4 color = tex * rim_color[i];
+	// Poiyomi weighs the rim by its colour's alpha twice, once through the tinted texture.
+	float r = (1.0 - smoothstep(min(rim_sharpness[i], width), width, v)) * rim_color[i].a * color.a * m;
+	vec3 c = color.rgb * mix(vec3(1.0), base, rim_base_mix[i]) * rim_brightness[i];
+	float a = r * rim_blend[i];
+	switch (rim_mode[i]) {
+		case 0:
+			base += c * a;
+			break;
+		case 1:
+			base = mix(base, c, a);
+			break;
+		case 2:
+			base = mix(base, base * c, a);
+			break;
+		case 3:
+			base = mix(base, base + base * c, a);
+			break;
+		case 4:
+			base = mix(base, 1.0 - (1.0 - base) * (1.0 - c), a);
+			break;
+	}
+	glow += c * r * rim_emission[i];
+}
+#endif
+
 void fragment() {
 	vec4 base = base_color * texture(base_texture, unity_space(UV, uv_transform));
+#ifdef COLOR_ADJUST
+	vec4 adjust = texture(adjust_mask, unity_space(UV, adjust_mask_st));
+#ifdef HUE_SHIFT
+	// Unity's _Time.x is seconds over 20.
+	float turn = hue_shift + hue_shift_speed * TIME / 20.0;
+#ifdef HUE_OFFSET
+	base.rgb = hue_shifted(base.rgb, fract(turn - (1.0 - adjust.r)));
+#else
+	base.rgb = mix(base.rgb, hue_shifted(base.rgb, turn), adjust.r);
+#endif
+#endif
+	base.rgb = mix(base.rgb, pow(abs(base.rgb), vec3(gamma)), adjust.a);
+	base.rgb = mix(base.rgb, vec3(dot(base.rgb, vec3(0.3, 0.59, 0.11))), -saturation * adjust.b);
+	base.rgb = clamp(mix(base.rgb, base.rgb * (brightness + 1.0), adjust.g), 0.0, 1.0);
+#endif
 	base.a = clamp(base.a + alpha_offset, 0.0, 1.0);
+#ifdef DITHER
+	// Unity counts screen pixels up from the bottom.
+	ivec2 cell = ivec2(int(FRAGCOORD.x), int(VIEWPORT_SIZE.y - FRAGCOORD.y)) % 8;
+	base.a = clamp(base.a - (BAYER[cell.y * 8 + cell.x] - dither_bias) * (1.0 - base.a) * dither_gradient, 0.0, 1.0);
+#endif
 	EMISSION = emission * texture(emission_texture, UV * emission_uv.xy + emission_uv.zw).rgb;
 #ifdef MATCAP
 	vec2 st;
@@ -90,6 +212,12 @@ void fragment() {
 	base.rgb = mix(base.rgb, 1.0 - (1.0 - base.rgb) * (1.0 - matcap.rgb), matcap_screen * share);
 	base.rgb = mix(base.rgb, base.rgb + base.rgb * matcap.rgb, matcap_blend.w * share);
 	EMISSION += matcap.rgb * matcap_emission * share;
+#endif
+#ifdef RIM0
+	rim(0, texture(rim0_texture, unity_space(UV, rim_texture_st[0])), texture(rim0_mask, unity_space(UV, rim_mask_st[0])), abs(dot(VIEW, NORMAL)), base.rgb, EMISSION);
+#endif
+#ifdef RIM1
+	rim(1, texture(rim1_texture, unity_space(UV, rim_texture_st[1])), texture(rim1_mask, unity_space(UV, rim_mask_st[1])), abs(dot(VIEW, NORMAL)), base.rgb, EMISSION);
 #endif
 	ALBEDO = base.rgb;
 #ifdef SHADOW

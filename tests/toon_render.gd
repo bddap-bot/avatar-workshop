@@ -1,0 +1,128 @@
+extends SceneTree
+
+## Draws a quad facing the camera under Poiyomi Flat materials from `toon.gd`, one white light at its cap and no ambient
+## light, and checks the drawn colours against Poiyomi's colour adjustment, alpha dithering and rim light worked here.
+
+const Toon = preload("res://addons/avatar_workshop/toon.gd")
+const BAYER := [
+	0.015625, 0.765625, 0.203125, 0.953125, 0.0625, 0.8125, 0.25, 1.0,
+	0.515625, 0.265625, 0.703125, 0.453125, 0.5625, 0.3125, 0.75, 0.5,
+	0.140625, 0.890625, 0.078125, 0.828125, 0.1875, 0.9375, 0.125, 0.875,
+	0.640625, 0.390625, 0.578125, 0.328125, 0.6875, 0.4375, 0.625, 0.375,
+	0.046875, 0.796875, 0.234375, 0.984375, 0.03125, 0.78125, 0.21875, 0.96875,
+	0.546875, 0.296875, 0.734375, 0.484375, 0.53125, 0.28125, 0.71875, 0.46875,
+	0.171875, 0.921875, 0.109375, 0.859375, 0.15625, 0.90625, 0.09375, 0.84375,
+	0.671875, 0.421875, 0.609375, 0.359375, 0.65625, 0.40625, 0.59375, 0.34375]
+const SIZE := 64
+var failures := 0
+
+
+func check(ok: bool, label: String) -> void:
+	if not ok:
+		printerr("FAIL: " + label)
+		failures += 1
+
+
+func f(v: float) -> Dictionary:
+	return {"float": v}
+
+
+func _initialize() -> void:
+	run.call_deferred()
+
+
+## The image `declared` draws on a quad filling the view, with `textures` by index.
+func draw(declared: Dictionary, blended := false, textures: Array = []) -> Image:
+	var record := {"shader": "poiyomi", "declared": declared.merged({"_LightingMode": f(5), "_Color": {"color": [0.8, 0.4, 0.2, 1.0]}})}
+	if blended:
+		record.blend = {"srcColor": "srcAlpha", "dstColor": "oneMinusSrcAlpha", "srcAlpha": "one", "dstAlpha": "one", "colorOp": "add", "alphaOp": "add"}
+	var view := SubViewport.new()
+	view.size = Vector2i(SIZE, SIZE)
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	var env := WorldEnvironment.new()
+	env.environment = Environment.new()
+	env.environment.background_mode = Environment.BG_COLOR
+	env.environment.background_color = Color.BLACK
+	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.environment.ambient_light_color = Color.BLACK
+	env.environment.ambient_light_energy = 0.0
+	view.add_child(env)
+	view.add_child(DirectionalLight3D.new())
+	var camera := Camera3D.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 1.0
+	camera.position.z = 1.0
+	view.add_child(camera)
+	camera.current = true
+	var quad := MeshInstance3D.new()
+	quad.mesh = QuadMesh.new()
+	quad.scale = Vector3.ONE * 2.0
+	quad.material_override = Toon.material(record, textures, null, 0, false)
+	view.add_child(quad)
+	root.add_child(view)
+	for i in 4:
+		await process_frame
+	await RenderingServer.frame_post_draw
+	var image := view.get_texture().get_image()
+	view.free()
+	return image
+
+
+func linear(image: Image, x: int, y: int) -> Color:
+	return image.get_pixel(x, y).srgb_to_linear()
+
+
+func close(a: Color, b: Color) -> bool:
+	return absf(a.r - b.r) < 0.02 and absf(a.g - b.g) < 0.02 and absf(a.b - b.b) < 0.02
+
+
+func adjusted(c: Color, gamma: float, saturation: float, brightness: float) -> Color:
+	var g := Color(pow(c.r, gamma), pow(c.g, gamma), pow(c.b, gamma))
+	var grey := g.r * 0.3 + g.g * 0.59 + g.b * 0.11
+	var s := Color(lerpf(g.r, grey, -saturation), lerpf(g.g, grey, -saturation), lerpf(g.b, grey, -saturation))
+	return Color(clampf(s.r * (1 + brightness), 0, 1), clampf(s.g * (1 + brightness), 0, 1), clampf(s.b * (1 + brightness), 0, 1))
+
+
+func centre(image: Image) -> Color:
+	return linear(image, SIZE / 2, SIZE / 2)
+
+
+func run() -> void:
+	var base := Color(0.8, 0.4, 0.2).srgb_to_linear()
+	check(close(centre(await draw({})), base), "a Flat quad at its cap draws its base colour")
+
+	var adjust := {"_MainColorAdjustToggle": f(1), "_MainGamma": f(1.5), "_Saturation": f(-0.5), "_MainBrightness": f(0.5)}
+	check(close(centre(await draw(adjust)), adjusted(base, 1.5, -0.5, 0.5)), "gamma, then saturation, then brightness")
+	var hue := adjust.merged({"_MainHueShiftToggle": f(1), "_MainHueShiftColorSpace": f(0)})
+	for turn in [0.0, 1.0]:
+		check(close(centre(await draw(hue.merged({"_MainHueShift": f(turn)}))), adjusted(base, 1.5, -0.5, 0.5)), "an OKLab hue turn of %s returns the colour" % turn)
+	# Poiyomi's OKLab turn of a quarter of this base colour, worked from its HLSL.
+	check(close(centre(await draw(hue.merged({"_MainHueShift": f(0.25)}))), Color(0.11799658, 0.22597339, 0.09542875)), "an OKLab hue turn of a quarter")
+	var turned := Color(base)
+	turned.h = fposmod(turned.h + 0.5, 1.0)
+	check(close(centre(await draw(hue.merged({"_MainHueShift": f(0.5), "_MainHueShiftColorSpace": f(1)}, true))), adjusted(turned, 1.5, -0.5, 0.5)), "an HSV hue shift by half a turn")
+	var set := Color(base)
+	set.h = 0.25
+	check(close(centre(await draw(hue.merged({"_MainHueShift": f(0.25), "_MainHueShiftColorSpace": f(1), "_MainHueShiftSelectOrShift": f(0)}, true))), adjusted(set, 1.5, -0.5, 0.5)), "an HSV hue set to a quarter turn")
+
+	var dithered := await draw({"_AlphaMod": f(-0.6), "_AlphaDithering": f(1), "_AlphaDitherGradient": f(1.0), "_AlphaDitherBias": f(0.1)}, true)
+	var worst := 0.0
+	for y in SIZE:
+		for x in SIZE:
+			var alpha := clampf(0.4 - (BAYER[(SIZE - 1 - y) % 8 * 8 + x % 8] - 0.1) * 0.6, 0.0, 1.0)
+			worst = maxf(worst, absf(linear(dithered, x, y).r - base.r * alpha))
+	check(worst < 0.02, "dithering lowers each pixel's alpha by its Bayer threshold less the bias, counted up from the bottom: %f off" % worst)
+
+	var red := {"_EnableRimLighting": f(1), "_RimPoiBlendMode": f(1), "_RimLightColor": {"color": [1.0, 0.0, 0.0, 1.0]}}
+	check(close(centre(await draw(red.merged({"_RimLightingInvert": f(1)}))), Color.RED) and close(centre(await draw(red)), base), "an inverted rim light replaces a surface facing the view, an upright one leaves it")
+	var image := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+	image.fill(Color(0.25, 0.5, 0.75, 1.0))
+	var masked := await draw(red.merged({"_RimLightingInvert": f(1), "_RimMask": {"texture": {"texture": 0, "tiling": [1, 1], "offset": [0, 0]}}, "_RimMaskChannel": f(2), "_RimMaskInvert": f(1)}), false, [ImageTexture.create_from_image(image)])
+	check(close(centre(masked), base.lerp(Color.RED, 0.25)), "its mask's blue, inverted, scales it")
+	var grey := Color(0.5, 0.5, 0.5).srgb_to_linear().r
+	var multiplied := await draw({"_EnableRim2Lighting": f(1), "_Rim2LightingInvert": f(1), "_RimPoi2BlendMode": f(2), "_Rim2BlendStrength": f(0.5), "_Rim2BaseColorMix": f(1), "_Rim2Brightness": f(2), "_Rim2Strength": f(0.5), "_Rim2LightColor": {"color": [0.5, 0.5, 0.5, 1.0]}})
+	var c := Color(base.r * grey * 2, base.g * grey * 2, base.b * grey * 2)
+	var mixed := base.lerp(Color(base.r * c.r, base.g * c.g, base.b * c.b), 0.5)
+	check(close(centre(multiplied), Color(mixed.r + c.r * 0.5, mixed.g + c.g * 0.5, mixed.b + c.b * 0.5)), "the second rim light multiplies by its base-tinted colour at its blend alpha and glows by its emission")
+	print("toon_render: %s" % ("ok" if failures == 0 else "FAILED"))
+	quit(0 if failures == 0 else 1)
