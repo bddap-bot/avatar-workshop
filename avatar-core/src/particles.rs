@@ -7,7 +7,7 @@ use glam::{EulerRot, Quat, Vec3, Vec4};
 
 use crate::model::{AnimationCurve, Gradient, GradientMode, ParticleSystem, Serialized};
 use crate::physbones::Transform;
-use crate::Avatar;
+use crate::{lerp, Avatar};
 
 const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 
@@ -862,10 +862,6 @@ fn in_space(v: Vec3, given: Space, sim: Space, world: &Transform) -> Vec3 {
         (Space::Local, Space::World) => world.rotation * v,
         _ => v,
     }
-}
-
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
 }
 
 fn unit_random(seed: u32) -> f32 {

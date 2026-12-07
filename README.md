@@ -211,12 +211,12 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
   `parameters`, `saved`, `states`, `physbone_bones`, `parent` (a top node, -1, is the core's avatar root) and `materials` (the animated material properties, which a
   host's material renderer applies) read the last frame. A node or PhysBone index out of range is refused
   with an error.
-
-- `AvatarScene.instance` draws each material that bends a plug (`sps_materials()`) with `sps.gdshaderinc`, whose
-  vertex shader looks each vertex up in the plug's bake by its id and bends it by the frame's table: an MToon record
-  through `mtoon.gd`, any other through `sps.gd`'s shader in place of the material Godot's glTF importer made (its
-  colour, metallic, roughness, normal, occlusion and emission textures and factors, UV scale and offset, vertex colour,
-  alpha blend or scissor, culling and unshaded mode). The table's size is `AvatarEvaluator.sps_samples()`.
+- `AvatarAudioLink` computes the AudioLink texture ([below](#audiolink)): `step(delta, samples)` takes the seconds since
+  the last frame and a `PackedVector2Array` of the newest left and right samples at 48 kHz, oldest first, and returns
+  the texture's `WIDTH` × `HEIGHT` texels row by row; `Image.create_from_data(WIDTH, HEIGHT, false, Image.FORMAT_RF,
+  texels.to_byte_array())` makes them an image. A `WorkerThreadPool` task may step it while nothing else calls the
+  instance. `AvatarModel.audio_link(material)` gives a material's Poiyomi AudioLink terms as a dictionary of `Terms`'
+  fields (bands by name, numbers as floats), or null.
 
 Run `godot4 --headless --path . --script tests/core.gd` after `avatar-godot/install.sh`.
 
@@ -343,6 +343,32 @@ each lilToon and Poiyomi material that mixes by alpha, then
 blend premultiplied, with the alpha and per-channel colour scale of a least-squares line fitting the linear mix over
 stored values 0-1, exact for black layers. The fit takes the material's unlit colour, so it is closest where the
 light leaves a colour about as bright as its albedo.
+
+## AudioLink
+
+`avatar_core::audio_link::AudioLink` computes the texture a VRChat world publishes as `_AudioTexture`, for the passes it
+ports as [AudioLink](https://github.com/llealloo/audiolink)'s own shader computes them at its controller's defaults, so
+every runtime's materials read the same texels. Step it once per rendered frame with the frame's seconds and the newest
+left and right samples at 48 kHz, oldest first: the newest 4092 count, and fewer are preceded by silence. A mono source
+passes its channel as both, and a source at another rate resamples first. Its 128 × 32 texture holds, in its one
+channel, what AudioLink's red channel holds for the four bands with their history at 90 Hz (a frame longer than a
+column fills the columns it skips between the two newest values, as AudioLink does), the spectrum, the 24 kHz waveform,
+the VU, the autogain and the 16 filtered values per band. The colour chord, chronotensity, time and string passes are
+left at 0. A step costs about 70 µs on one desktop core (`cargo run --release --example audio_link_cost`).
+
+`audio_link::poiyomi::terms(material)` reads what a Poiyomi 9.2 material with AudioLink enabled does with it: its
+anim toggle at rest (AudioLink acts only while it is non-zero) and the property name animation sets it through, which
+a locked shader renames; its smoothing per band; its first emission's add, multiply and centre-out terms; and each
+matcap slot's alpha, emission and intensity adds. Terms that change nothing at any band level are left out. Each value
+is read as the material's shader reads it from the [material record](docs/model.md): its declared value, else that of
+its locked shader's renamed property, else its saved value, else Poiyomi's default. `level`, `Terms::levels` and
+`Terms::emission_strength` evaluate Poiyomi's arithmetic over a texture on the CPU, the reference each runtime's
+shader is checked against.
+
+`cargo test --test audio_link` checks the bands against values an out-of-tree numpy port of AudioLink's passes gave
+for the same synthetic stereo signal, a 300 Hz tone filling the low mids alone, silence, short and non-finite input,
+the history's roll, the filtered values' time constant, the VU and autogain, and the terms and Poiyomi's arithmetic
+on constructed materials and textures.
 
 ## Tests
 
@@ -836,7 +862,8 @@ Original code is available under either [MIT](LICENSE-MIT) or
 [Apache-2.0](LICENSE-APACHE), at your option. Third-party code, if added later,
 retains its original license notices. The MToon shader follows three-vrm's MToon 1.0 shader and
 its v0 conversion, under the retained [MIT notice](addons/avatar_workshop/LICENSE-three-vrm), and its screen outline
-UniVRM's MToon shaders, under [theirs](addons/avatar_workshop/LICENSE-UniVRM).
+UniVRM's MToon shaders, under [theirs](addons/avatar_workshop/LICENSE-UniVRM). `avatar_core::audio_link` ports
+AudioLink's passes, under [its MIT notice](addons/avatar_workshop/LICENSE-AudioLink).
 
 ## Skin bindings
 

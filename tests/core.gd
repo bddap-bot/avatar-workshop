@@ -139,6 +139,7 @@ func _init() -> void:
 	skinned_transform()
 	authored_weights()
 	plugs()
+	audio_link()
 	print("core: %s (%d checks)" % ["ok" if failures == 0 else "FAILED", checks])
 	quit(0 if failures == 0 else 1)
 
@@ -301,3 +302,37 @@ func ordered(mesh: MeshInstance3D, model: AvatarModel, node: int) -> bool:
 		if vertices[v].distance_to(Vector3(bin.decode_float(at), bin.decode_float(at + 4), bin.decode_float(at + 8))) > 1e-5:
 			return false
 	return true
+
+
+func step_audio_link(link: AvatarAudioLink, samples: PackedVector2Array, into: Array) -> void:
+	into.append(link.step(1.0 / 90.0, samples))
+
+
+## AvatarAudioLink steps the core's analysis from a worker, and a material's AudioLink terms reach GDScript.
+func audio_link() -> void:
+	var link := AvatarAudioLink.new()
+	var silent := link.step(1.0 / 90.0, PackedVector2Array())
+	check(silent.size() == AvatarAudioLink.WIDTH * AvatarAudioLink.HEIGHT and silent.count(0.0) >= silent.size() - 1, "silence steps to a texture of zeros but the history timing")
+	var tone := PackedVector2Array()
+	tone.resize(AvatarAudioLink.SAMPLES + 90 * 534)
+	for i in tone.size():
+		var s := 0.25 * sin(TAU * 300.0 * i / 48000.0)
+		tone[i] = Vector2(s, s)
+	var texels := PackedFloat32Array()
+	for frame in 90:
+		var end := AvatarAudioLink.SAMPLES + int(frame * 48000.0 / 90.0)
+		var out := []
+		var task := WorkerThreadPool.add_task(step_audio_link.bind(link, tone.slice(0, end), out))
+		WorkerThreadPool.wait_for_task_completion(task)
+		texels = out[0]
+	check(texels[AvatarAudioLink.WIDTH] > 0.9 and texels[0] == 0.0 and texels[2 * AvatarAudioLink.WIDTH] == 0.0 and texels[3 * AvatarAudioLink.WIDTH] == 0.0, "a 300 Hz tone fills the low mids alone: %s" % [[texels[0], texels[128], texels[256], texels[384]]])
+	var image := Image.create_from_data(AvatarAudioLink.WIDTH, AvatarAudioLink.HEIGHT, false, Image.FORMAT_RF, texels.to_byte_array())
+	check(image.get_pixel(0, 1).r == texels[AvatarAudioLink.WIDTH], "the texels make an image of FORMAT_RF row by row")
+
+	var model: Variant = read("synthetic.glb")
+	check(model is AvatarModel and (model as AvatarModel).audio_link(0) == null and (model as AvatarModel).audio_link(99) == null, "a material without AudioLink, or none, has no terms")
+	var on := '"_Cutoff":{"float":0.5},"_EnableAudioLink":{"float":1.0},"_EmissionAL0Enabled":{"float":1.0},"_EmissionAL0StrengthMod":{"vector":[0.0,2.0,0.0,0.0]}'
+	model = synthetic_with('"_Cutoff":{"float":0.5}', on)
+	if model is AvatarModel:
+		var terms: Variant = (model as AvatarModel).audio_link(0)
+		check(terms is Dictionary and terms.anim_toggle == 1.0 and terms.emission.add.range == [0.0, 2.0] and terms.emission.add.band == "bass" and terms.emission.multiply == null and terms.matcaps == [null, null, null, null], "a material's terms read: %s" % [terms])

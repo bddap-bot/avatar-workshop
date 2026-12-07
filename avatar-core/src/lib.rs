@@ -1,4 +1,5 @@
 pub mod animator;
+pub mod audio_link;
 pub mod constraints;
 pub mod contacts;
 pub mod curve;
@@ -15,6 +16,10 @@ pub mod vrm;
 
 pub use glb::{read, write, Avatar, Error, MAX_JSON_BYTES};
 pub use model::AwAvatar;
+
+pub(crate) fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
 
 /// Whether `node` and each of its ancestors are active.
 pub(crate) fn active_in_hierarchy(active: &[bool], parent: &[Option<usize>], node: usize) -> bool {

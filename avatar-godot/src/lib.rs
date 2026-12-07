@@ -1,8 +1,10 @@
 //! The evaluation core for Godot: `AvatarModel` reads a model file or a VRM, `AvatarEvaluator` runs its frames and
-//! applies their output to the scene Godot's glTF importer built from `AvatarModel.glb()`.
+//! applies their output to the scene Godot's glTF importer built from `AvatarModel.glb()`, and `AvatarAudioLink`
+//! computes the AudioLink texture its materials read.
 
 use std::collections::HashMap;
 
+use avatar_core::audio_link::{self, AudioLink};
 use avatar_core::evaluate::{Evaluator, Input};
 use avatar_core::particles::{Alignment, Look, RenderMode};
 use glam::{Quat, Vec3};
@@ -11,7 +13,7 @@ use avatar_core::replay::Replay;
 use avatar_core::sps::{Socket, SAMPLES};
 use avatar_core::Avatar;
 use godot::classes::image::Format;
-use godot::classes::{Image, ImageTexture, Material, MeshInstance3D, MultiMeshInstance3D, Node3D, RenderingServer, ShaderMaterial, Skeleton3D};
+use godot::classes::{Image, ImageTexture, Json, Material, MeshInstance3D, MultiMeshInstance3D, Node3D, RenderingServer, ShaderMaterial, Skeleton3D};
 use godot::prelude::*;
 
 struct AvatarCore;
@@ -56,6 +58,40 @@ impl AvatarModel {
     #[func]
     fn model(&self) -> GString {
         GString::from(serde_json::to_string(&self.avatar.model).expect("a model serializes").as_str())
+    }
+
+    /// Material `material`'s Poiyomi AudioLink terms as a dictionary of `avatar_core::audio_link::poiyomi::Terms`'
+    /// fields, an absent term null; null for a material without them or out of range.
+    #[func]
+    fn audio_link(&self, material: i32) -> Variant {
+        let terms = usize::try_from(material).ok().and_then(|m| self.avatar.model.materials.get(m)).and_then(audio_link::poiyomi::terms);
+        terms.map_or(Variant::nil(), |t| Json::parse_string(serde_json::to_string(&t).expect("terms serialize").as_str()))
+    }
+}
+
+#[derive(GodotClass)]
+#[class(init, base = RefCounted)]
+pub struct AvatarAudioLink {
+    link: AudioLink,
+}
+
+#[godot_api]
+impl AvatarAudioLink {
+    #[constant]
+    const WIDTH: i32 = audio_link::WIDTH as i32;
+    #[constant]
+    const HEIGHT: i32 = audio_link::HEIGHT as i32;
+    #[constant]
+    const SAMPLES: i32 = audio_link::SAMPLES as i32;
+
+    /// Steps `delta` seconds after the last step, hearing `samples` as `avatar_core::audio_link::AudioLink::step`
+    /// does, and returns the texture's `WIDTH` × `HEIGHT` texels row by row.
+    #[func]
+    fn step(&mut self, delta: f32, samples: PackedVector2Array) -> PackedFloat32Array {
+        let heard = samples.as_slice();
+        let heard: Vec<[f32; 2]> = heard[heard.len().saturating_sub(audio_link::SAMPLES)..].iter().map(|s| [s.x, s.y]).collect();
+        self.link.step(delta, &heard);
+        PackedFloat32Array::from(self.link.texture().as_slice())
     }
 }
 
