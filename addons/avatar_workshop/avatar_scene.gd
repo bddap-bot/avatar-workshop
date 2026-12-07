@@ -54,7 +54,7 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 			mesh.set_blend_shape_value(k, float(weights[k]))
 	for n in root.find_children("*", "", true, false):
 		n.owner = root
-	var images := state.get_images()
+	var images := _unity_textures(state)
 	var particle_meshes := {}
 	var gltf_meshes_built := state.get_meshes()
 	for ps: Dictionary in json.get("particleSystems", []):
@@ -138,6 +138,62 @@ static func _particles(packed: Dictionary, evaluator: AvatarEvaluator, root: Nod
 		drawn.owner = root
 		out.append(drawn)
 	return out
+
+
+## `state`'s images, each decoded again from its buffer view with mipmaps, which Godot's runtime glTF import leaves
+## out, and a greyscale one widened to RGB, which Godot would sample as linear rather than sRGB; the document's
+## `BaseMaterial3D`s take the new textures and `state` drops the old. Reads no texture back from the renderer, so a
+## worker may call it while the main thread waits.
+static func _unity_textures(state: GLTFState) -> Array[Texture2D]:
+	var images := state.get_images()
+	var json: Array = state.json.get("images", []) if state.json.get("images") is Array else []
+	var views: Array = state.json.get("bufferViews", []) if state.json.get("bufferViews") is Array else []
+	var buffers := state.get_buffers()
+	var swapped := {}
+	var out: Array[Texture2D] = []
+	for i in images.size():
+		var image := _decoded(json[i], views, buffers) if images[i] != null and i < json.size() else null
+		if image == null:
+			out.append(images[i])
+			continue
+		if image.get_format() == Image.FORMAT_L8:
+			image.convert(Image.FORMAT_RGB8)
+		elif image.get_format() == Image.FORMAT_LA8:
+			image.convert(Image.FORMAT_RGBA8)
+		image.generate_mipmaps()
+		var made := ImageTexture.create_from_image(image)
+		made.resource_name = images[i].resource_name
+		swapped[images[i]] = made
+		out.append(made)
+	for m in state.get_materials():
+		if m is BaseMaterial3D:
+			for p in BaseMaterial3D.TEXTURE_MAX:
+				if swapped.has(m.get_texture(p)):
+					m.set_texture(p, swapped[m.get_texture(p)])
+	state.set_images(out)
+	return out
+
+
+## The PNG or JPEG image a glTF `image` holds in a buffer view, or null.
+static func _decoded(image: Variant, views: Array, buffers: Array[PackedByteArray]) -> Image:
+	var v: Variant = image.get("bufferView") if image is Dictionary else null
+	if not (v is float or v is int) or int(v) < 0 or int(v) >= views.size() or not views[int(v)] is Dictionary:
+		return null
+	var view: Dictionary = views[int(v)]
+	var numbers := [view.get("buffer", 0), view.get("byteOffset", 0), view.get("byteLength", 0)]
+	if not numbers.all(func(n: Variant) -> bool: return n is float or n is int) or int(numbers[0]) < 0 or int(numbers[0]) >= buffers.size():
+		return null
+	var bytes := buffers[int(numbers[0])].slice(int(numbers[1]), int(numbers[1]) + int(numbers[2]))
+	var out := Image.new()
+	var err: Error
+	match str(image.get("mimeType", "")):
+		"image/png":
+			err = out.load_png_from_buffer(bytes)
+		"image/jpeg":
+			err = out.load_jpg_from_buffer(bytes)
+		_:
+			return null
+	return out if err == OK and not out.is_empty() else null
 
 
 static func _name_all(n: Node, root: Node, named: Dictionary) -> void:

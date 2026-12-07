@@ -135,6 +135,7 @@ func run() -> void:
 		root.free()
 	replay()
 	skinned_transform()
+	texture_formats()
 	authored_weights()
 	plugs()
 	audio_link()
@@ -234,6 +235,71 @@ func synthetic_with(old: String, new: String, file := "synthetic.glb", more := {
 	var model: Variant = AvatarModel.read(edited)
 	check(model is AvatarModel, "the synthetic fixture with %s reads: %s" % [new, model])
 	return model
+
+
+## Every packed texture has mipmaps, and a greyscale one is widened to RGB with its values kept, which Godot then
+## reads as sRGB: the synthetic fixture with its first image a grey PNG and its second a grey one with alpha.
+func texture_formats() -> void:
+	var glb := FileAccess.get_file_as_bytes(FIXTURES + "synthetic.glb")
+	var json_size := glb.decode_u32(12)
+	var gltf: Dictionary = JSON.parse_string(glb.slice(20, 20 + json_size).get_string_from_utf8())
+	var bin := glb.slice(28 + json_size)
+	var grey := Image.create(4, 4, false, Image.FORMAT_L8)
+	grey.fill(Color8(64, 64, 64))
+	var png := grey.save_png_to_buffer()
+	gltf.bufferViews.append({"buffer": 0, "byteOffset": bin.size(), "byteLength": png.size()})
+	bin.append_array(png)
+	while bin.size() % 4 != 0:
+		bin.append(0)
+	gltf.buffers[0].byteLength = bin.size()
+	gltf.images[0] = {"bufferView": gltf.bufferViews.size() - 1, "mimeType": "image/png"}
+	var clear := Image.create(4, 4, false, Image.FORMAT_LA8)
+	clear.fill(Color8(64, 64, 64, 128))
+	png = clear.save_png_to_buffer()
+	gltf.bufferViews.append({"buffer": 0, "byteOffset": bin.size(), "byteLength": png.size()})
+	bin.append_array(png)
+	while bin.size() % 4 != 0:
+		bin.append(0)
+	gltf.buffers[0].byteLength = bin.size()
+	gltf.images[1] = {"bufferView": gltf.bufferViews.size() - 1, "mimeType": "image/png"}
+	# JSON parses every number as a float; the model's integers must be written back without a fraction.
+	var whole := RegEx.create_from_string("(?<=[\\[:,])(-?\\d+)\\.0(?=[,\\]}])")
+	var text := whole.sub(JSON.stringify(gltf), "$1", true).to_utf8_buffer()
+	while text.size() % 4 != 0:
+		text.append(0x20)
+	var out := PackedByteArray()
+	out.resize(12)
+	out.encode_u32(0, 0x46546C67)
+	out.encode_u32(4, 2)
+	for chunk: Array in [[text, 0x4E4F534A], [bin, 0x004E4942]]:
+		var header := PackedByteArray()
+		header.resize(8)
+		header.encode_u32(0, (chunk[0] as PackedByteArray).size())
+		header.encode_u32(4, chunk[1])
+		out.append_array(header)
+		out.append_array(chunk[0])
+	out.encode_u32(8, out.size())
+	var model: Variant = AvatarModel.read(out)
+	check(model is AvatarModel, "the fixture with a grey image reads: %s" % model)
+	if not model is AvatarModel:
+		return
+	var state := GLTFState.new()
+	var packed := AvatarScene.pack(model, state)
+	check(state.get_images().all(func(t: Texture2D) -> bool: return t.get_image().has_mipmaps()) and (packed.textures as Array).all(func(t: Texture2D) -> bool: return t == null or state.get_images().has(t)), "the document holds the mipmapped images the packed textures name")
+	var images: Array = (packed.textures as Array).filter(func(t: Variant) -> bool: return t != null).map(func(t: Texture2D) -> Image: return t.get_image())
+	check(not images.is_empty() and images.all(func(i: Image) -> bool: return i.has_mipmaps() and not i.get_format() in [Image.FORMAT_L8, Image.FORMAT_LA8]), "every packed texture has mipmaps and none is greyscale")
+	var widened: Image = state.get_images()[1].get_image()
+	check(widened.get_format() == Image.FORMAT_RGBA8 and widened.get_pixel(1, 1).is_equal_approx(Color8(64, 64, 64, 128)), "a grey image with alpha is RGBA with its grey and alpha kept")
+	var index: int = (gltf.textures as Array).map(func(t: Dictionary) -> bool: return int(t.source) == 0).find(true)
+	var first: Texture2D = packed.textures[index] if index >= 0 else null
+	check(first != null and first.get_image().get_format() == Image.FORMAT_RGB8 and first.get_image().get_pixel(1, 1).is_equal_approx(Color8(64, 64, 64)), "the grey image is RGB with its grey kept")
+	var used := []
+	for m: Material in packed.materials:
+		if m is BaseMaterial3D:
+			for p in BaseMaterial3D.TEXTURE_MAX:
+				if m.get_texture(p) != null:
+					used.append(m.get_texture(p))
+	check(not used.is_empty() and used.all(func(t: Texture2D) -> bool: return (packed.textures as Array).has(t)), "the glTF materials draw with the packed textures")
 
 
 ## glTF ignores a skinned mesh node's own transform: turning it changes nothing `apply` writes to the mesh.

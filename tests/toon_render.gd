@@ -1,7 +1,8 @@
 extends SceneTree
 
 ## Draws a quad facing the camera under Poiyomi Flat materials from `toon.gd`, one white light at its cap and no ambient
-## light, and checks the drawn colours against Poiyomi's colour adjustment, alpha dithering and rim light worked here.
+## light, and checks the drawn colours against Poiyomi's colour adjustment, alpha dithering, rim light and outline
+## worked here.
 
 const Toon = preload("res://addons/avatar_workshop/toon.gd")
 const BAYER := [
@@ -31,8 +32,8 @@ func _initialize() -> void:
 	run.call_deferred()
 
 
-## The image `declared` draws on a quad filling the view, with `textures` by index.
-func draw(declared: Dictionary, blended := false, textures: Array = []) -> Image:
+## The image `declared` draws on a quad filling the view, or on `mesh`, with `textures` by index.
+func draw(declared: Dictionary, blended := false, textures: Array = [], mesh: Mesh = null, light := Basis()) -> Image:
 	var record := {"shader": "poiyomi", "declared": declared.merged({"_LightingMode": f(5), "_Color": {"color": [0.8, 0.4, 0.2, 1.0]}})}
 	if blended:
 		record.blend = {"srcColor": "srcAlpha", "dstColor": "oneMinusSrcAlpha", "srcAlpha": "one", "dstAlpha": "one", "colorOp": "add", "alphaOp": "add"}
@@ -47,7 +48,9 @@ func draw(declared: Dictionary, blended := false, textures: Array = []) -> Image
 	env.environment.ambient_light_color = Color.BLACK
 	env.environment.ambient_light_energy = 0.0
 	view.add_child(env)
-	view.add_child(DirectionalLight3D.new())
+	var sun := DirectionalLight3D.new()
+	sun.basis = light
+	view.add_child(sun)
 	var camera := Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = 1.0
@@ -55,8 +58,10 @@ func draw(declared: Dictionary, blended := false, textures: Array = []) -> Image
 	view.add_child(camera)
 	camera.current = true
 	var quad := MeshInstance3D.new()
-	quad.mesh = QuadMesh.new()
-	quad.scale = Vector3.ONE * 2.0
+	quad.mesh = mesh
+	if mesh == null:
+		quad.mesh = QuadMesh.new()
+		quad.scale = Vector3.ONE * 2.0
 	quad.material_override = Toon.material(record, textures, null, 0, false)
 	view.add_child(quad)
 	root.add_child(view)
@@ -124,5 +129,16 @@ func run() -> void:
 	var c := Color(base.r * grey * 2, base.g * grey * 2, base.b * grey * 2)
 	var mixed := base.lerp(Color(base.r * c.r, base.g * c.g, base.b * c.b), 0.5)
 	check(close(centre(multiplied), Color(mixed.r + c.r * 0.5, mixed.g + c.g * 0.5, mixed.b + c.b * 0.5)), "the second rim light multiplies by its base-tinted colour at its blend alpha and glows by its emission")
+
+	var ball := SphereMesh.new()
+	ball.radius = 0.25
+	ball.height = 0.5
+	var outlined := await draw({"_EnableOutlines": f(1), "_LineWidth": f(5), "_OutlineFixedSize": f(0), "_OutlineTintMix": f(1), "_LineColor": {"color": [0.5, 0.5, 0.5, 1.0]}}, false, [], ball)
+	var line := Color(base.r * grey, base.g * grey, base.b * grey)
+	# One pixel is 1/64 m: the ball's edge lies 16 pixels from the centre, its 5 cm outline's 19.2.
+	check(close(centre(outlined), base) and close(linear(outlined, SIZE / 2 + 18, SIZE / 2), line) and close(linear(outlined, SIZE / 2, SIZE / 2 - 19), line) and close(linear(outlined, SIZE / 2 + 21, SIZE / 2), Color.BLACK), "the outline rings the surface its width out, in the base colour times the line colour")
+	# The light shines toward -X: the ring's right side faces it and the ball's front faces across it.
+	var side := await draw({"_LightingMode": f(6), "_EnableOutlines": f(1), "_LineWidth": f(5), "_OutlineFixedSize": f(0), "_OutlineTintMix": f(1), "_LineColor": {"color": [0.5, 0.5, 0.5, 1.0]}}, false, [], ball, Basis(Vector3.UP, PI / 2))
+	check(close(linear(side, SIZE / 2 + 18, SIZE / 2), line) and close(linear(side, SIZE / 2 - 18, SIZE / 2), Color.BLACK) and close(linear(side, SIZE / 2 - 8, SIZE / 2), Color.BLACK), "a Realistic outline is lit by its back faces' own normals, dark on the side facing away")
 	print("toon_render: %s" % ("ok" if failures == 0 else "FAILED"))
 	quit(0 if failures == 0 else 1)

@@ -69,7 +69,47 @@ static func material(record: Variant, textures: Array, fallback: Material, prior
 	var out := RenderState.shader_material(INCLUDES, modes, defines, u)
 	if not pair.is_empty():
 		out.render_priority = priority
+	if str(record.shader) == "poiyomi":
+		out.next_pass = _outline(record, textures, u, defines, modes)
+		if out.next_pass != null:
+			out.next_pass.render_priority = out.render_priority + (0 if pair.is_empty() else 1)
 	return out
+
+
+## Poiyomi's outline pass in its basic mode, or null (README.md, "lilToon and Poiyomi").
+static func _outline(record: Dictionary, textures: Array, base: Dictionary, defines: Array[String], modes: Array[String]) -> ShaderMaterial:
+	var width := _float(record, "_LineWidth", 1.0)
+	if _float(record, "_EnableOutlines", 0.0) != 1.0 or width <= 0.0 or _float(record, "_OutlineExpansionMode", 1.0) != 1.0:
+		return null
+	var u := base.duplicate()
+	var d: Array[String] = ["OUTLINE"]
+	for x in defines:
+		if not x in ["MATCAP", "MATCAP_TOP_PINCH", "RIM0", "RIM1"]:
+			d.append(x)
+	if _float(record, "_OutlineSpace", 0.0) == 1.0:
+		d.append("OUTLINE_WORLD")
+	u.outline_width = width / 100.0
+	u.emission = Vector3.ZERO
+	if _float(record, "_OutlineFixedSize", 1.0) == 1.0:
+		u.outline_fixed_share = _float(record, "_OutlineFixWidth", 0.5)
+		u.outline_max_distance = _float(record, "_OutlinesMaxDistance", 1.0)
+	if _bind(record, textures, u, "_OutlineMask", "outline_mask"):
+		u.outline_mask_channel = _channel(record, "_OutlineMaskChannel")
+	var c: Color = _color(record, "_LineColor", Color.WHITE)
+	u.outline_color = Vector3(c.r, c.g, c.b)
+	u.outline_tint_mix = _float(record, "_OutlineTintMix", 0.0)
+	u.shadow_strength = _float(record, "_ShadowStrength", 1.0) * _float(record, "_OutlineShadowStrength", 0.0)
+	var cull := int(_float(record, "_OutlineCull", 1.0))
+	var m: Array[String] = ["cull_disabled" if cull == 0 else "cull_back" if cull == 2 else "cull_front"]
+	for x in modes.slice(1):
+		if x != "depth_draw_always":
+			m.append(x)
+	# An opaque outline stays in the opaque pass, depth written whatever it records, so it draws before transparents.
+	if "BLEND" in defines and _float(record, "_OutlineZWrite", 1.0) == 1.0:
+		m.append("depth_draw_always")
+	if _float(record, "_OutlineLit", 1.0) != 1.0:
+		m.append("unshaded")
+	return RenderState.shader_material(INCLUDES, m, d, u)
 
 
 static func _liltoon(record: Dictionary, textures: Array, u: Dictionary, defines: Array[String]) -> void:

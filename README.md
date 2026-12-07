@@ -191,7 +191,8 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
   importer, or the reason it refuses as a string. `glb()` is the glTF binary the model's indices name and
   `model()` the `AW_avatar` extension as JSON. Both are safe off the main thread.
 - `AvatarScene.pack(model)` (`addons/avatar_workshop/avatar_scene.gd`) builds the model's scene once with Godot's
-  glTF importer and packs it with what binds an evaluator to it, or returns `{error}`; `AvatarScene.instance(packed)`
+  glTF importer, each texture an image buffer view holds given mipmaps and a greyscale one widened to RGB so Godot
+  reads it as sRGB, and packs it with what binds an evaluator to it, or returns `{error}`; `AvatarScene.instance(packed)`
   instantiates it with its own evaluator, `{root, evaluator}`, for each avatar wearing the model. It draws each
   lilToon and Poiyomi record with `toon.gd` (below) and every other record that is not MToon with its glTF fallback,
   each in the record's render state (`render_state.gd`): opaque, cut out at the shader's cutoff, or blended as its pass blends colour (or, where the exporter could not read the
@@ -343,7 +344,14 @@ top-pinch UV mode, and then each of its two rim lights in Poiyomi's own style, b
 surface (inverted, raised to its power, cut by its width and sharpness, scaled by its mask and bias), in its colour,
 texture, base colour share and brightness, added, replacing, multiplying, mixed or screened at its blend alpha,
 with its emission. Godot adds the scene's ambient light outside that clamp and unshadowed, and clamps each light
-on its own, so several lights or strong ambient light read brighter than either shader draws them. Outlines, normal maps, lilToon's matcaps, rim lights and hue shift,
+on its own, so several lights or strong ambient light read brighter than either shader draws them. Poiyomi's outline in its
+basic mode is the record's next pass: the surface pushed out along its normals by the line width in centimetres (in the
+mesh's space, or the world's when the record picks world space), scaled by the outline mask's channel and its fixed-size
+term (its share of the camera distance up to its maximum), culled as the record's outline sets, blended as the base
+and, when blended, depth-written as its outline sets, in the line colour tinted by the colour-adjusted base colour by
+its tint share, its back faces lit by their own normals as the base is lit, or unshaded, without matcaps, rim lights or
+emission. Its other modes, lilToon's outlines,
+normal maps, lilToon's matcaps, rim lights and hue shift,
 Poiyomi's rim lights in other styles and their hue shifts, shadow masks and alpha, its second matcap, matcap normals,
 PBR and clear coat layers, decals and dissolve are not drawn. Malformed values
 fall back to the shaders' defaults.

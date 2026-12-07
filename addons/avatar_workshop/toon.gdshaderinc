@@ -77,9 +77,22 @@ uniform sampler2D matcap_mask : hint_default_white, filter_linear_mipmap, repeat
 uniform vec4 matcap_mask_channel = vec4(1.0, 0.0, 0.0, 0.0);
 uniform vec4 matcap_mask_st = vec4(1.0, 1.0, 0.0, 0.0);
 uniform float matcap_mask_invert = 0.0;
+uniform float outline_width = 0.0;
+uniform float outline_fixed_share = 0.0;
+uniform float outline_max_distance = 1.0;
+uniform sampler2D outline_mask : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform vec4 outline_mask_st = vec4(1.0, 1.0, 0.0, 0.0);
+uniform vec4 outline_mask_channel = vec4(1.0, 0.0, 0.0, 0.0);
+uniform vec3 outline_color = vec3(1.0);
+uniform float outline_tint_mix = 0.0;
 
 varying vec3 shade;
 varying vec3 shade2;
+
+vec2 unity_space(vec2 uv, vec4 st) {
+	vec2 s = vec2(uv.x, 1.0 - uv.y) * st.xy + st.zw;
+	return vec2(s.x, 1.0 - s.y);
+}
 
 void vertex() {
 #if defined(PARTICLE_BILLBOARD) || defined(PARTICLE_BILLBOARD_Y)
@@ -88,11 +101,15 @@ void vertex() {
 #ifdef SPS
 	sps_bend(VERTEX_ID, MODEL_MATRIX, VERTEX, NORMAL, TANGENT);
 #endif
-}
-
-vec2 unity_space(vec2 uv, vec4 st) {
-	vec2 s = vec2(uv.x, 1.0 - uv.y) * st.xy + st.zw;
-	return vec2(s.x, 1.0 - s.y);
+#ifdef OUTLINE
+	float width = outline_width * dot(textureLod(outline_mask, unity_space(UV, outline_mask_st), 0.0), outline_mask_channel);
+	width *= mix(1.0, clamp(distance((MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz, CAMERA_POSITION_WORLD), 0.0, outline_max_distance), outline_fixed_share);
+#ifdef OUTLINE_WORLD
+	VERTEX += NORMAL * width / length(mat3(MODEL_MATRIX) * NORMAL);
+#else
+	VERTEX += NORMAL * width;
+#endif
+#endif
 }
 
 #ifdef DITHER
@@ -183,6 +200,11 @@ void fragment() {
 	base.rgb = clamp(mix(base.rgb, base.rgb * (brightness + 1.0), adjust.g), 0.0, 1.0);
 #endif
 	base.a = clamp(base.a + alpha_offset, 0.0, 1.0);
+#ifdef OUTLINE
+	base.rgb = mix(vec3(1.0), base.rgb, outline_tint_mix) * outline_color;
+	// Godot turns a back face's normal toward the view; Unity lights the outline's back faces by their own normals.
+	NORMAL = FRONT_FACING ? NORMAL : -NORMAL;
+#endif
 #ifdef DITHER
 	// Unity counts screen pixels up from the bottom.
 	ivec2 cell = ivec2(int(FRAGCOORD.x), int(VIEWPORT_SIZE.y - FRAGCOORD.y)) % 8;

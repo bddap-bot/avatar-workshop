@@ -34,7 +34,7 @@ func code(m: ShaderMaterial) -> String:
 
 
 func near(a: Variant, b: Variant) -> bool:
-	return a is Vector4 and b is Vector4 and a.is_equal_approx(b) or a is Vector3 and b is Vector3 and a.is_equal_approx(b) or (a is float and b is float and is_equal_approx(a, b))
+	return a is Vector4 and b is Vector4 and a.is_equal_approx(b) or a is Vector2 and b is Vector2 and a.is_equal_approx(b) or a is Vector3 and b is Vector3 and a.is_equal_approx(b) or (a is float and b is float and is_equal_approx(a, b))
 
 
 func _init() -> void:
@@ -100,6 +100,23 @@ func _init() -> void:
 	check(rims.get_shader_parameter("rim1_texture") == textures[0] and near(rims.get_shader_parameter("rim_texture_st")[1], Vector4(1, 2, 0, 0)) and rims.get_shader_parameter("rim0_texture") == null and near(rims.get_shader_parameter("rim_mask_channel")[1], Vector4(1, 0, 0, 0)), "the second's texture with its tiling; a channel past alpha reads red")
 	var other := code(Toon.material({"shader": "poiyomi", "declared": {"_EnableRimLighting": f(1), "_RimStyle": f(1)}}, textures, null, 0, false))
 	check(not other.contains("#define RIM0") and not other.contains("#define RIM1"), "a rim light in another style is not drawn")
+
+	var lined := Toon.material({"shader": "poiyomi", "renderQueue": 3000, "blend": mix(), "declared": {"_EnableOutlines": f(1), "_LineWidth": f(0.05), "_LineColor": c(0.5, 0.5, 0.5), "_OutlineTintMix": f(1), "_OutlineMask": tex(1), "_OutlineMaskChannel": f(2), "_OutlineFixWidth": f(0.25), "_OutlinesMaxDistance": f(2), "_MatcapEnable": f(1), "_EnableRimLighting": f(1)}}, textures, null, 4, false)
+	var outline := lined.next_pass as ShaderMaterial
+	if outline == null:
+		check(false, "Poiyomi's outline is the next pass")
+		outline = ShaderMaterial.new()
+	check(outline != null and code(outline).contains("#define OUTLINE") and code(outline).contains("cull_front") and code(outline).contains("depth_draw_always") and code(outline).contains("blend_mix") and outline.render_priority == 5, "Poiyomi's outline is the next pass: front faces culled, depth written, blended as the base right after it")
+	check(near(outline.get_shader_parameter("outline_width"), 0.0005) and near(outline.get_shader_parameter("outline_color"), Vector3(half, half, half)) and near(outline.get_shader_parameter("outline_tint_mix"), 1.0), "its width in metres, linear line colour and tint share")
+	check(outline.get_shader_parameter("outline_mask") == textures[1] and near(outline.get_shader_parameter("outline_mask_channel"), Vector4(0, 0, 1, 0)) and near(outline.get_shader_parameter("outline_fixed_share"), 0.25) and near(outline.get_shader_parameter("outline_max_distance"), 2.0), "its mask channel and fixed-size share and distance")
+	check(not code(outline).contains("MATCAP") and not code(outline).contains("RIM0") and code(lined).contains("MATCAP") and near(outline.get_shader_parameter("emission"), Vector3.ZERO), "the outline draws without the base's matcap, rim light or emission")
+	var unlined := Toon.material({"shader": "poiyomi", "declared": {"_EnableOutlines": f(1), "_LineWidth": f(0.1), "_OutlineLit": f(0), "_OutlineCull": f(0), "_OutlineZWrite": f(0), "_OutlineSpace": f(1), "_OutlineFixedSize": f(0)}}, textures, null, 0, false).next_pass as ShaderMaterial
+	check(unlined.render_priority == 0 and code(unlined).contains("cull_disabled") and not code(unlined).contains("depth_draw") and code(unlined).contains("#define OUTLINE_WORLD") and code(unlined).contains("unshaded") and unlined.get_shader_parameter("outline_fixed_share") == null, "an opaque record's outline, unculled, unshaded, in the opaque pass whatever its depth writes, in world space, at a fixed width")
+	var bare := Toon.material({"shader": "poiyomi", "blend": mix(), "declared": {"_EnableOutlines": f(1), "_OutlineZWrite": f(0)}}, textures, null, 2, false).next_pass as ShaderMaterial
+	check(code(bare).contains("blend_mix") and not code(bare).contains("depth_draw") and not code(bare).contains("unshaded"), "a blended record's outline without depth writes, lit")
+	var shaded_line := Toon.material({"shader": "poiyomi", "declared": {"_LightingMode": f(4), "_ShadowStrength": f(0.8), "_EnableOutlines": f(1), "_OutlineShadowStrength": f(0.5), "_OutlineCull": f(2)}}, textures, null, 0, false).next_pass as ShaderMaterial
+	check(shaded_line != null and near(shaded_line.get_shader_parameter("shadow_strength"), 0.4) and code(shaded_line).contains("cull_back"), "the outline's shadow strength scales the base's, and it culls back faces when the record says so")
+	check(Toon.material({"shader": "poiyomi", "declared": {"_EnableOutlines": f(1), "_LineWidth": f(0)}}, textures, null, 0, false).next_pass == null and Toon.material({"shader": "poiyomi", "declared": {"_EnableOutlines": f(0)}}, textures, null, 0, false).next_pass == null and Toon.material({"shader": "poiyomi", "declared": {"_EnableOutlines": f(1), "_OutlineExpansionMode": f(2)}}, textures, null, 0, false).next_pass == null and Toon.material({"shader": "liltoon", "declared": {"_EnableOutlines": f(1)}}, textures, null, 0, false).next_pass == null, "no outline at zero width, when off, in another mode, or on lilToon")
 
 	var cut := Toon.material({"shader": "poiyomi", "declared": {"_Mode": f(1), "_Cutoff": f(0.35)}}, textures, null, 0, false)
 	check(code(cut).contains("#define CUTOUT") and near(cut.get_shader_parameter("alpha_cutoff"), 0.35), "a cut-out record clips at its cutoff")
