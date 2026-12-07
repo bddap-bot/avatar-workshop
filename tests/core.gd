@@ -21,7 +21,11 @@ func read(file: String) -> Variant:
 	return AvatarModel.read(FileAccess.get_file_as_bytes(FIXTURES + file))
 
 
-func _init() -> void:
+func _initialize() -> void:
+	run.call_deferred()
+
+
+func run() -> void:
 	off_the_main_thread()
 	check(AvatarModel.read(PackedByteArray([1, 2, 3])) is String, "a file that is no glTF binary is refused with a reason")
 	var plain := GLTFDocument.new()
@@ -137,6 +141,9 @@ func _init() -> void:
 	particle_materials()
 	particle_standard_material()
 	particle_billboards()
+	for scale in [Vector3.ONE, Vector3(1.5, 1.5, 1.5), Vector3(-1, 1, 1)]:
+		particle_frame(true, scale)
+		particle_frame(false, scale)
 	print("core: %s (%d checks)" % ["ok" if failures == 0 else "FAILED", checks])
 	quit(0 if failures == 0 else 1)
 
@@ -333,6 +340,55 @@ func particle_drawn(property: String, frames: int, more := {}) -> MultiMeshInsta
 		out.get_parent().remove_child(out)
 	(opened.root as Node).free()
 	return out
+
+
+## Each particle's place in the world as drawn: the multimesh's world transform on its buffer's origin.
+func drawn_points(d: MultiMeshInstance3D) -> PackedVector3Array:
+	var b := RenderingServer.multimesh_get_buffer(d.multimesh.get_rid())
+	var out := PackedVector3Array()
+	for i in d.multimesh.visible_instance_count:
+		out.append(d.global_transform * Vector3(b[i * 20 + 3], b[i * 20 + 7], b[i * 20 + 11]))
+	return out
+
+
+## Particles draw where the root a frame is evaluated with, scaled by `scale`, puts their emitter, though the scene's
+## root is elsewhere: the synthetic fixture's emitter, its shape off, births still particles at its node. Moving and
+## turning the root carries local-space particles with the node and leaves world-space ones where they were born.
+func particle_frame(local: bool, scale: Vector3) -> void:
+	var space := "%s space, root scaled %s" % ["local" if local else "world", scale]
+	var model: Variant = synthetic_with("\"ShapeModule\":{\"struct\":{\"enabled\":{\"bool\":true}", "\"ShapeModule\":{\"struct\":{\"enabled\":{\"bool\":false}", "synthetic.glb", {"\"looping\":{\"bool\":true}": "\"looping\":{\"bool\":true},\"moveWithTransform\":{\"int\":%d}" % (0 if local else 1)})
+	if not model is AvatarModel:
+		return
+	var opened := AvatarScene.instance(AvatarScene.pack(model))
+	var ev: AvatarEvaluator = opened.evaluator
+	var host := Node3D.new()
+	host.transform = Transform3D(Basis(Vector3.RIGHT, 0.7), Vector3(-1, 2, 0.5))
+	get_root().add_child(host)
+	var scene: Node3D = opened.root
+	scene.transform = Transform3D(Basis(Vector3.UP, PI), Vector3(0.3, 0, -0.4))
+	host.add_child(scene)
+	var emitter: int = ev.particle_look(0).node
+	var drawn := scene.find_children("particles *", "MultiMeshInstance3D", true, false)
+	check(drawn.size() == 1, "%s: the fixture's one particle system draws" % space)
+	var first := Transform3D((Basis(Vector3.UP, 2.0) * Basis(Vector3.FORWARD, 0.4)).scaled_local(scale), Vector3(3, 0.5, -2))
+	for i in 45:
+		ev.evaluate(1.0 / 60.0, first, [])
+	ev.apply()
+	var before := drawn_points(drawn[0]) if drawn.size() == 1 else PackedVector3Array()
+	var at := first * ev.space(emitter).origin
+	check(not before.is_empty() and Array(before).all(func(p: Vector3) -> bool: return p.distance_to(at) < 1e-4), "%s: %d particles draw at their emitter, %s: %s" % [space, before.size(), at, before.slice(0, 3)])
+	var second := Transform3D(Basis(Vector3.RIGHT, 1.1).scaled_local(scale), Vector3(-4, 1, 6))
+	ev.evaluate(1.0 / 60.0, second, [])
+	ev.apply()
+	var after := drawn_points(drawn[0]) if drawn.size() == 1 else PackedVector3Array()
+	var moved := second * ev.space(emitter).origin
+	var stayed := Array(after).filter(func(p: Vector3) -> bool: return p.distance_to(at) < 1e-4).size()
+	var carried := Array(after).filter(func(p: Vector3) -> bool: return p.distance_to(moved) < 1e-4).size()
+	if local:
+		check(not after.is_empty() and carried == after.size(), "%s: a root moved and turned carries every particle with the emitter: %d of %d" % [space, carried, after.size()])
+	else:
+		check(stayed > 0 and stayed + carried == after.size() and stayed >= before.size() - 2, "%s: particles born before the root moved stay where they were born: %d of %d, %d born at its new place" % [space, stayed, before.size(), carried])
+	host.free()
 
 
 ## Under a lilToon or Poiyomi record, a particle system draws its own copy of the material in its renderer's first slot,

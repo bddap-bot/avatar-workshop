@@ -152,7 +152,10 @@ box, circle, edge, donut and rectangle with their shells, radius thickness (as U
 circle's shell evenly, a cone's base from the square root of one less the thickness of its radius out, a donut's tube
 linearly in radius), arc, position, rotation, scale
 and random direction, spherical direction and random position; velocity, force and limit velocity (with drag) over lifetime;
-size, rotation and colour over lifetime. A renderer draws each live particle in the avatar root's space as its
+size, rotation and colour over lifetime. Systems simulate in the world under the whole avatar root, its scale and
+mirror included: hierarchy scaling takes the node's world scale, the root's with it, local scaling the node's own
+scale, shape scaling none; a mirrored root reflects where each emitter sits and, under hierarchy or shape scaling, its
+shape, not the directions particles leave and travel in nor a mesh particle's rotation. A renderer draws each live particle relative to the root's position and rotation as its
 render mode says: billboards facing the camera (stretched ones unstretched), horizontal and vertical billboards, and
 meshes turned as their World, Local or Velocity alignment says (a View-aligned mesh as World; Velocity as
 `Quaternion.LookRotation` of the travel, its X level) and offset by the pivot times the particle's size and the mesh's

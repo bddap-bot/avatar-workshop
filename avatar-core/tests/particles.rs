@@ -127,20 +127,56 @@ fn an_inactive_system_holds_no_particles() {
     assert_eq!(counts(&ev), vec![0]);
 }
 
+/// A root moved, turned, scaled by `scale` and mirrored where `mirrored`.
+fn scaled_root(scale: f32, mirrored: bool) -> Transform {
+    Transform { translation: Vec3::new(1.0, 0.5, -2.0), rotation: Quat::from_rotation_y(0.3) * Quat::from_rotation_x(0.2), scale: Vec3::new(if mirrored { -scale } else { scale }, scale, scale) }
+}
+
+/// Where a drawn particle is in the world: drawn relative to the root's position and rotation alone.
+fn in_world(ev: &Evaluator, p: Vec3) -> Vec3 {
+    ev.root().point(p)
+}
+
+/// Systems simulate under the whole root: still particles are born where the scaled and mirrored root puts their node,
+/// and world-space ones stay there while it moves, turns and rescales.
 #[test]
-fn the_root_scale_is_not_read() {
-    let mut avatar = fixture();
-    avatar.model.particle_systems = vec![system(1, 3.0, 5.0, &[])];
-    let run = |scale: f32| {
+fn particles_simulate_in_the_world_under_a_scaled_and_mirrored_root() {
+    for (scale, mirrored) in [(1.0, false), (1.5, false), (1.5, true)] {
+        let mut avatar = fixture();
+        let mut still = system(10, 3.0, 5.0, &[]);
+        set(&mut still, "InitialModule", vec![("startSpeed", constant(0.0))]);
+        avatar.model.particle_systems = vec![still];
         let mut ev = Evaluator::new(&avatar).unwrap();
-        let root = Transform { translation: Vec3::new(1.0, 0.0, 0.0), rotation: Quat::from_rotation_y(0.3), scale: Vec3::splat(scale) };
-        for _ in 0..10 {
-            ev.evaluate(&input(1.0 / 60.0, root));
-        }
-        ev.particles().drawn(0)
+        let root = scaled_root(scale, mirrored);
+        ev.evaluate(&input(1.0 / 60.0, root));
+        let node = root.point(ev.output().space[10].translation);
+        let born: Vec<Vec3> = ev.particles().drawn(0).iter().map(|d| in_world(&ev, d.position)).collect();
+        assert!(born.len() == 3 && born.iter().all(|p| p.distance(node) < 1e-5), "scale {scale}, mirrored {mirrored}: {born:?} at {node}");
+        let moved = Transform { translation: Vec3::new(-3.0, 1.0, 4.0), rotation: Quat::from_rotation_z(1.1), scale: Vec3::splat(2.0 * scale) };
+        ev.evaluate(&input(1.0 / 60.0, moved));
+        let after: Vec<Vec3> = ev.particles().drawn(0).iter().map(|d| in_world(&ev, d.position)).collect();
+        assert!(after.len() == 3 && after.iter().all(|p| p.distance(node) < 1e-5), "scale {scale}, mirrored {mirrored}: world-space particles stay: {after:?} at {node}");
+    }
+}
+
+/// Under a root scaled by 2, hierarchy scaling doubles a particle's size and speed, local scaling, which reads the
+/// node's own scale alone, and shape scaling leave them.
+#[test]
+fn scaling_modes_read_the_root_scale_as_unity_does() {
+    let run = |mode: i64, scale: f32| {
+        let mut avatar = fixture();
+        let mut s = system(10, 1.0, 5.0, &[]);
+        s.system.insert("scalingMode".into(), Serialized::Int(mode));
+        avatar.model.particle_systems = vec![s];
+        let mut ev = Evaluator::new(&avatar).unwrap();
+        ev.evaluate(&input(1.0 / 60.0, scaled_root(scale, false)));
+        ev.particles().drawn(0)[0]
     };
-    let (a, b) = (run(1.0), run(2.0));
-    assert!(a.iter().zip(&b).all(|(a, b)| a.position.distance(b.position) < 1e-5 && a.size == b.size), "{a:?} {b:?}");
+    for (mode, grows) in [(0, true), (1, false), (2, false)] {
+        let (one, two) = (run(mode, 1.0), run(mode, 2.0));
+        let by = if grows { 2.0 } else { 1.0 };
+        assert!((two.size - one.size * by).length() < 1e-6 && (two.velocity.length() - one.velocity.length() * by).abs() < 1e-5, "scaling mode {mode}: {one:?} {two:?}");
+    }
 }
 
 /// The synthetic fixture, its default FX state left to play its first clip and nothing else, with one looping system on

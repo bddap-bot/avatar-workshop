@@ -114,7 +114,9 @@ static func instance(packed: Dictionary) -> Dictionary:
 	return {"root": root, "evaluator": evaluator}
 
 
-## A multimesh under `root` for each particle system, which `bind_particles` gives its material.
+## A multimesh under `root` for each particle system, which `bind_particles` gives its material. Each is top level:
+## `apply` places it in global space at the root the frame was evaluated with, unscaled, the frame its particles are
+## written in.
 static func _particles(packed: Dictionary, evaluator: AvatarEvaluator, root: Node3D) -> Array:
 	var out := []
 	for i in (packed.json.get("particleSystems", []) as Array).size():
@@ -131,6 +133,7 @@ static func _particles(packed: Dictionary, evaluator: AvatarEvaluator, root: Nod
 		var drawn := MultiMeshInstance3D.new()
 		drawn.name = "particles %d" % i
 		drawn.multimesh = multimesh
+		drawn.top_level = true
 		root.add_child(drawn)
 		drawn.owner = root
 		out.append(drawn)

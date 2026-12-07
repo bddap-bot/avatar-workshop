@@ -19,7 +19,8 @@ pub struct Input<'a> {
     /// Seconds since the last frame, by which PhysBones and contacts advance, and under [`Evaluator::evaluate`] the
     /// animator too, which does not on a frame with none.
     pub dt: f32,
-    /// The avatar root in the world. Its scale is not read: the root node's local scale is the avatar's.
+    /// The avatar root in the world. Only particle systems read its scale, which they simulate under; the root node's
+    /// local scale is the avatar's.
     pub root: Transform,
     /// Poses the host sets after animation and before dynamics, in the avatar's root space: tracked or IK-solved
     /// bones.
@@ -306,6 +307,11 @@ impl Evaluator {
     /// The particle systems after the last frame.
     pub fn particles(&self) -> &Particles {
         &self.systems
+    }
+
+    /// The avatar root in the world on the last frame, unscaled: the frame [`Particles::drawn`] places particles in.
+    pub fn root(&self) -> Transform {
+        Transform { scale: Vec3::ONE, ..self.root }
     }
 
     pub fn output(&self) -> &Output {

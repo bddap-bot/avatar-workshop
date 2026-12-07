@@ -11,7 +11,8 @@ use crate::{lerp, Avatar};
 
 const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 
-/// A live particle as renderers draw it: in the avatar root's space and glTF axes.
+/// A live particle as renderers draw it: in glTF axes, relative to the avatar root's position and rotation, not its
+/// scale, which the simulation has already applied.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Drawn {
     pub position: Vec3,
@@ -379,12 +380,12 @@ impl Particles {
         self.specs[s].look
     }
 
-    /// Advances every system `dt` seconds, the avatar root at `root` in the world (its scale unread, as the evaluator's
-    /// is), each node at `space` in its root space and `locals` in its parent's, `active` each node's own flag.
+    /// Advances every system `dt` seconds in the world, the avatar root at `root` there, its scale and mirror included,
+    /// each node at `space` in its root space and `locals` in its parent's, `active` each node's own flag.
     pub fn step(&mut self, dt: f32, root: &Transform, space: &[Transform], locals: &[Transform], active: &[bool]) {
-        self.root = unity(&Transform { scale: Vec3::ONE, ..*root });
-        let root_u = self.root;
-        let worlds: Vec<Transform> = self.specs.iter().map(|s| root_u.mul(&unity(&space[s.node]))).collect();
+        let root = unity(root);
+        self.root = Transform { scale: Vec3::ONE, ..root };
+        let worlds: Vec<Transform> = self.specs.iter().map(|s| root.mul(&unity(&space[s.node]))).collect();
         self.scales = self.specs.iter().zip(&worlds).map(|(s, w)| if s.scaling == Scaling::Local { locals[s.node].scale } else { w.scale }).collect();
         self.worlds = worlds.into_iter().map(|w| Transform { scale: Vec3::ONE, ..w }).collect();
         for k in 0..self.plan.order.len() {

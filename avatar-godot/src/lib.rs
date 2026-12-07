@@ -551,8 +551,9 @@ impl AvatarEvaluator {
     }
 
     /// Binds, after `bind`, each particle system's multimesh, in the model's particle system order: `apply` writes its
-    /// live particles into it, a mesh renderer's as its mesh, the rest as unit quads, and draws it with the material in
-    /// its renderer's first slot, as a clip swaps it and with the material values clips bind on that renderer.
+    /// live particles into it, a mesh renderer's as its mesh, the rest as unit quads, sets its transform to the root the
+    /// frame was evaluated with, without the scale or mirror the core simulated under, and draws it with the material
+    /// in its renderer's first slot, as a clip swaps it and with the material values clips bind on that renderer.
     #[func]
     fn bind_particles(&mut self, systems: Array<Variant>) {
         let Some(s) = &mut self.scene else {
@@ -676,8 +677,9 @@ impl AvatarEvaluator {
         self.poses.push((n, parts(position, rotation, scale)));
     }
 
-    /// `evaluate` with the root from the parts of its pose, as given, the animator advancing `animator_dt` seconds while
-    /// PhysBones and contacts advance `dt`, as a replay of a recording whose animator clock runs apart.
+    /// `evaluate` with the root in Godot's global space from the parts of its pose, as given and unscaled, the animator
+    /// advancing `animator_dt` seconds while PhysBones and contacts advance `dt`, as a replay of a recording whose
+    /// animator clock runs apart.
     #[func]
     fn evaluate_parts(&mut self, dt: f32, animator_dt: f32, position: Vector3, rotation: Quaternion, others: VarArray) {
         self.frame(dt, animator_dt, parts(position, rotation, Vector3::ONE), others)
@@ -730,8 +732,10 @@ impl AvatarEvaluator {
         self.replay.as_ref().map_or(Transform3D::IDENTITY, |r| to_godot(&r.fed().root))
     }
 
-    /// Evaluates a frame `dt` seconds after the last, the avatar root at `root` in the world, with the poses set
-    /// since the last frame and `others`: each other avatar's `hands(player)` and `sockets(player)`.
+    /// Evaluates a frame `dt` seconds after the last, the avatar root at `root` in Godot's global space (the bound scene's
+    /// root's `global_transform`), with the poses set since the last frame and `others`: each other avatar's
+    /// `hands(player)` and `sockets(player)`. A host that keeps its avatars in another space passes that space's global
+    /// transform times the root.
     #[func]
     fn evaluate(&mut self, dt: f32, root: Transform3D, others: VarArray) {
         self.frame(dt, dt, from_godot(root), others)
@@ -754,7 +758,8 @@ impl AvatarEvaluator {
         Gd::from_object(AvatarHands { hands: self.evaluator.hands(player.cast_unsigned()) })
     }
 
-    /// Writes the last frame's output to the bound scene.
+    /// Writes the last frame's output to the bound scene, each particle multimesh placed at the root the frame was
+    /// evaluated with, unscaled.
     #[func]
     fn apply(&mut self) {
         let Some(s) = &mut self.scene else { return };
@@ -784,8 +789,10 @@ impl AvatarEvaluator {
                 m.set_blend_shape_value(i, w / 100.0);
             }
         }
+        let frame = to_godot(&e.root());
         for (k, m) in s.particles.iter_mut().enumerate() {
             let Some(ParticleDraw { instance: m, .. }) = m else { continue };
+            m.set_transform(frame);
             let p = e.particles();
             let shown = renderer(&(p.node(k) as u32)).is_some_and(|r| e.shown(r));
             server.instance_set_visible(m.get_instance(), shown && m.is_visible_in_tree());
