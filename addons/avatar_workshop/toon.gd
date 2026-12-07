@@ -3,10 +3,10 @@ extends RefCounted
 ## lilToon and Poiyomi materials lit from the shadow and light settings each record saved (README.md, "lilToon and
 ## Poiyomi"); emission is the glTF fallback's until the shaders' own is ported.
 
-const INCLUDE := "res://addons/avatar_workshop/toon.gdshaderinc"
 const MToon := preload("res://addons/avatar_workshop/mtoon.gd")
 const Sps := preload("res://addons/avatar_workshop/sps.gd")
 const RenderState := preload("res://addons/avatar_workshop/render_state.gd")
+const INCLUDES: Array[String] = [RenderState.SQUARE_ROOT_BLEND, Sps.INCLUDE, RenderState.PARTICLE_BILLBOARD, "res://addons/avatar_workshop/toon.gdshaderinc"]
 
 const POIYOMI_FLAT := 5
 const POIYOMI_MULTILAYER := 1
@@ -66,7 +66,7 @@ static func material(record: Variant, textures: Array, fallback: Material, prior
 		_liltoon(record, textures, u, defines)
 	else:
 		_poiyomi(record, textures, u, defines)
-	var out := RenderState.shader_material(INCLUDE, modes, defines, u)
+	var out := RenderState.shader_material(INCLUDES, modes, defines, u)
 	if not pair.is_empty():
 		out.render_priority = priority
 	return out

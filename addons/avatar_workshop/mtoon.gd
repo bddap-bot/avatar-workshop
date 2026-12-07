@@ -4,9 +4,9 @@ extends RefCounted
 ## UniVRM gives it, VRM 0.x's as the `VRM/MToon` properties it saved, which take MToon 1.0's form as three-vrm's v0
 ## compatibility plugin converts them (LICENSE-three-vrm).
 
-const INCLUDE := "res://addons/avatar_workshop/mtoon.gdshaderinc"
 const Sps := preload("res://addons/avatar_workshop/sps.gd")
 const RenderState = preload("res://addons/avatar_workshop/render_state.gd")
+const INCLUDES: Array[String] = [RenderState.SQUARE_ROOT_BLEND, Sps.INCLUDE, RenderState.PARTICLE_BILLBOARD, "res://addons/avatar_workshop/mtoon.gdshaderinc"]
 ## A project whose scene buffer stores the square root of linear light sets this, so blended materials mix as UniVRM's.
 const SQUARE_ROOT_SCENE_BUFFER := "avatar_workshop/rendering/square_root_scene_buffer"
 
@@ -73,7 +73,7 @@ static func _material_of(record: Dictionary, textures: Array, priority: int, plu
 		u.matcap_color = Vector3.ONE
 	if u.uv_animation_speed != Vector3.ZERO:
 		defines.append("UV_ANIMATION")
-	var out := RenderState.shader_material(INCLUDE, modes, defines, u)
+	var out := RenderState.shader_material(INCLUDES, modes, defines, u)
 	if blended:
 		out.render_priority = priority
 	var mode := int(_float(p, "_OutlineWidthMode", 0.0))
@@ -86,7 +86,7 @@ static func _material_of(record: Dictionary, textures: Array, priority: int, plu
 		if tex != null:
 			u.outline_width_texture = tex
 			outline.append("OUTLINE_TEXTURE")
-		out.next_pass = RenderState.shader_material(INCLUDE, ["cull_front"] + modes.slice(1), outline, u)
+		out.next_pass = RenderState.shader_material(INCLUDES, ["cull_front"] + modes.slice(1), outline, u)
 		out.next_pass.render_priority = out.render_priority + (1 if blended else 0)
 	return out
 

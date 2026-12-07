@@ -1,7 +1,6 @@
 // A glTF material as Godot's importer gives it, for a plug that bends (sps.gdshaderinc): what its StandardMaterial3D
 // draws, but its vertices bent.
-#include "res://addons/avatar_workshop/sps.gdshaderinc"
-
+// Follows sps.gdshaderinc in each shader sps.gd makes (RenderState.shader_material).
 uniform vec4 albedo : source_color = vec4(1.0);
 uniform sampler2D albedo_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform float metallic = 0.0;

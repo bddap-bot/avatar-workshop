@@ -1,3 +1,4 @@
+// Follows square_root_blend.gdshaderinc, sps.gdshaderinc and particle_billboard.gdshaderinc in each shader toon.gd makes (RenderState.shader_material).
 uniform vec4 base_color = vec4(1.0);
 uniform sampler2D base_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
 // Unity's tiling (xy) and offset (zw) of the base texture.
@@ -44,10 +45,6 @@ uniform sampler2D matcap_mask : hint_default_white, filter_linear_mipmap, repeat
 uniform vec4 matcap_mask_channel = vec4(1.0, 0.0, 0.0, 0.0);
 uniform vec4 matcap_mask_st = vec4(1.0, 1.0, 0.0, 0.0);
 uniform float matcap_mask_invert = 0.0;
-
-#include "res://addons/avatar_workshop/square_root_blend.gdshaderinc"
-#include "res://addons/avatar_workshop/sps.gdshaderinc"
-#include "res://addons/avatar_workshop/particle_billboard.gdshaderinc"
 
 varying vec3 shade;
 varying vec3 shade2;

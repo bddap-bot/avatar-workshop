@@ -265,7 +265,7 @@ fn faced(look: &Look) -> bool {
 fn particle_copy(source: &Gd<Material>, look: &Look, particle_shader: bool) -> Copy {
     if source.clone().try_cast::<ShaderMaterial>().is_ok() {
         let define = billboard(look).map(|b| if b == Billboard::Vertical { "PARTICLE_BILLBOARD_Y" } else { "PARTICLE_BILLBOARD" });
-        let mut copies: Vec<Gd<ShaderMaterial>> = passes(source).iter().map(|p| p.duplicate_resource()).collect();
+        let mut copies: Vec<Gd<ShaderMaterial>> = passes(source).iter().map(copy).collect();
         for k in 0..copies.len() {
             if let Some(v) = define.and_then(|d| variant(&copies[k].get_shader()?, d)) {
                 copies[k].set_shader(&v);
@@ -318,14 +318,50 @@ fn variant(shader: &Gd<Shader>, define: &'static str) -> Option<Gd<Shader>> {
 
 /// Whether shader `code` or a file it includes reads a particle billboard define.
 fn honours_billboard(code: &str) -> bool {
-    code.contains("PARTICLE_BILLBOARD")
-        || code.lines().filter_map(|l| l.trim().strip_prefix("#include")?.trim().strip_prefix('"')?.strip_suffix('"')).any(|path| {
-            ResourceLoader::singleton().load(path).and_then(|r| r.try_cast::<ShaderInclude>().ok()).is_some_and(|i| honours_billboard(&i.get_code().to_string()))
-        })
+    source(code).contains("PARTICLE_BILLBOARD")
 }
 
+/// Whether `m`'s shader declares `uniform`.
 fn declares(m: &Gd<ShaderMaterial>, uniform: &str) -> bool {
-    m.get_shader().is_some_and(|s| s.get_shader_uniform_list().iter_shared().any(|u| u.try_to::<VarDictionary>().ok().and_then(|d| d.get("name")).is_some_and(|n| n.to_string() == uniform)))
+    m.get_shader().is_some_and(|s| uniforms(&s.get_code().to_string()).iter().any(|u| u == uniform))
+}
+
+/// The uniforms shader `code` and the files it includes declare, read from their source: the renderer's uniform list,
+/// which a material's duplicate also reads, waits on a main-thread frame when asked from a worker.
+fn uniforms(code: &str) -> Vec<String> {
+    source(code)
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("uniform "))
+        .filter_map(|d| d.split(['=', ':', ';', '[']).next()?.split_whitespace().last().map(str::to_string))
+        .collect()
+}
+
+/// A new material drawing `m`'s shader with its uniforms' values, render priority and next pass.
+fn copy(m: &Gd<ShaderMaterial>) -> Gd<ShaderMaterial> {
+    let mut out = ShaderMaterial::new_gd();
+    out.set_render_priority(m.get_render_priority());
+    out.set_next_pass(m.get_next_pass().as_ref());
+    if let Some(shader) = m.get_shader() {
+        for u in uniforms(&shader.get_code().to_string()) {
+            let v = m.get_shader_parameter(u.as_str());
+            if !v.is_nil() {
+                out.set_shader_parameter(u.as_str(), &v);
+            }
+        }
+        out.set_shader(&shader);
+    }
+    out
+}
+
+/// Shader `code` followed by the code of every file it includes.
+fn source(code: &str) -> String {
+    let mut out = code.to_string();
+    for path in code.lines().filter_map(|l| l.trim().strip_prefix("#include")?.trim().strip_prefix('"')?.strip_suffix('"')) {
+        if let Some(i) = ResourceLoader::singleton().load(path).and_then(|r| r.try_cast::<ShaderInclude>().ok()) {
+            out.push_str(&source(&i.get_code().to_string()));
+        }
+    }
+    out
 }
 
 /// A shader material takes the record's `_Color` and `_MainTex` tiling and offset as `toon.gd` and `mtoon.gd` set them:

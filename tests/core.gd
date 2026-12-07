@@ -22,6 +22,7 @@ func read(file: String) -> Variant:
 
 
 func _init() -> void:
+	off_the_main_thread()
 	check(AvatarModel.read(PackedByteArray([1, 2, 3])) is String, "a file that is no glTF binary is refused with a reason")
 	var plain := GLTFDocument.new()
 	var gstate := GLTFState.new()
@@ -128,13 +129,6 @@ func _init() -> void:
 		check(other.hands(2) is AvatarHands, "%s: one avatar's hands reach another's frame" % file)
 		check(ev.materials() is Array, "%s: material properties read" % file)
 		root.free()
-	var task := WorkerThreadPool.add_task(func() -> void:
-		var m: Variant = read("vrm/crimsom-1.0.vrm")
-		var o := AvatarScene.instance(AvatarScene.pack(m))
-		check(o.has("root"), "a model reads, packs and instances off the main thread")
-		if o.has("root"):
-			(o["root"] as Node).free())
-	WorkerThreadPool.wait_for_task_completion(task)
 	replay()
 	skinned_transform()
 	authored_weights()
@@ -145,6 +139,34 @@ func _init() -> void:
 	particle_billboards()
 	print("core: %s (%d checks)" % ["ok" if failures == 0 else "FAILED", checks])
 	quit(0 if failures == 0 else 1)
+
+
+## Before any shader is compiled here: a worker reads, packs and instances models while the main thread waits on it
+## without running a frame, their MToon, plug, lilToon and billboarding particle materials made there first.
+func off_the_main_thread() -> void:
+	var models := {
+		"vrm/crimsom-1.0.vrm": func() -> Variant: return read("vrm/crimsom-1.0.vrm"),
+		"sps.glb": func() -> Variant: return read("sps.glb"),
+		"synthetic.glb": func() -> Variant: return read("synthetic.glb"),
+		"synthetic.glb, billboarding": func() -> Variant: return synthetic_with("\"m_RenderMode\":{\"int\":4}", "\"m_RenderMode\":{\"int\":0}"),
+	}
+	var out := {}
+	var task := WorkerThreadPool.add_task(func() -> void:
+		for name: String in models:
+			var o := AvatarScene.instance(AvatarScene.pack(models[name].call()))
+			out[name] = o.has("root")
+			if o.has("root"):
+				(o["root"] as Node).free())
+	var start := Time.get_ticks_msec()
+	while not WorkerThreadPool.is_task_completed(task) and Time.get_ticks_msec() - start < 120000:
+		OS.delay_msec(10)
+	check(WorkerThreadPool.is_task_completed(task), "a worker instances models while the main thread waits on it")
+	if WorkerThreadPool.is_task_completed(task):
+		WorkerThreadPool.wait_for_task_completion(task)
+		check(models.keys().all(func(name: String) -> bool: return out.get(name, false)), "each instances there: %s" % out)
+	for f in DirAccess.get_files_at("res://addons/avatar_workshop"):
+		if f.ends_with(".gdshaderinc"):
+			check(not FileAccess.get_file_as_string("res://addons/avatar_workshop".path_join(f)).contains("#include"), "%s includes no other file" % f)
 
 
 ## The fixture's recording played through `replay`: frames in order from its first, the body where the recording stands it.

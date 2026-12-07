@@ -1,3 +1,4 @@
+// Follows square_root_blend.gdshaderinc, sps.gdshaderinc and particle_billboard.gdshaderinc in each shader mtoon.gd makes (RenderState.shader_material).
 uniform vec4 base_color = vec4(1.0);
 uniform sampler2D base_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
 // Unity's tiling (xy) and offset (zw) of the base texture.
@@ -42,11 +43,6 @@ vec2 unity_uv(vec2 uv) {
 	vec2 st = vec2(uv.x, 1.0 - uv.y) * uv_transform.xy + uv_transform.zw;
 	return vec2(st.x, 1.0 - st.y);
 }
-
-#include "res://addons/avatar_workshop/square_root_blend.gdshaderinc"
-
-#include "res://addons/avatar_workshop/sps.gdshaderinc"
-#include "res://addons/avatar_workshop/particle_billboard.gdshaderinc"
 
 varying vec3 shade;
 varying float shift;

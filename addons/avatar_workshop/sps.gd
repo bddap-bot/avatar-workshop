@@ -2,11 +2,10 @@ extends RefCounted
 
 ## Plug materials (`sps.gdshaderinc`): the evaluator's table bends a plug's vertices toward the sockets around it.
 
-const STANDARD := "res://addons/avatar_workshop/sps_standard.gdshaderinc"
+const RenderState := preload("res://addons/avatar_workshop/render_state.gd")
+const INCLUDE := "res://addons/avatar_workshop/sps.gdshaderinc"
+const STANDARD: Array[String] = [INCLUDE, "res://addons/avatar_workshop/sps_standard.gdshaderinc"]
 const CHANNELS := [Vector4(1, 0, 0, 0), Vector4(0, 1, 0, 0), Vector4(0, 0, 1, 0), Vector4(0, 0, 0, 1), Vector4(0.333333, 0.333333, 0.333333, 0)]
-
-static var _shaders := {}
-static var _lock := Mutex.new()
 
 
 ## The defines a shader including `sps.gdshaderinc` bends a plug with.
@@ -53,17 +52,6 @@ static func standard(base: BaseMaterial3D) -> ShaderMaterial:
 			p.emission_texture = base.emission_texture
 		if base.emission_operator == BaseMaterial3D.EMISSION_OP_MULTIPLY:
 			defines.append("EMISSION_MULTIPLY")
-	var code := "shader_type spatial;\nrender_mode %s;\n%s#include \"%s\"\n" % [", ".join(modes), "".join(defines.map(func(d: String) -> String: return "#define %s\n" % d)), STANDARD]
-	_lock.lock()
-	if not _shaders.has(code):
-		var s := Shader.new()
-		s.code = code
-		_shaders[code] = s
-	var shader: Shader = _shaders[code]
-	_lock.unlock()
-	var out := ShaderMaterial.new()
-	out.shader = shader
+	var out := RenderState.shader_material(STANDARD, modes, defines, p)
 	out.render_priority = base.render_priority
-	for k: String in p:
-		out.set_shader_parameter(k, p[k])
 	return out

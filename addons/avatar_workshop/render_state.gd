@@ -3,6 +3,8 @@ extends RefCounted
 ## How a material record draws: its blend, alpha clip, culling and order among blended materials, from the render
 ## state the exporter read and the properties its shader saved.
 
+const SQUARE_ROOT_BLEND := "res://addons/avatar_workshop/square_root_blend.gdshaderinc"
+const PARTICLE_BILLBOARD := "res://addons/avatar_workshop/particle_billboard.gdshaderinc"
 static var _shaders := {}
 static var _lock := Mutex.new()
 
@@ -153,10 +155,12 @@ static func _numbers(v: Variant, n: int) -> bool:
 	return v is Array and v.size() >= n and v.slice(0, n).all(func(e: Variant) -> bool: return (e is float or e is int) and is_finite(float(e)))
 
 
-## A material drawn by the spatial shader that includes `include` under `modes` and `defines`, its uniforms set from
-## `params`; materials with the same code share one shader. Safe on a worker.
-static func shader_material(include: String, modes: Array, defines: Array, params: Dictionary) -> ShaderMaterial:
-	var code := "shader_type spatial;\nrender_mode %s;\n%s#include \"%s\"\n" % [", ".join(modes), "".join(defines.map(func(d: String) -> String: return "#define %s\n" % d)), include]
+## A material drawn by the spatial shader that includes each of `includes` in turn under `modes` and `defines`, its
+## uniforms set from `params`; materials with the same code share one shader. Safe on a worker while the main thread
+## waits for it: Godot 4.6 finishes an include that itself includes another only on a later main-thread frame, so no
+## include here includes another and a shader names every one it needs.
+static func shader_material(includes: Array[String], modes: Array, defines: Array, params: Dictionary) -> ShaderMaterial:
+	var code := "shader_type spatial;\nrender_mode %s;\n%s%s" % [", ".join(modes), "".join(defines.map(func(d: String) -> String: return "#define %s\n" % d)), "".join(includes.map(func(i: String) -> String: return "#include \"%s\"\n" % i))]
 	_lock.lock()
 	if not _shaders.has(code):
 		var s := Shader.new()
