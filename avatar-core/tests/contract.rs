@@ -586,15 +586,9 @@ fn the_fixture_carries_particle_systems_and_cubemaps() {
         assert_eq!((png[24], png[25]), (16, 6), "a 16-bit RGBA face");
     }
 
-    let decoded = avatar.cubemap_faces(0).expect("its faces decode");
-    assert_eq!((decoded.width, decoded.levels), (1, 1));
-    for (face, bytes) in cubemap.levels[0].iter().zip(&decoded.faces) {
-        let mut reader = png::Decoder::new(std::io::Cursor::new(avatar.image(face.0 as usize).unwrap())).read_info().unwrap();
-        let mut png = vec![0; reader.output_buffer_size().unwrap()];
-        reader.next_frame(&mut png).unwrap();
-        assert_eq!(bytes[..], png.chunks_exact(2).flat_map(|s| [s[1], s[0]]).collect::<Vec<u8>>()[..], "each half float little-endian");
-    }
-    assert_eq!(avatar.cubemap_faces(1), None);
+    let decoded = avatar.cube_texture(0).expect("its faces decode");
+    assert_eq!((decoded.width, decoded.mipmaps), (1, false));
+    assert_eq!(avatar.cube_texture(1), None);
 
     let ev = avatar_core::evaluate::Evaluator::new(&avatar).unwrap();
     let rate = ev.output().particles.iter().find(|(n, p, _)| *n == node.0 && p == "EmissionModule.rateOverTime.scalar");
@@ -670,15 +664,16 @@ fn an_exported_convolved_cubemap_holds_unitys_own_levels() {
         Some(MaterialProperty::Texture(t)) => t.cubemap,
         _ => None,
     });
-    let cube = avatar.cubemap_faces(cubemap.expect("a material names the cube texture").0 as usize).expect("its levels decode");
+    let cube = avatar.cube_texture(cubemap.expect("a material names the cube texture").0 as usize).expect("its levels decode");
+    let levels = avatar.model.cubemaps[cubemap.unwrap().0 as usize].levels.len();
     let unity: Vec<Vec<f32>> = std::fs::read_to_string(path("fixtures/reference/cubemap/levels.tsv"))
         .unwrap()
         .lines()
         .skip(1)
         .map(|l| l.split('\t').map(|v| v.parse().unwrap()).collect())
         .collect();
-    let widths: Vec<usize> = (0..cube.levels).map(|k| (cube.width as usize >> k).max(1)).collect();
-    assert_eq!(cube.levels, 5, "a 16-texel cube texture's every level");
+    let widths: Vec<usize> = (0..levels).map(|k| (cube.width as usize >> k).max(1)).collect();
+    assert!(cube.mipmaps && levels == 5, "a 16-texel cube texture's every level");
     assert_eq!(unity.len(), 6 * widths.iter().map(|w| w * w).sum::<usize>());
     let texel = |face: usize, level: usize, x: usize, y: usize| -> [f32; 4] {
         let at = (widths[..level].iter().map(|w| w * w).sum::<usize>() + y * widths[level] + x) * 8;

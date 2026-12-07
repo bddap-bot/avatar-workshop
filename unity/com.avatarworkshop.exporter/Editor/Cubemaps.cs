@@ -22,8 +22,15 @@ namespace AvatarWorkshop.Exporter
         int Cubemap(Cubemap c)
         {
             if (cubemapIndex.TryGetValue(c, out int i)) return i;
+            int held = c.mipmapCount, full = 1;
+            for (int w = c.width; w > 1; w >>= 1) full++;
+            if (held != 1 && held != full)
+            {
+                Drop("cube texture with a partial mip chain, exported at its base level");
+                held = 1;
+            }
             var levels = new List<object>();
-            for (int m = 0; m < c.mipmapCount; m++)
+            for (int m = 0; m < held; m++)
             {
                 int w = Math.Max(1, c.width >> m);
                 var images = new List<object>();
@@ -109,7 +116,7 @@ namespace AvatarWorkshop.Exporter
             o.WriteByte((byte)v);
         }
 
-        // A face's linear texels at mip level `mip` in Cubemap.GetPixels order: the GPU's read turned by the flip
+        // A face's linear texels in Cubemap.GetPixels order: the GPU's read turned by the flip
         // measured on a cubemap of known texels.
         static Color[] Face(Texture cube, int face, int mip)
         {

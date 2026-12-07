@@ -71,6 +71,8 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 		if faces.size() == 6:
 			cube = Cubemap.new()
 			cube.create_from_images(faces)
+		else:
+			push_warning("cubemap %d does not decode; its materials draw without it" % i)
 		cubemaps.append(cube)
 	var scene := PackedScene.new()
 	err = scene.pack(root)

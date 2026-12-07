@@ -17,11 +17,11 @@ const CHUNK_BIN: &[u8; 4] = b"BIN\0";
 /// recursion limit of 128.
 pub const MAX_JSON_BYTES: usize = 64 << 20;
 
-/// A cubemap's decoded faces (`Avatar::cubemap_faces`).
 #[derive(Clone, Debug, PartialEq)]
-pub struct CubeFaces {
+pub struct CubeTexture {
     pub width: u32,
-    pub levels: usize,
+    /// Whether each face holds every level to one texel after its base, or its base alone.
+    pub mipmaps: bool,
     pub faces: [Vec<u8>; 6],
 }
 
@@ -43,31 +43,42 @@ impl Avatar {
         self.bin.get(start..start.checked_add(view.get("byteLength")?.as_u64()? as usize)?)
     }
 
-    /// Cubemap `cubemap`'s faces as linear RGBA half floats, little-endian, in Unity's face order, each face its
-    /// levels one after another, each level's rows in `Cubemap.GetPixels` order (the order a cube texture's rows take
-    /// on the GPU, the first nearest +Y on a side face); None unless every face of every level is a square 16-bit
-    /// RGBA PNG of its level's width (`Cubemap::levels`).
-    pub fn cubemap_faces(&self, cubemap: usize) -> Option<CubeFaces> {
+    /// A glTF image's PNG samples as stored, its first row first, with its width and height; None unless it is an
+    /// RGBA PNG of `depth` bits per sample.
+    pub(crate) fn png_rgba(&self, image: usize, depth: png::BitDepth) -> Option<(u32, u32, Vec<u8>)> {
+        let mut reader = png::Decoder::new(std::io::Cursor::new(self.image(image)?)).read_info().ok()?;
+        let mut buf = vec![0; reader.output_buffer_size()?];
+        let info = reader.next_frame(&mut buf).ok()?;
+        if info.color_type != png::ColorType::Rgba || info.bit_depth != depth {
+            return None;
+        }
+        buf.truncate(info.buffer_size());
+        Some((info.width, info.height, buf))
+    }
+
+    /// Cubemap `cubemap` decoded: each face its levels one after another as linear RGBA half floats, little-endian,
+    /// each level's rows in `Cubemap.GetPixels` order (the order a cube texture's rows take on the GPU, the first
+    /// nearest +Y on a side face); None unless it holds one level or every level to one texel, each face of each a
+    /// square 16-bit RGBA PNG of its level's width (`Cubemap::levels`).
+    pub fn cube_texture(&self, cubemap: usize) -> Option<CubeTexture> {
         let levels = &self.model.cubemaps.get(cubemap)?.levels;
         let width = self.image_size(levels.first()?[0].0 as usize)?[0];
-        if levels.len() != 1 && levels.len() != (u32::BITS - width.leading_zeros()) as usize {
+        let mipmaps = levels.len() > 1;
+        if mipmaps && levels.len() != (u32::BITS - width.leading_zeros()) as usize {
             return None;
         }
         let mut faces: [Vec<u8>; 6] = Default::default();
         for (k, level) in levels.iter().enumerate() {
             let side = (width >> k).max(1);
             for (image, bytes) in level.iter().zip(faces.iter_mut()) {
-                let mut reader = png::Decoder::new(std::io::Cursor::new(self.image(image.0 as usize)?)).read_info().ok()?;
-                let mut buf = vec![0; reader.output_buffer_size()?];
-                let info = reader.next_frame(&mut buf).ok()?;
-                if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Sixteen || info.width != side || info.height != side {
+                let (w, h, buf) = self.png_rgba(image.0 as usize, png::BitDepth::Sixteen)?;
+                if (w, h) != (side, side) {
                     return None;
                 }
-                let row = side as usize * 8;
-                bytes.extend(buf[..row * side as usize].rchunks_exact(row).flat_map(|r| r.chunks_exact(2).flat_map(|s| [s[1], s[0]])));
+                bytes.extend(buf.rchunks_exact(side as usize * 8).flat_map(|r| r.chunks_exact(2).flat_map(|s| [s[1], s[0]])));
             }
         }
-        Some(CubeFaces { width, levels: levels.len(), faces })
+        Some(CubeTexture { width, mipmaps, faces })
     }
 
     /// A glTF image's width and height, read from its PNG or JPEG header; None for any other or a malformed one.

@@ -38,11 +38,9 @@ func run() -> void:
 		return
 	var cube: Cubemap = cubes[0]
 	var rows: Array[PackedFloat64Array] = []
-	var high := 0.0
 	for line in FileAccess.get_file_as_string(FIXTURES + "reference/cubemap/levels.tsv").split("\n", false).slice(1):
 		var row := line.split_floats("\t")
 		rows.append(row)
-		high = maxf(high, maxf(row[4], maxf(row[5], row[6])))
 	check(rows.size() <= SIDE * SIDE, "%d texels fit the view" % rows.size())
 	var data := Image.create_empty(SIDE, SIDE, false, Image.FORMAT_RGBAF)
 	for i in rows.size():
@@ -54,20 +52,19 @@ func run() -> void:
 shader_type canvas_item;
 uniform samplerCube cube : filter_nearest_mipmap;
 uniform sampler2D samples : filter_nearest;
-uniform float scale;
 void fragment() {
 	vec4 s = texelFetch(samples, ivec2(FRAGCOORD.xy), 0);
-	COLOR = vec4(textureLod(cube, s.xyz, s.w).rgb * scale, 1.0);
+	COLOR = vec4(textureLod(cube, s.xyz, s.w).rgb, 1.0);
 }
 """
 	var material := ShaderMaterial.new()
 	material.shader = shader
 	material.set_shader_parameter("cube", cube)
 	material.set_shader_parameter("samples", ImageTexture.create_from_image(data))
-	material.set_shader_parameter("scale", 1.0 / high)
 	var view := SubViewport.new()
 	view.size = Vector2i(SIDE, SIDE)
 	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	view.use_hdr_2d = true
 	var rect := ColorRect.new()
 	rect.size = Vector2(SIDE, SIDE)
 	rect.material = material
@@ -77,19 +74,20 @@ void fragment() {
 		await process_frame
 	await RenderingServer.frame_post_draw
 	var image := view.get_texture().get_image()
+	check(image.get_format() in [Image.FORMAT_RGBH, Image.FORMAT_RGBAH], "the view holds half floats: format %d" % image.get_format())
 	var worst := 0.0
 	var levels := {}
 	for i in rows.size():
 		var r := rows[i]
 		var got := image.get_pixel(i % SIDE, i / SIDE)
-		var error := maxf(absf(got.r * high - r[4]), maxf(absf(got.g * high - r[5]), absf(got.b * high - r[6])))
+		var error := maxf(absf(got.r - r[4]), maxf(absf(got.g - r[5]), absf(got.b - r[6])))
 		worst = maxf(worst, error)
 		levels[int(r[0])] = true
-		check(error <= 1.5 / 255.0 * high, "level %d face %d texel (%d, %d): %s, Unity %s" % [r[0], r[1], r[2], r[3], Color(got.r * high, got.g * high, got.b * high), Vector3(r[4], r[5], r[6])])
+		check(error <= 1e-5 * maxf(1.0, maxf(r[4], maxf(r[5], r[6]))), "level %d face %d texel (%d, %d): %s, Unity %s" % [r[0], r[1], r[2], r[3], got, Vector3(r[4], r[5], r[6])])
 		if failures > 10:
 			break
 	check(levels.size() == 5, "every level sampled: %s" % [levels.keys()])
-	print("%d texels at %d levels, worst difference %.4f of %.3f" % [rows.size(), levels.size(), worst, high])
+	print("%d texels at %d levels, worst difference %s" % [rows.size(), levels.size(), worst])
 	view.free()
 	if failures == 0:
 		print("ok")

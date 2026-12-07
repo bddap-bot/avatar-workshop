@@ -70,16 +70,15 @@ impl AvatarModel {
     }
 
     /// Cubemap `cubemap` as six `FORMAT_RGBAH` images in Godot's layer order, which is Unity's, rows as the GPU reads a
-    /// cube face, each holding the mip levels Unity holds; an empty array for one out of range or whose faces do not
-    /// decode (`Avatar::cubemap_faces`).
+    /// cube face, each holding the mip levels Unity holds; an empty array for one out of range or that does not
+    /// decode (`Avatar::cube_texture`).
     #[func]
     fn cubemap(&self, cubemap: i32) -> Array<Gd<Image>> {
-        let Some(cube) = usize::try_from(cubemap).ok().and_then(|c| self.avatar.cubemap_faces(c)) else { return Array::new() };
+        let Some(cube) = usize::try_from(cubemap).ok().and_then(|c| self.avatar.cube_texture(c)) else { return Array::new() };
         let side = i32::try_from(cube.width).unwrap_or(0);
-        cube.faces
-            .iter()
-            .filter_map(|f| Image::create_from_data(side, side, cube.levels > 1, Format::RGBAH, &PackedByteArray::from(f.as_slice())))
-            .collect()
+        let faces: Option<Vec<Gd<Image>>> =
+            cube.faces.iter().map(|f| Image::create_from_data(side, side, cube.mipmaps, Format::RGBAH, &PackedByteArray::from(f.as_slice()))).collect();
+        faces.map_or_else(Array::new, |f| f.into_iter().collect())
     }
 
     /// Material `material`'s Poiyomi AudioLink terms as a dictionary of `avatar_core::audio_link::poiyomi::Terms`'

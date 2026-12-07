@@ -422,13 +422,8 @@ fn vertex_count(avatar: &Avatar, node: usize) -> Option<usize> {
 /// A glTF texture's texels as 8-bit RGBA, rows bottom first as Unity numbers them.
 fn texture_bytes(avatar: &Avatar, texture: usize) -> Option<Vec<[u8; 4]>> {
     let image = avatar.gltf.get("textures")?.get(texture)?.get("source")?.as_u64()? as usize;
-    let mut reader = png::Decoder::new(std::io::Cursor::new(avatar.image(image)?)).read_info().ok()?;
-    let mut buf = vec![0; reader.output_buffer_size()?];
-    let info = reader.next_frame(&mut buf).ok()?;
-    if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
-        return None;
-    }
-    let (width, height) = (info.width as usize, info.height as usize);
+    let (width, height, buf) = avatar.png_rgba(image, png::BitDepth::Eight)?;
+    let (width, height) = (width as usize, height as usize);
     let row = |y: usize| buf[(height - 1 - y) * width * 4..(height - y) * width * 4].chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]);
     Some((0..height).flat_map(row).collect())
 }
