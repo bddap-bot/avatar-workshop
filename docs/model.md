@@ -148,11 +148,15 @@ where a parent particle dies. Simulated: the main module's duration, looping, st
 local or world space, hierarchy, local and shape scaling, random seed, maximum particles, start lifetime, speed, size and rotation
 (each in 3D), colour and gravity modifier, every min-max curve and gradient mode; emission's rate over time and
 distance and bursts with cycles, interval and probability; the shape module's sphere, hemisphere, cone, cone volume,
-box, circle, edge, donut and rectangle with their shells, radius thickness, arc, position, rotation, scale and random
-direction, spherical direction and random position; velocity, force and limit velocity (with drag) over lifetime;
+box, circle, edge, donut and rectangle with their shells, radius thickness (as Unity fills it: a sphere's and a
+circle's shell evenly, a cone's base from the square root of one less the thickness of its radius out, a donut's tube
+linearly in radius), arc, position, rotation, scale
+and random direction, spherical direction and random position; velocity, force and limit velocity (with drag) over lifetime;
 size, rotation and colour over lifetime. A renderer draws each live particle in the avatar root's space as its
 render mode says: billboards facing the camera (stretched ones unstretched), horizontal and vertical billboards, and
-meshes turned as their World, Local or Velocity alignment says (a View-aligned mesh as World) and offset by the pivot;
+meshes turned as their World, Local or Velocity alignment says (a View-aligned mesh as World; Velocity as
+`Quaternion.LookRotation` of the travel, its X level) and offset by the pivot times the particle's size and the mesh's
+bounds' size;
 only Unity's particle shaders take a particle's colour. Not simulated: prewarm, mesh, skinned-mesh and sprite emission
 shapes (they emit from the shape's centre), noise, inherit velocity, the by-speed modules, collision, trigger,
 external forces, lights, trails, texture sheet animation, custom data, sub-emitters on collision, trigger or manual
@@ -311,8 +315,10 @@ standard senders. What the recordings showed:
   under such a constraint's target, run after PhysBones; the rest before them; within each, a constraint after
   those whose targets move what it reads, constraints sharing a target in component order. Contacts read the final
   poses.
-- A constraint or receiver first runs the frame after it becomes enabled and active; a receiver not running leaves
-  its parameter as the animator holds it.
+- A constraint or receiver first runs the frame after it becomes enabled and active, except that a receiver enabled
+  and active when the avatar loads runs on its first frame, counting what it overlaps as already inside (a proximity
+  receiver reads its depth at once); a receiver that
+  stops running sets its parameter to 0 on that frame, then leaves it as the animator holds it.
 - Position and parent constraints sum the weighted world positions of their sources, dividing by the total weight
   only past one, so a total below one pulls toward the world origin; aim and look-at aim at that point. Rotation
   and parent constraints blend their sources' rotations normalised by the total; scale constraints take the

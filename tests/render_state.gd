@@ -39,6 +39,15 @@ func _init() -> void:
 	check(premultiplied.blend_mode == BaseMaterial3D.BLEND_MODE_PREMULT_ALPHA and premultiplied.depth_draw_mode == BaseMaterial3D.DEPTH_DRAW_ALWAYS, "a premultiplied blend with depth writes")
 	var additive := RenderState.apply({"shader": "particles", "renderQueue": 3000, "declared": {"_SrcBlend": f(5), "_DstBlend": f(1)}}, StandardMaterial3D.new(), 0)
 	check(additive.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA and additive.blend_mode == BaseMaterial3D.BLEND_MODE_ADD, "an unread pass blends as its saved _SrcBlend and _DstBlend say")
+	var bright := {"shader": "particles", "shaderName": "Particles/Standard Unlit", "declared": {"_Color": {"color": [1.5, 3.0, 0.5, 1.0]}}}
+	var unlit := RenderState.apply(bright, StandardMaterial3D.new(), 0)
+	check(unlit.albedo_color == Color(1.5, 3.0, 0.5, 1.0) and unlit.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED, "Unity's unlit particle shader draws unshaded in its saved colour, past glTF's 0 to 1")
+	bright.shaderName = "Legacy Shaders/Particles/Additive"
+	check(RenderState.apply(bright, StandardMaterial3D.new(), 0).shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED, "so do the legacy particle shaders")
+	bright.shaderName = "Particles/Standard Surface"
+	check(RenderState.apply(bright, StandardMaterial3D.new(), 0).shading_mode == BaseMaterial3D.SHADING_MODE_PER_PIXEL, "the surface one stays lit")
+	var toon := RenderState.apply({"shader": "poiyomi", "declared": bright.declared}, StandardMaterial3D.new(), 0)
+	check(toon.albedo_color == Color.WHITE and toon.shading_mode == BaseMaterial3D.SHADING_MODE_PER_PIXEL, "other shaders keep the fallback's colour and shading")
 	check(RenderState.blend({"blend": blend("dstColor", "zero")}) == ["dstColor", "zero"] and RenderState.apply({"blend": blend("dstColor", "zero")}, StandardMaterial3D.new(), 0).blend_mode == BaseMaterial3D.BLEND_MODE_MUL, "a multiplying blend")
 	var records := [{"renderQueue": 3100, "blend": blend("srcAlpha", "oneMinusSrcAlpha")}, {"renderQueue": 2000}, {"renderQueue": 2460, "blend": blend("srcAlpha", "oneMinusSrcAlpha")}, {"renderQueue": 3100, "blend": blend("one", "one")}, "malformed"]
 	var p := RenderState.priorities(records)

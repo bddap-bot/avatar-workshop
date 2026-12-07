@@ -88,6 +88,8 @@ pub struct Contacts {
     /// The senders inside each receiver last frame.
     inside: Vec<Vec<Key>>,
     running: Vec<bool>,
+    /// No frame has advanced yet: a receiver running at load runs on the first frame, its overlaps counted as staying.
+    loading: bool,
     values: Vec<Option<f32>>,
     /// Each sender's centre in the previous frame, for its speed.
     centers: std::collections::BTreeMap<Key, Vec3>,
@@ -345,6 +347,7 @@ impl Contacts {
             parent: nodes.parent,
             inside: vec![vec![]; count],
             running: vec![false; count],
+            loading: true,
             values: vec![None; count],
             centers: Default::default(),
         })
@@ -354,8 +357,8 @@ impl Contacts {
         &self.receivers
     }
 
-    /// Each receiver's parameter value after the last [`Contacts::advance`], none for a receiver that is not running
-    /// and so leaves its parameter to the animator.
+    /// Each receiver's parameter value after the last [`Contacts::advance`]: none while it is not running or on the
+    /// frame it starts after load, leaving its parameter to the animator, and 0 on the frame it stops.
     pub fn values(&self) -> &[Option<f32>] {
         &self.values
     }
@@ -414,9 +417,9 @@ impl Contacts {
         for (i, r) in self.receivers.iter().enumerate() {
             let n = r.node.0 as usize;
             let running = r.enabled && on(n) && (local || !r.local_only);
-            let was = std::mem::replace(&mut self.running[i], running);
+            let was = std::mem::replace(&mut self.running[i], running) || self.loading && running;
             if !running {
-                self.values[i] = None;
+                self.values[i] = was.then_some(0.0);
                 self.inside[i].clear();
                 continue;
             }
@@ -442,7 +445,7 @@ impl Contacts {
                 if d >= reach {
                     continue;
                 }
-                let stayed = self.inside[i].contains(key);
+                let stayed = self.loading || self.inside[i].contains(key);
                 if !stayed && dt <= 0.0 {
                     continue;
                 }
@@ -463,5 +466,6 @@ impl Contacts {
             self.inside[i] = inside;
         }
         self.centers = senders.iter().zip(&keys).map(|((s, ..), k)| (*k, (s.a + s.b) * 0.5)).collect();
+        self.loading = false;
     }
 }

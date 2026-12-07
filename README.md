@@ -196,7 +196,8 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
   lilToon and Poiyomi record with `toon.gd` (below) and every other record that is not MToon with its glTF fallback,
   each in the record's render state (`render_state.gd`): opaque, cut out at the shader's cutoff, or blended as its pass blends colour (or, where the exporter could not read the
   pass, as its saved `_SrcBlend` and `_DstBlend` say), with the record's culling, blended materials in their render
-  queues' order; and each particle system as a `MultiMeshInstance3D` under the root. `pack` takes the `GLTFState` a host's glTF document extensions read, and returns the glTF textures by index, as menu icons name them. Both are safe off the
+  queues' order, a Unity particle shader's record in its `_Color` past glTF's clamp to 1, unlit but for
+  Particles/Standard Surface; and each particle system as a `MultiMeshInstance3D` under the root. `pack` takes the `GLTFState` a host's glTF document extensions read, and returns the glTF textures by index, as menu icons name them. Both are safe off the
   main thread; the root is outside the tree.
 - `AvatarEvaluator` drives `Evaluator`: `set_parameter`, `set_builtin`, `set_eyes`, `set_head`, `pose(node,
   root_space)` for the bones the host moves, `evaluate(dt, root, others)` with each other avatar's `hands(player)` and `sockets(player)` (and

@@ -76,10 +76,17 @@ static func _queue(r: Dictionary) -> int:
 
 
 ## The glTF fallback `source` drawn as `record` says; an unknown shader without a blend or alpha test keeps the
-## fallback's alpha mode.
+## fallback's alpha mode. A Unity particle shader's record takes its own `_Color`, which glTF's colour factor clamps to
+## 1; all but Particles/Standard Surface draw unlit.
 static func apply(record: Dictionary, source: BaseMaterial3D, priority: int) -> BaseMaterial3D:
 	var out := source.duplicate() as BaseMaterial3D
 	out.cull_mode = _cull(record)
+	if record.get("shader") == "particles":
+		var tint: Variant = saved_color(record, "_Color")
+		if tint != null:
+			out.albedo_color = tint
+		if record.get("shaderName") != "Particles/Standard Surface":
+			out.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	var pair := blend(record)
 	var cut: Variant = cutoff(record)
 	if not pair.is_empty():
@@ -122,15 +129,21 @@ static func number(record: Dictionary, name: String) -> Variant:
 	return null
 
 
-## A colour property, stored sRGB-encoded as Unity holds it, decoded to linear; null where the shader saved none.
-static func color(record: Dictionary, name: String) -> Variant:
+## A colour property as Unity holds it, sRGB-encoded and unclamped; null where the shader saved none.
+static func saved_color(record: Dictionary, name: String) -> Variant:
 	for section: String in ["declared", "properties"]:
 		var props: Variant = record.get(section)
 		var v: Variant = props.get(name) if props is Dictionary else null
 		var c: Variant = v.get("color") if v is Dictionary else null
 		if _numbers(c, 4):
-			return Color(c[0], c[1], c[2], c[3]).srgb_to_linear()
+			return Color(c[0], c[1], c[2], c[3])
 	return null
+
+
+## A colour property, stored sRGB-encoded as Unity holds it, decoded to linear; null where the shader saved none.
+static func color(record: Dictionary, name: String) -> Variant:
+	var c: Variant = saved_color(record, name)
+	return (c as Color).srgb_to_linear() if c != null else null
 
 
 ## A texture property's Unity tiling and offset and the model's texture index: {texture, st}, or null where it names no

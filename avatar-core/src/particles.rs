@@ -31,7 +31,7 @@ pub struct Drawn {
 pub struct Look {
     pub mode: RenderMode,
     pub alignment: Alignment,
-    /// Unity's pivot in units of particle size, in glTF axes.
+    /// Unity's pivot in glTF axes, in units of particle size and, for a mesh, of the mesh's bounds' size too.
     pub pivot: Vec3,
     /// The glTF mesh a mesh renderer draws.
     pub mesh: Option<u32>,
@@ -280,6 +280,8 @@ struct Emitter {
 /// Every particle system of one avatar.
 pub struct Particles {
     index: HashMap<usize, usize>,
+    /// Each system's renderer's mesh bounds' size, for its pivot as a clip rereads the system.
+    bounds: Vec<Vec3>,
     specs: Vec<Spec>,
     driven: Vec<Driven>,
     plan: Plan,
@@ -302,7 +304,8 @@ impl Particles {
     pub fn new(avatar: &Avatar, parent: &[Option<usize>], clip_bindings: &[(usize, u32, String)]) -> Particles {
         let systems = &avatar.model.particle_systems;
         let index: HashMap<usize, usize> = systems.iter().enumerate().map(|(i, p)| (p.node.0 as usize, i)).collect();
-        let specs: Vec<Spec> = systems.iter().map(|p| Spec::read(p, &index)).collect();
+        let bounds: Vec<Vec3> = systems.iter().map(|p| mesh_bounds(avatar, p)).collect();
+        let specs: Vec<Spec> = systems.iter().zip(&bounds).map(|(p, b)| Spec::read(p, &index, *b)).collect();
         let mut driven: Vec<Driven> = vec![];
         for (value, node, property) in clip_bindings {
             let Some(&system) = index.get(&(*node as usize)) else { continue };
@@ -319,6 +322,7 @@ impl Particles {
             was_active: vec![false; specs.len()],
             plan: Plan::of(&specs),
             index,
+            bounds,
             specs,
             driven,
             parent: parent.to_vec(),
@@ -348,7 +352,7 @@ impl Particles {
             if !changed {
                 continue;
             }
-            let spec = Spec::read(&d.source, &self.index);
+            let spec = Spec::read(&d.source, &self.index, self.bounds[d.system]);
             replan |= spec.subs != self.specs[d.system].subs;
             self.particles[d.system].truncate(spec.max);
             self.specs[d.system] = spec;
@@ -431,10 +435,7 @@ impl Particles {
                 let aligned = match spec.look.alignment {
                     Alignment::World => own,
                     Alignment::Local => world.rotation * own,
-                    Alignment::Velocity => {
-                        let v = velocity.normalize_or_zero();
-                        (if v == Vec3::ZERO { Quat::IDENTITY } else { Quat::from_rotation_arc(Vec3::Z, v) }) * own
-                    }
+                    Alignment::Velocity => look_rotation(velocity) * own,
                     Alignment::View | Alignment::Facing => own,
                 };
                 Drawn {
@@ -689,7 +690,10 @@ fn place(shape: Shape, s: &ShapeSpec, r: &mut impl FnMut() -> f32) -> (Vec3, Vec
         let q = (1.0 - z * z).max(0.0).sqrt();
         Vec3::new(q * a.cos(), q * a.sin(), z)
     };
-    let radial = |r: &mut dyn FnMut() -> f32, power: f32| s.radius * lerp(1.0 - s.thickness, 1.0, r().powf(power));
+    // As Unity's own particles lie: a sphere's and a circle's shell filled evenly, a cone's base from
+    // sqrt(1 - thickness) of its radius out, a donut's tube linearly in radius.
+    let inner = 1.0 - s.thickness;
+    let radial = |r: &mut dyn FnMut() -> f32, from: f32, dims: f32| s.radius * lerp(from, 1.0, r()).powf(1.0 / dims);
     let arc = |r: &mut dyn FnMut() -> f32| s.arc.to_radians() * r();
     let (mut p, mut d) = match shape {
         Shape::Sphere | Shape::Hemisphere => {
@@ -697,11 +701,11 @@ fn place(shape: Shape, s: &ShapeSpec, r: &mut impl FnMut() -> f32) -> (Vec3, Vec
             if shape == Shape::Hemisphere {
                 d.z = d.z.abs();
             }
-            (d * radial(r, 1.0 / 3.0), d)
+            (d * radial(r, inner.powi(3), 3.0), d)
         }
         Shape::Cone | Shape::ConeVolume => {
             let a = arc(r);
-            let rad = radial(r, 0.5);
+            let rad = radial(r, inner, 2.0);
             let (c, sn) = (a.cos(), a.sin());
             let spread = if s.radius > 0.0 { rad / s.radius } else { 0.0 };
             let tilt = s.angle.to_radians() * spread;
@@ -713,14 +717,14 @@ fn place(shape: Shape, s: &ShapeSpec, r: &mut impl FnMut() -> f32) -> (Vec3, Vec
         Shape::Circle => {
             let a = arc(r);
             let d = Vec3::new(a.cos(), a.sin(), 0.0);
-            (d * radial(r, 0.5), d)
+            (d * radial(r, inner * inner, 2.0), d)
         }
         Shape::Edge => (Vec3::new(s.radius * (2.0 * r() - 1.0), 0.0, 0.0), Vec3::Y),
         Shape::Donut => {
             let a = arc(r);
             let ring = Vec3::new(a.cos(), a.sin(), 0.0);
             let b = std::f32::consts::TAU * r();
-            let tube = (ring * b.cos() + Vec3::Z * b.sin()) * s.donut * lerp(1.0 - s.thickness, 1.0, r().sqrt());
+            let tube = (ring * b.cos() + Vec3::Z * b.sin()) * s.donut * lerp(inner, 1.0, r());
             (ring * s.radius + tube, tube.normalize_or_zero())
         }
         Shape::Rectangle => (Vec3::new(r() - 0.5, r() - 0.5, 0.0), Vec3::Z),
@@ -740,7 +744,8 @@ fn place(shape: Shape, s: &ShapeSpec, r: &mut impl FnMut() -> f32) -> (Vec3, Vec
 }
 
 impl Spec {
-    fn read(p: &ParticleSystem, index: &HashMap<usize, usize>) -> Spec {
+    /// `bounds` is the size of the bounds of the mesh the renderer draws, which scales a mesh's pivot.
+    fn read(p: &ParticleSystem, index: &HashMap<usize, usize>, bounds: Vec3) -> Spec {
         let s = &p.system;
         let m = module(s, "InitialModule");
         let mm = |f: &BTreeMap<String, Serialized>, k: &str| MinMax::read(f.get(k));
@@ -828,19 +833,25 @@ impl Spec {
             })
             .unwrap_or_default();
         let r = &p.renderer;
+        let mesh = match r.get("m_Mesh") {
+            Some(Serialized::Mesh(m)) => Some(m.0),
+            _ => None,
+        };
+        let mode = match int(r.get("m_RenderMode")) {
+            Some(1) => RenderMode::Stretch,
+            Some(2) => RenderMode::HorizontalBillboard,
+            Some(3) => RenderMode::VerticalBillboard,
+            Some(4) => RenderMode::Mesh,
+            Some(5) => RenderMode::None,
+            _ => RenderMode::Billboard,
+        };
+        let bounds = if mode == RenderMode::Mesh { bounds } else { Vec3::ONE };
         let pivot = match r.get("m_Pivot") {
-            Some(Serialized::Vector3(v)) => Vec3::new(-v[0], v[1], v[2]),
+            Some(Serialized::Vector3(v)) => Vec3::new(-v[0], v[1], v[2]) * bounds,
             _ => Vec3::ZERO,
         };
         let look = Look {
-            mode: match int(r.get("m_RenderMode")) {
-                Some(1) => RenderMode::Stretch,
-                Some(2) => RenderMode::HorizontalBillboard,
-                Some(3) => RenderMode::VerticalBillboard,
-                Some(4) => RenderMode::Mesh,
-                Some(5) => RenderMode::None,
-                _ => RenderMode::Billboard,
-            },
+            mode,
             alignment: match int(r.get("m_RenderAlignment")) {
                 Some(1) => Alignment::World,
                 Some(2) => Alignment::Local,
@@ -849,10 +860,7 @@ impl Spec {
                 _ => Alignment::View,
             },
             pivot,
-            mesh: match r.get("m_Mesh") {
-                Some(Serialized::Mesh(m)) => Some(m.0),
-                _ => None,
-            },
+            mesh,
         };
         Spec {
             node: p.node.0 as usize,
@@ -893,6 +901,30 @@ impl Spec {
     }
 }
 
+/// The size of the bounds of the glTF mesh `p`'s renderer draws, from its primitives' position bounds; one without a
+/// mesh or bounds, 1.
+fn mesh_bounds(avatar: &Avatar, p: &ParticleSystem) -> Vec3 {
+    match p.renderer.get("m_Mesh") {
+        Some(Serialized::Mesh(m)) => bounds_size(avatar, m.0 as usize).unwrap_or(Vec3::ONE),
+        _ => Vec3::ONE,
+    }
+}
+
+fn bounds_size(avatar: &Avatar, mesh: usize) -> Option<Vec3> {
+    let g = &avatar.gltf;
+    let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+    for primitive in g.get("meshes")?.get(mesh)?.get("primitives")?.as_array()? {
+        let accessor = g.get("accessors")?.get(primitive.get("attributes")?.get("POSITION")?.as_u64()? as usize)?;
+        let corner = |k: &str| -> Option<Vec3> {
+            let v = accessor.get(k)?.as_array()?;
+            Some(Vec3::new(v.first()?.as_f64()? as f32, v.get(1)?.as_f64()? as f32, v.get(2)?.as_f64()? as f32))
+        };
+        lo = lo.min(corner("min")?);
+        hi = hi.max(corner("max")?);
+    }
+    hi.cmpge(lo).all().then_some(hi - lo)
+}
+
 fn module(s: &BTreeMap<String, Serialized>, name: &str) -> Option<BTreeMap<String, Serialized>> {
     match s.get(name) {
         Some(Serialized::Struct(f)) => Some(f.clone()),
@@ -928,6 +960,17 @@ fn in_space(v: Vec3, given: Space, sim: Space, world: &Transform) -> Vec3 {
         (Space::Local, Space::World) => world.rotation * v,
         _ => v,
     }
+}
+
+/// Unity's `Quaternion.LookRotation(forward, Vector3.up)` in Unity's axes: Z along `forward`, X level, Y up; for a
+/// vertical or zero `forward`, the shortest turn from Z.
+fn look_rotation(forward: Vec3) -> Quat {
+    let z = forward.normalize_or(Vec3::Z);
+    let x = Vec3::Y.cross(z).normalize_or_zero();
+    if x == Vec3::ZERO {
+        return Quat::from_rotation_arc(Vec3::Z, z);
+    }
+    Quat::from_mat3(&glam::Mat3::from_cols(x, z.cross(x), z))
 }
 
 fn unit_random(seed: u32) -> f32 {

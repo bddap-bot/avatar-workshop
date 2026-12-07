@@ -138,6 +138,45 @@ fn a_receiver_drives_its_parameter_from_the_frame_after_it_starts() {
     assert_eq!(step(&active), Some(1.0));
 }
 
+/// A receiver running when the avatar loads reads what it overlaps on the first frame, a proximity receiver its depth
+/// too, and one that stops running sets its parameter to 0 on that frame, as a corpus recording showed of a receiver
+/// on at load and disabled the next frame.
+#[test]
+fn a_receiver_running_at_load_reads_at_once_and_drops_to_zero_when_it_stops() {
+    let (avatar, nodes, names) = probe();
+    let node = |name: &str| names.iter().position(|n| n == name).unwrap();
+    let first = |receiver: &str| {
+        let mut contacts = avatar_core::contacts::Contacts::new(&avatar).unwrap();
+        let r = node(receiver);
+        let k = contacts
+            .receivers()
+            .iter()
+            .position(|c| c.node.0 as usize == r)
+            .unwrap();
+        let mut locals = nodes.rest.clone();
+        locals[node("SelfSender")].translation = nodes.rest[r].translation;
+        let at = world(&nodes, &locals);
+        let mut active = vec![true; nodes.parent.len()];
+        contacts.advance(1.0 / 60.0, &at, &active, &[], true);
+        let loaded = contacts.values()[k];
+        active[r] = false;
+        contacts.advance(1.0 / 60.0, &at, &active, &[], true);
+        let stopped = contacts.values()[k];
+        contacts.advance(1.0 / 60.0, &at, &active, &[], true);
+        (loaded, stopped, contacts.values()[k])
+    };
+    assert_eq!(
+        first("Constant Sphere"),
+        (Some(1.0), Some(0.0), None),
+        "read on the first frame, 0 on the frame it stops, then left to the animator"
+    );
+    let (depth, ..) = first("Proximity Sphere");
+    assert!(
+        depth.is_some_and(|d| d > 0.5),
+        "a proximity receiver reads its depth on the first frame: {depth:?}"
+    );
+}
+
 /// The core places VRChat's standard senders on custom colliders other than the fingers' where the recording found
 /// them: on each collider's bone, with the collider's shape, offsets and the part and side tags. The fingers' and the
 /// automatic ones', which the client places apart from the emulator, have their own tests.

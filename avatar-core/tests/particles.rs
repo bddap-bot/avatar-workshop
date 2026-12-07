@@ -204,3 +204,137 @@ fn a_clip_setting_a_start_colour_colours_new_particles() {
     assert!(!reds(&white).is_empty() && reds(&white).iter().all(|r| *r == 1.0), "{:?}", reds(&white));
     assert!(!reds(&cyan).is_empty() && reds(&cyan).iter().all(|r| *r == 0.0), "{:?}", reds(&cyan));
 }
+
+fn set(p: &mut ParticleSystem, module: &str, pairs: Vec<(&str, Serialized)>) {
+    let entry = p
+        .system
+        .entry(module.to_string())
+        .or_insert_with(|| fields(vec![("enabled", Serialized::Bool(true))]));
+    let Serialized::Struct(m) = entry else {
+        unreachable!()
+    };
+    m.extend(pairs.into_iter().map(|(k, v)| (k.to_string(), v)));
+}
+
+/// Unity's radius thickness, measured from 4000 particles each of a cone (4), circle (10), sphere (0), hemisphere (2)
+/// and donut (17), radius 1 (a donut's tube 0.25), thickness 0.75: the 5th, 25th, 50th, 75th and 95th percentiles of
+/// each particle's distance from the centre (a donut's from its ring, over the tube's radius).
+#[test]
+fn shell_thickness_places_particles_as_unity_does() {
+    let unity: [(i64, [f32; 5]); 5] = [
+        (4, [0.529, 0.652, 0.785, 0.9, 0.982]),
+        (10, [0.331, 0.545, 0.731, 0.878, 0.979]),
+        (0, [0.407, 0.648, 0.799, 0.913, 0.984]),
+        (2, [0.403, 0.641, 0.811, 0.916, 0.984]),
+        (17, [0.287, 0.438, 0.625, 0.815, 0.966]),
+    ];
+    for (shape, want) in unity {
+        let mut avatar = fixture();
+        let mut p = system(1, 4000.0, 5.0, &[]);
+        set(
+            &mut p,
+            "InitialModule",
+            vec![
+                ("startSpeed", constant(0.0)),
+                ("maxNumParticles", Serialized::Int(4000)),
+            ],
+        );
+        set(
+            &mut p,
+            "ShapeModule",
+            vec![
+                ("type", Serialized::Int(shape)),
+                ("radius", fields(vec![("value", Serialized::Float(1.0))])),
+                ("radiusThickness", Serialized::Float(0.75)),
+                ("arc", fields(vec![("value", Serialized::Float(360.0))])),
+                ("donutRadius", Serialized::Float(0.25)),
+            ],
+        );
+        avatar.model.particle_systems = vec![p];
+        let mut ev = Evaluator::new(&avatar).unwrap();
+        ev.evaluate(&input(1.0 / 60.0, Transform::IDENTITY));
+        let at = ev.output().space[1];
+        let mut r: Vec<f32> = ev
+            .particles()
+            .drawn(0)
+            .iter()
+            .map(|d| {
+                let l = at.rotation.inverse() * (d.position - at.translation) / at.scale;
+                match shape {
+                    4 | 10 => l.truncate().length(),
+                    17 => Vec3::new(l.truncate().length() - 1.0, l.z, 0.0).length() / 0.25,
+                    _ => l.length(),
+                }
+            })
+            .collect();
+        assert_eq!(r.len(), 4000);
+        r.sort_by(f32::total_cmp);
+        let got: Vec<f32> = [0.05, 0.25, 0.5, 0.75, 0.95]
+            .iter()
+            .map(|q| r[(q * 3999.0) as usize])
+            .collect();
+        assert!(
+            got.iter().zip(want).all(|(g, w)| (g - w).abs() < 0.03),
+            "shape {shape}: {got:?}, Unity {want:?}"
+        );
+    }
+}
+
+/// Unity offsets a mesh particle by its pivot times the mesh's bounds' size, as its drawn particle meshes showed: two
+/// meshes of different heights under one pivot moved by that pivot times each one's height. A billboard's stays in
+/// units of its size.
+#[test]
+fn a_mesh_pivot_is_scaled_by_the_mesh_bounds() {
+    let mut avatar = fixture();
+    let accessors = avatar.gltf["accessors"].as_array_mut().unwrap();
+    let mut taller = accessors[0].clone();
+    taller["min"] = serde_json::json!([-0.75, 0.5, -0.5]);
+    taller["max"] = serde_json::json!([0.75, 2.5, 0.3]);
+    accessors.push(taller);
+    let added = accessors.len() - 1;
+    avatar.gltf["meshes"][0]["primitives"][1]["attributes"]["POSITION"] = serde_json::json!(added);
+    let look = |mode: i64| {
+        let mut avatar = avatar.clone();
+        let mut p = system(1, 1.0, 5.0, &[]);
+        p.renderer = [("m_RenderMode", Serialized::Int(mode)), ("m_Mesh", Serialized::Mesh(avatar_core::model::MeshIndex(0))), ("m_Pivot", Serialized::Vector3([0.2, 0.31, -0.5]))]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect();
+        avatar.model.particle_systems = vec![p];
+        Evaluator::new(&avatar).unwrap().particles().look(0).pivot
+    };
+    let pivot = Vec3::new(-0.2, 0.31, -0.5);
+    assert!((look(4) - pivot * Vec3::new(1.5, 2.508_460_5, 0.8)).length() < 1e-5, "the bounds of every primitive: {}", look(4));
+    assert_eq!(look(0), pivot);
+}
+
+/// A velocity-aligned particle turns as Unity's `Quaternion.LookRotation(velocity, up)` and then by its own rotation:
+/// unturned, its Z along its travel, its X level and its Y up, which Unity's own drawn meshes showed.
+#[test]
+fn a_velocity_aligned_particle_turns_as_look_rotation_then_its_own() {
+    let mut avatar = fixture();
+    let mut p = system(1, 1.0, 5.0, &[]);
+    set(&mut p, "ShapeModule", vec![
+        ("type", Serialized::Int(4)),
+        ("angle", Serialized::Float(0.0)),
+        ("radius", fields(vec![("value", Serialized::Float(0.0))])),
+        ("m_Rotation", Serialized::Vector3([-30.0, 40.0, 0.0])),
+    ]);
+    p.renderer = [("m_RenderMode", Serialized::Int(4)), ("m_RenderAlignment", Serialized::Int(4))].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+    let turned = |roll: f32| {
+        let mut avatar = avatar.clone();
+        let mut p = p.clone();
+        set(&mut p, "InitialModule", vec![("startRotation", constant(roll))]);
+        avatar.model.particle_systems = vec![p];
+        let mut ev = Evaluator::new(&avatar).unwrap();
+        ev.evaluate(&input(1.0 / 60.0, Transform::IDENTITY));
+        ev.particles().drawn(0)[0]
+    };
+    let d = turned(0.0);
+    let travel = d.velocity.normalize();
+    assert!(travel.y.abs() > 0.3, "a travel off the horizontal plane tests the roll: {travel}");
+    assert!((d.rotation * Vec3::Z).distance(travel) < 1e-4, "{d:?}");
+    assert!((d.rotation * Vec3::X).y.abs() < 1e-4 && (d.rotation * Vec3::Y).y > 0.0, "{d:?}");
+    let rolled = turned(0.7);
+    assert!((rolled.rotation * Vec3::Z).distance(travel) < 1e-4, "the own roll turns about the travel: {rolled:?}");
+}
