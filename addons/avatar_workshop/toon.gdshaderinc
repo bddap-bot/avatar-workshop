@@ -1,4 +1,4 @@
-// Follows square_root_blend.gdshaderinc, sps.gdshaderinc and particle_billboard.gdshaderinc in each shader toon.gd makes (RenderState.shader_material).
+// Follows square_root_blend.gdshaderinc, sps.gdshaderinc, particle_billboard.gdshaderinc and unity_space.gdshaderinc in each shader toon.gd makes (RenderState.shader_material).
 uniform vec4 base_color = vec4(1.0);
 uniform sampler2D base_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
 // Unity's tiling (xy) and offset (zw) of the base texture.
@@ -165,11 +165,6 @@ varying vec3 shade2;
 varying vec4 coat;
 varying vec3 coat_reflection;
 #endif
-
-vec2 unity_space(vec2 uv, vec4 st) {
-	vec2 s = vec2(uv.x, 1.0 - uv.y) * st.xy + st.zw;
-	return vec2(s.x, 1.0 - s.y);
-}
 
 void vertex() {
 #if defined(PARTICLE_BILLBOARD) || defined(PARTICLE_BILLBOARD_Y)

@@ -1,7 +1,7 @@
 extends SceneTree
 
 const Toon = preload("res://addons/avatar_workshop/toon.gd")
-const MToon = preload("res://addons/avatar_workshop/mtoon.gd")
+const RenderState = preload("res://addons/avatar_workshop/render_state.gd")
 var failures := 0
 var count := 0
 
@@ -152,11 +152,11 @@ func _init() -> void:
 	var lit := Toon.material({"shader": "liltoon"}, textures, glowing, 0, false)
 	check(near(lit.get_shader_parameter("emission"), Vector3(e.r, e.g, e.b)) and lit.get_shader_parameter("emission_texture") == textures[0], "emission is the glTF fallback's, linear")
 
-	var setting: Variant = ProjectSettings.get_setting(MToon.SQUARE_ROOT_SCENE_BUFFER, false)
-	ProjectSettings.set_setting(MToon.SQUARE_ROOT_SCENE_BUFFER, true)
+	var setting: Variant = ProjectSettings.get_setting(RenderState.SQUARE_ROOT_SCENE_BUFFER, false)
+	ProjectSettings.set_setting(RenderState.SQUARE_ROOT_SCENE_BUFFER, true)
 	var fitted := Toon.material({"shader": "poiyomi", "blend": mix()}, textures, null, 0, false)
 	var added := Toon.material({"shader": "poiyomi", "blend": {"srcColor": "one", "dstColor": "one"}}, textures, null, 0, false)
-	ProjectSettings.set_setting(MToon.SQUARE_ROOT_SCENE_BUFFER, setting)
+	ProjectSettings.set_setting(RenderState.SQUARE_ROOT_SCENE_BUFFER, setting)
 	check(code(fitted).contains("#define SQUARE_ROOT_BLEND") and code(fitted).contains("blend_premul_alpha") and not code(added).contains("SQUARE_ROOT_BLEND") and code(added).contains("blend_add"), "over a square-root scene buffer, alpha mixing fits linear mixing; an additive blend adds")
 	check(code(Toon.material({"shader": "liltoon"}, textures, null, 0, true)).contains("#define SPS"), "a plug material bends")
 

@@ -285,11 +285,11 @@ fn faced(look: &Look) -> bool {
     look.mode == RenderMode::Stretch || look.mode == RenderMode::Billboard && matches!(look.alignment, Alignment::View | Alignment::Facing)
 }
 
-/// A particle system's copy of `source`: a standard material made to billboard as its renderer says and to take each
-/// particle's colour under one of Unity's particle shaders, which alone do; a shader material with every pass drawn
+/// A particle system's copy of `source`: a standard material made to billboard as its renderer says, taking no
+/// particle's colour, as only Unity's particle shaders (`RenderState.particles`) do; a shader material with every pass drawn
 /// with its shader's `PARTICLE_BILLBOARD` or `PARTICLE_BILLBOARD_Y` variant where the shader honours it
 /// (`particle_billboard.gdshaderinc`); any other material shared as it is.
-fn particle_copy(source: &Gd<Material>, look: &Look, particle_shader: bool) -> Copy {
+fn particle_copy(source: &Gd<Material>, look: &Look) -> Copy {
     if source.clone().try_cast::<ShaderMaterial>().is_ok() {
         let define = billboard(look).map(|b| if b == Billboard::Vertical { "PARTICLE_BILLBOARD_Y" } else { "PARTICLE_BILLBOARD" });
         let mut copies: Vec<Gd<ShaderMaterial>> = passes(source).iter().map(copy).collect();
@@ -308,7 +308,7 @@ fn particle_copy(source: &Gd<Material>, look: &Look, particle_shader: bool) -> C
     }
     let Ok(m) = source.clone().try_cast::<BaseMaterial3D>() else { return Copy::Shared(source.clone()) };
     let mut m = m.duplicate_resource();
-    m.set_flag(Flags::ALBEDO_FROM_VERTEX_COLOR, particle_shader);
+    m.set_flag(Flags::ALBEDO_FROM_VERTEX_COLOR, false);
     m.set_flag(Flags::BILLBOARD_KEEP_SCALE, true);
     match billboard(look) {
         Some(Billboard::Vertical) => m.set_billboard_mode(BillboardMode::FIXED_Y),
@@ -392,17 +392,26 @@ fn source(code: &str) -> String {
 }
 
 /// A shader material takes the record's `_Color` and `_MainTex` tiling and offset as `toon.gd` and `mtoon.gd` set them:
-/// `base_color` linear, `uv_transform` in Unity's UV space.
+/// `base_color` linear, `uv_transform` in Unity's UV space; a Unity particle shader's record as `RenderState.particles`
+/// sets them: a legacy shader's `_TintColor` doubled as `base_color`, and `_EmissionColor` linear as `emission` where
+/// that set one.
 fn paint<'a>(copy: &Copy, record: &avatar_core::model::Material, bound: impl Iterator<Item = (&'a str, f32)>) {
     let mut st = match record.property("_MainTex") {
         Some(MaterialProperty::Texture(t)) => Some([t.tiling[0], t.tiling[1], t.offset[0], t.offset[1]]),
         _ => None,
     };
-    let mut base = match record.property("_Color") {
+    let particles = record.shader == ShaderFamily::Particles;
+    let (tint, scale) = if particles && record.declared.contains_key("_TintColor") { ("_TintColor", 2.0) } else { ("_Color", 1.0) };
+    let mut base = match record.property(tint) {
         Some(MaterialProperty::Color(c)) => Some(*c),
         _ => None,
     };
-    let (mut st_bound, mut base_bound) = (false, false);
+    let mut glow = match record.property("_EmissionColor") {
+        Some(MaterialProperty::Color(c)) if particles => Some(*c),
+        _ if particles => Some([0.0, 0.0, 0.0, 1.0]),
+        _ => None,
+    };
+    let (mut st_bound, mut base_bound, mut glow_bound) = (false, false, false);
     for (property, value) in bound {
         let (name, channel) = material_channel(property);
         let i = channel.unwrap_or(0);
@@ -415,9 +424,15 @@ fn paint<'a>(copy: &Copy, record: &avatar_core::model::Material, bound: impl Ite
                     a[i] = value;
                     m.set_albedo(Color::from_rgba(a[0], a[1], a[2], a[3]));
                 }
-                if let (Some(c), "_Color") = (&mut base, name) {
+                if let (Some(c), true) = (&mut base, name == tint) {
                     c[i] = value;
                     base_bound = true;
+                }
+            }
+            "_EmissionColor" => {
+                if let Some(c) = &mut glow {
+                    c[i] = value;
+                    glow_bound = true;
                 }
             }
             "_MainTex_ST" => {
@@ -444,10 +459,15 @@ fn paint<'a>(copy: &Copy, record: &avatar_core::model::Material, bound: impl Ite
                 let mut m = m.clone();
                 if let (true, Some([r, g, b, a])) = (*has_base, base.filter(|_| base_bound)) {
                     let c = Color::from_rgba(r, g, b, a).srgb_to_linear();
-                    m.set_shader_parameter("base_color", &Vector4::new(c.r, c.g, c.b, c.a).to_variant());
+                    m.set_shader_parameter("base_color", &(Vector4::new(c.r, c.g, c.b, c.a) * scale).to_variant());
                 }
                 if let (true, Some([tx, ty, ox, oy])) = (*has_uv, st) {
                     m.set_shader_parameter("uv_transform", &Vector4::new(tx, ty, ox, oy).to_variant());
+                }
+                // `RenderState.particles` sets `emission` only on a record that emits.
+                if let Some([r, g, b, _]) = glow.filter(|_| glow_bound && !m.get_shader_parameter("emission").is_nil()) {
+                    let c = Color::from_rgba(r, g, b, 1.0).srgb_to_linear();
+                    m.set_shader_parameter("emission", &Vector3::new(c.r, c.g, c.b).to_variant());
                 }
             }
         }
@@ -466,8 +486,7 @@ fn dress_particles(s: &mut Scene, e: &Evaluator, slots: &[Vec<u32>], records: &[
         if swapped {
             let drawn = material.and_then(|i| {
                 let source = s.materials.get(i as usize)?;
-                let particle_shader = records.get(i as usize).is_some_and(|r| r.shader == ShaderFamily::Particles);
-                Some(draw.copies.entry(i).or_insert_with(|| particle_copy(source, &e.particles().look(k), particle_shader)).material())
+                Some(draw.copies.entry(i).or_insert_with(|| particle_copy(source, &e.particles().look(k))).material())
             });
             draw.instance.set_material_override(drawn.as_ref());
             draw.material = material;

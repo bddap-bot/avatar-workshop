@@ -374,3 +374,108 @@ fn a_velocity_aligned_particle_turns_as_look_rotation_then_its_own() {
     let rolled = turned(0.7);
     assert!((rolled.rotation * Vec3::Z).distance(travel) < 1e-4, "the own roll turns about the travel: {rolled:?}");
 }
+
+/// A looping world-space system on node 1 birthing still particles at 30 a second, `module` set on it as given.
+fn still(module: Option<(&str, Vec<(&str, Serialized)>)>) -> ParticleSystem {
+    let mut p = system(1, 0.0, 5.0, &[]);
+    p.system.insert("looping".to_string(), Serialized::Bool(true));
+    set(&mut p, "InitialModule", vec![("startSpeed", constant(0.0))]);
+    set(&mut p, "EmissionModule", vec![("rateOverTime", constant(30.0))]);
+    if let Some((name, pairs)) = module {
+        set(&mut p, name, pairs);
+    }
+    p
+}
+
+/// The drawn particles after a second of the root moving along +X at 1 m/s.
+fn carried(p: ParticleSystem) -> Vec<avatar_core::particles::Drawn> {
+    let mut avatar = fixture();
+    avatar.model.particle_systems = vec![p];
+    let mut ev = Evaluator::new(&avatar).unwrap();
+    for i in 0..60 {
+        ev.evaluate(&input(1.0 / 60.0, Transform { translation: Vec3::new(i as f32 / 60.0, 0.0, 0.0), ..Transform::IDENTITY }));
+    }
+    ev.particles().drawn(0)
+}
+
+/// Unity's inherit velocity module: in Initial mode each particle born from a moving emitter leaves at its share of
+/// the emitter's velocity; in Current mode each moves with that share of the emitter's present velocity, in the
+/// system's own time, which its simulation speed runs. A local-space
+/// system, whose particles move with the emitter already, inherits none.
+#[test]
+fn particles_inherit_their_share_of_a_moving_emitter_velocity() {
+    let share = |mode: i64, v: f32| Some(("InheritVelocityModule", vec![("m_Mode", Serialized::Int(mode)), ("m_Curve", constant(v))]));
+    let speeds = |d: &[avatar_core::particles::Drawn]| d.iter().map(|d| d.velocity).collect::<Vec<_>>();
+    let plain = carried(still(None));
+    assert!(plain.len() > 20 && speeds(&plain).iter().all(|v| *v == Vec3::ZERO), "{:?}", speeds(&plain));
+    let initial = carried(still(share(0, 0.5)));
+    assert!(initial.len() > 20, "{}", initial.len());
+    assert!(speeds(&initial[1..]).iter().all(|v| v.distance(Vec3::new(0.5, 0.0, 0.0)) < 1e-3), "half the emitter's 1 m/s along +X: {:?}", speeds(&initial));
+    let behind = |d: &[avatar_core::particles::Drawn]| d.iter().map(|d| d.position.x).fold(f32::MAX, f32::min);
+    assert!(behind(&initial) > behind(&plain) + 0.3, "the oldest particle has travelled after the emitter: {} {}", behind(&initial), behind(&plain));
+    let current = carried(still(share(1, 1.0)));
+    let newest = current.last().unwrap().position;
+    assert!(current.len() > 20 && current.iter().all(|d| d.position.distance(newest) < 0.02), "every particle keeps up with the emitter: {:?}", current.iter().map(|d| d.position).collect::<Vec<_>>());
+    assert!(current[..current.len() - 1].iter().all(|d| d.velocity.distance(Vec3::new(1.0, 0.0, 0.0)) < 1e-3), "and is drawn moving with it, as velocity alignment reads it: {:?}", speeds(&current));
+    let mut fast = still(share(1, 0.5));
+    fast.system.insert("simulationSpeed".to_string(), Serialized::Float(2.0));
+    let fast = carried(fast);
+    let newest = fast.last().unwrap().position;
+    assert!(fast.len() > 20 && fast.iter().all(|d| d.position.distance(newest) < 0.02), "at twice the simulation speed, half the share keeps up: {:?}", fast.iter().map(|d| d.position).collect::<Vec<_>>());
+    let mut local = still(share(0, 1.0));
+    local.system.insert("moveWithTransform".to_string(), Serialized::Int(0));
+    let local = carried(local);
+    assert!(local.iter().all(|d| d.velocity == Vec3::ZERO), "{:?}", speeds(&local));
+}
+
+/// Unity's noise module moves particles through a smooth field: still particles born across a sphere drift apart, each
+/// by its own path, no faster than the strength, the same on every run, and only where the module is enabled.
+#[test]
+fn noise_moves_particles_smoothly_bounded_and_deterministically() {
+    let spread = |noise: Option<Vec<(&str, Serialized)>>| {
+        let mut p = system(1, 40.0, 5.0, &[]);
+        set(&mut p, "InitialModule", vec![("startSpeed", constant(0.0))]);
+        set(&mut p, "ShapeModule", vec![("type", Serialized::Int(0)), ("radius", fields(vec![("value", Serialized::Float(2.0))]))]);
+        if let Some(n) = noise {
+            set(&mut p, "NoiseModule", n);
+        }
+        let mut avatar = fixture();
+        avatar.model.particle_systems = vec![p];
+        let mut ev = Evaluator::new(&avatar).unwrap();
+        ev.evaluate(&input(1.0 / 60.0, Transform::IDENTITY));
+        let born: Vec<Vec3> = ev.particles().drawn(0).iter().map(|d| d.position).collect();
+        let mut path = vec![];
+        for _ in 0..60 {
+            ev.evaluate(&input(1.0 / 60.0, Transform::IDENTITY));
+            path.push(ev.particles().drawn(0).iter().map(|d| d.position).collect::<Vec<_>>());
+        }
+        (born, path)
+    };
+    let module = || vec![("strength", constant(0.8)), ("frequency", Serialized::Float(1.5)), ("damping", Serialized::Bool(false)), ("scrollSpeed", constant(0.3))];
+    let (born, path) = spread(Some(module()));
+    let last = path.last().unwrap();
+    let (born_undamped, moved_last) = (born.clone(), last.clone());
+    assert_eq!(born.len(), 40);
+    let moved: Vec<Vec3> = born.iter().zip(last).map(|(a, b)| *b - *a).collect();
+    assert!(moved.iter().filter(|m| m.length() > 0.05).count() > 30, "the field moves particles: {moved:?}");
+    assert!(moved.iter().all(|m| m.abs().max_element() <= 0.8 + 1e-4), "no axis faster than the strength over a second: {moved:?}");
+    assert!(moved.windows(2).filter(|w| w[0].distance(w[1]) > 0.05).count() > 30, "each particle by its own path: {moved:?}");
+    for w in path.windows(2) {
+        assert!(w[0].iter().zip(&w[1]).all(|(a, b)| a.distance(*b) < 0.8 * 3f32.sqrt() / 60.0 + 1e-4), "a smooth step");
+    }
+    assert_eq!(spread(Some(module())).1, path, "the same on every run");
+    let (calm, still) = spread(None);
+    assert_eq!(&calm, still.last().unwrap(), "without the module still particles stay");
+    let mut octaves = module();
+    octaves.extend([("octaves", Serialized::Int(3)), ("octaveMultiplier", Serialized::Float(0.5)), ("octaveScale", Serialized::Float(2.0))]);
+    let (born, path) = spread(Some(octaves));
+    assert!(born.iter().zip(path.last().unwrap()).all(|(a, b)| (*b - *a).abs().max_element() <= 0.8 * 1.75 + 1e-4), "three octaves add at most 1 + 0.5 + 0.25 of the strength");
+    assert!(born.iter().zip(path.last().unwrap()).zip(&moved).any(|((a, b), m)| (*b - *a).distance(*m) > 0.01), "octaves change the paths");
+    let mut damped = module();
+    damped.retain(|(k, _)| *k != "damping");
+    let fastest = |born: &[Vec3], last: &[Vec3]| born.iter().zip(last).map(|(a, b)| (*b - *a).abs().max_element()).fold(0.0, f32::max);
+    let undamped = fastest(&born_undamped, &moved_last);
+    let (born, path) = spread(Some(damped));
+    let damped = fastest(&born, path.last().unwrap());
+    assert!(undamped > 0.8 / 1.5 && damped <= 0.8 / 1.5 + 1e-4, "damping, on by default, divides the strength by the frequency: {undamped} {damped}");
+}

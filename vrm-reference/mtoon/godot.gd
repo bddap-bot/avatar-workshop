@@ -6,7 +6,7 @@ extends SceneTree
 ## OUT_DIR/materials.json.
 
 const AvatarScene = preload("res://addons/avatar_workshop/avatar_scene.gd")
-const MToon = preload("res://addons/avatar_workshop/mtoon.gd")
+const RenderState = preload("res://addons/avatar_workshop/render_state.gd")
 const Draw = preload("res://replay/draw.gd")
 
 
@@ -41,7 +41,7 @@ func _run(args: Array) -> void:
 		packed.json.erase("materials")
 	var square_root: bool = await Draw.square_root_scene(self)
 	print("scene buffer mixes square roots: ", square_root)
-	ProjectSettings.set_setting(MToon.SQUARE_ROOT_SCENE_BUFFER, square_root)
+	ProjectSettings.set_setting(RenderState.SQUARE_ROOT_SCENE_BUFFER, square_root)
 	var instance := AvatarScene.instance(packed)
 	root.add_child(instance.root)
 	instance.evaluator.evaluate(1.0 / 60.0, Transform3D.IDENTITY, [])

@@ -141,6 +141,7 @@ func run() -> void:
 	audio_link()
 	particle_materials()
 	particle_standard_material()
+	particle_emission()
 	particle_billboards()
 	for scale in [Vector3.ONE, Vector3(1.5, 1.5, 1.5), Vector3(-1, 1, 1)]:
 		particle_frame(true, scale)
@@ -529,6 +530,38 @@ func particle_standard_material() -> void:
 	for d: MultiMeshInstance3D in [coloured, tiled]:
 		if d:
 			d.free()
+
+
+## Under a Unity particle shader's record that enables emission, a clip's `_EmissionColor` reaches the particles'
+## copy, linear, the channels it does not bind kept at the saved colour; under one that does not, it adds none: the
+## synthetic fixture's first clip swaps the emitter's first material to its unknown record, made an unlit particle one.
+## A legacy particle record's bound `_TintColor` is doubled.
+func particle_emission() -> void:
+	var edits := func(keywords: String) -> Dictionary:
+		return {
+			"{\"renderer\":12,\"slot\":0,\"keys\":[{\"time\":0.0,\"material\":0}]}": "{\"renderer\":12,\"slot\":0,\"keys\":[{\"time\":0.0,\"material\":5}]}",
+			"{\"shader\":\"unknown\",\"shaderName\":\"Custom/Sparkles\",\"properties\":{},\"declared\":{},\"keywords\":[]": "{\"shader\":\"particles\",\"shaderName\":\"Particles/Standard Unlit\",\"properties\":{},\"declared\":{\"_EmissionColor\":{\"color\":[0.5,2,1,1]}},\"keywords\":[%s]" % keywords,
+		}
+	var glowing := particle_drawn("_EmissionColor.b", 1, edits.call("\"_EMISSION\""))
+	var m := glowing.material_override as ShaderMaterial if glowing else null
+	var want := Color(0.5, 2.0, 0.25).srgb_to_linear()
+	var e: Variant = m.get_shader_parameter("emission") if m else null
+	check(e is Vector3 and (e as Vector3).is_equal_approx(Vector3(want.r, want.g, want.b)), "the clip's emission channel reaches an emitting particle material, linear: %s" % [e])
+	var dark := particle_drawn("_EmissionColor.b", 1, edits.call(""))
+	var d := dark.material_override as ShaderMaterial if dark else null
+	check(d != null and d.get_shader_parameter("emission") == null, "a particle material without emission takes none from the clip: %s" % [d.get_shader_parameter("emission") if d else null])
+	var legacy := {
+		"{\"renderer\":12,\"slot\":0,\"keys\":[{\"time\":0.0,\"material\":0}]}": "{\"renderer\":12,\"slot\":0,\"keys\":[{\"time\":0.0,\"material\":5}]}",
+		"{\"shader\":\"unknown\",\"shaderName\":\"Custom/Sparkles\",\"properties\":{},\"declared\":{},\"keywords\":[]": "{\"shader\":\"particles\",\"shaderName\":\"Legacy Shaders/Particles/Additive\",\"properties\":{},\"declared\":{\"_TintColor\":{\"color\":[0.5,0.5,0.5,1]}},\"keywords\":[]",
+	}
+	var tinted := particle_drawn("_TintColor.a", 1, legacy)
+	var t := tinted.material_override as ShaderMaterial if tinted else null
+	var half := Color(0.5, 0.5, 0.5).srgb_to_linear().r
+	var tint: Variant = t.get_shader_parameter("base_color") if t else null
+	check(tint is Vector4 and (tint as Vector4).is_equal_approx(Vector4(2 * half, 2 * half, 2 * half, 0.5)), "the clip's _TintColor reaches a legacy particle material doubled, as its record's does: %s" % [tint])
+	for x: MultiMeshInstance3D in [glowing, dark, tinted]:
+		if x:
+			x.free()
 
 
 ## Whether `mesh`'s first surface holds the vertices of glTF `node`'s mesh in the glTF's order.

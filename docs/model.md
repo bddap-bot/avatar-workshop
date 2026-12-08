@@ -153,6 +153,14 @@ box, circle, edge, donut and rectangle with their shells, radius thickness (as U
 circle's shell evenly, a cone's base from the square root of one less the thickness of its radius out, a donut's tube
 linearly in radius), arc, position, rotation, scale
 and random direction, spherical direction and random position; velocity, force and limit velocity (with drag) over lifetime;
+inherit velocity in a world-space system (a local-space system's particles move with their emitter already): in
+Initial mode each particle born leaves with its share of its emitter's velocity over the last step, its node's or, for a
+sub-emitter, its parent particle's; in Current mode each moves, in the system's time, with its share of its node's
+present velocity, which a velocity-aligned particle turns along; noise
+as a velocity a particle does not keep, from a smooth value-noise field over the simulation space, one per axis, at
+the strength (per axis where separate) and position amount over lifetime, divided by the frequency under damping,
+summed over up to four octaves, each scaled in strength by the octave multiplier and in frequency by the octave scale,
+the field scrolled by the scroll speed (Unity's own noise is its own: the field differs, its scale and strength alike);
 size, rotation and colour over lifetime. Systems simulate in the world under the whole avatar root, its scale and
 mirror included: hierarchy scaling takes the node's world scale, the root's with it, local scaling the node's own
 scale, shape scaling none; a mirrored root reflects where each emitter sits and, under hierarchy or shape scaling, its
@@ -162,7 +170,7 @@ meshes turned as their World, Local or Velocity alignment says (a View-aligned m
 `Quaternion.LookRotation` of the travel, its X level) and offset by the pivot times the particle's size and the mesh's
 bounds' size;
 only Unity's particle shaders take a particle's colour. Not simulated: prewarm, mesh, skinned-mesh and sprite emission
-shapes (they emit from the shape's centre), noise, inherit velocity, the by-speed modules, collision, trigger,
+shapes (they emit from the shape's centre), noise's quality, remapping and rotation and size amounts, the by-speed modules, collision, trigger,
 external forces, lights, trails, texture sheet animation, custom data, sub-emitters on collision, trigger or manual
 events and the properties sub-emitters inherit. Unity's random sequence is its own: the same seed draws a different
 set of particles here.
@@ -176,14 +184,17 @@ A particle system renderer's slot and material property bindings are output as a
 renderer the Godot extension applies the slot swap and leaves the material properties to the host's material renderer
 (`AvatarEvaluator.materials()`). For a particle system it draws the material in the renderer's first slot after the
 swap, and the particles draw their own copy of it with the bound main colour or tint and main texture tiling and
-offset (`_MainTex_ST`) written over it where the material's shader declares them; no other bound property reaches it.
+offset (`_MainTex_ST`), and under a Unity particle shader that emits its emission colour, written over it where the
+material's shader declares them; no other bound property reaches it.
 Each copy billboards as the renderer says: a camera-facing billboard (stretched ones draw as these) faces the camera,
 turned by the particle's roll, a vertical one turns about Y alone, both keeping the particle's scale. A `BaseMaterial3D`
-copy does so by its billboard mode and takes the values as albedo and UV1. A `ShaderMaterial` copy draws each pass
+copy does so by its billboard mode and takes the values as albedo and UV1, and no particle's colour. A `ShaderMaterial` copy draws each pass
 with its shader's `PARTICLE_BILLBOARD` or `PARTICLE_BILLBOARD_Y` variant where the shader honours it, as the lilToon,
-Poiyomi and MToon shaders do (`particle_billboard.gdshaderinc`), each variant compiled once for every avatar, and
-takes `_Color` linear as `base_color` and `_MainTex_ST` in Unity's UV space as `uv_transform` where the pass declares
-them, as those materials take the record's own; a value the shader does not declare starts from the saved one, as
+Poiyomi and MToon shaders and the Unity particle shaders' (`particles.gdshaderinc`) do
+(`particle_billboard.gdshaderinc`), each variant compiled once for every avatar, and takes `_Color` linear as
+`base_color`, `_MainTex_ST` in Unity's UV space as `uv_transform` and a particle shader's `_EmissionColor` linear as
+`emission` where the pass declares them (a legacy particle shader's `_TintColor` doubled as `base_color`, and
+`_EmissionColor` only where `RenderState.particles` set `emission` on a record that emits), as those materials take the record's own; a value the shader does not declare starts from the saved one, as
 `toon.gd` reads it. Each copy is kept for the material it copies, so a clip swapping back reuses it. Any other material
 is drawn as it is and takes no bound values.
 

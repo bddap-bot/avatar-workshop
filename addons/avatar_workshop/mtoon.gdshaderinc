@@ -1,4 +1,4 @@
-// Follows square_root_blend.gdshaderinc, sps.gdshaderinc and particle_billboard.gdshaderinc in each shader mtoon.gd makes (RenderState.shader_material).
+// Follows square_root_blend.gdshaderinc, sps.gdshaderinc, particle_billboard.gdshaderinc and unity_space.gdshaderinc in each shader mtoon.gd makes (RenderState.shader_material).
 uniform vec4 base_color = vec4(1.0);
 uniform sampler2D base_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
 // Unity's tiling (xy) and offset (zw) of the base texture.
@@ -38,12 +38,6 @@ uniform vec3 uv_animation_speed = vec3(0.0);
 #define MASK_CHANNEL b
 #endif
 
-// A mesh UV through the base texture's Unity tiling and offset, back in Godot's space.
-vec2 unity_uv(vec2 uv) {
-	vec2 st = vec2(uv.x, 1.0 - uv.y) * uv_transform.xy + uv_transform.zw;
-	return vec2(st.x, 1.0 - st.y);
-}
-
 varying vec3 shade;
 varying float shift;
 varying vec3 lit_rim;
@@ -60,7 +54,7 @@ void vertex() {
 	float width = outline_width;
 #ifdef OUTLINE_TEXTURE
 #ifdef V0
-	width *= textureLod(outline_width_texture, unity_uv(UV), 0.0).r;
+	width *= textureLod(outline_width_texture, unity_space(UV, uv_transform), 0.0).r;
 #else
 	width *= textureLod(outline_width_texture, UV, 0.0).g;
 #endif

@@ -6,9 +6,7 @@ extends RefCounted
 
 const Sps := preload("res://addons/avatar_workshop/sps.gd")
 const RenderState = preload("res://addons/avatar_workshop/render_state.gd")
-const INCLUDES: Array[String] = [RenderState.SQUARE_ROOT_BLEND, Sps.INCLUDE, RenderState.PARTICLE_BILLBOARD, "res://addons/avatar_workshop/mtoon.gdshaderinc"]
-## A project whose scene buffer stores the square root of linear light sets this, so blended materials mix as UniVRM's.
-const SQUARE_ROOT_SCENE_BUFFER := "avatar_workshop/rendering/square_root_scene_buffer"
+const INCLUDES: Array[String] = [RenderState.SQUARE_ROOT_BLEND, Sps.INCLUDE, RenderState.PARTICLE_BILLBOARD, RenderState.UNITY_SPACE, "res://addons/avatar_workshop/mtoon.gdshaderinc"]
 
 ## For each record, its ShaderMaterial with the outline as its next pass, or null for a record that is not MToon.
 ## `textures` holds the model's textures by index; the records `plugs` holds the indices of bend a plug
@@ -29,30 +27,20 @@ static func _mtoon(r: Variant) -> bool:
 static func _material_of(record: Dictionary, textures: Array, priority: int, plug: bool) -> ShaderMaterial:
 	var p: Dictionary = record.get("declared") if record.get("declared") is Dictionary else {}
 	var v0 := str(record.get("version", "")) == "0.x"
-	var u := _uniforms(p, v0)
-	var defines: Array[String] = []
+	var state := RenderState.base_state(record, textures, _float(p, "_Cutoff", 0.5) if _float(p, "_BlendMode" if v0 else "_AlphaMode", 0.0) == 1.0 else -1.0)
+	var u: Dictionary = state.uniforms
+	u.merge(_uniforms(p, v0))
+	var defines: Array[String] = state.defines
+	var modes: Array[String] = state.modes
 	if plug:
 		defines.append_array(Sps.defines())
 	if v0:
 		defines.append("V0")
-	var cull := str(record.get("cull", ""))
-	var modes: Array[String] = ["cull_disabled" if cull == "off" else "cull_front" if cull == "front" else "cull_back"]
-	var blended := RenderState.blended(record)
-	if blended:
-		defines.append("BLEND")
-		if ProjectSettings.get_setting(SQUARE_ROOT_SCENE_BUFFER, false):
-			defines.append("SQUARE_ROOT_BLEND")
-			modes.append("blend_premul_alpha")
-		if record.get("depthWrite") is bool and record.depthWrite:
-			modes.append("depth_draw_always")
-	elif _float(p, "_BlendMode" if v0 else "_AlphaMode", 0.0) == 1.0:
-		defines.append("CUTOUT")
 	var texture := func(name: String) -> Texture2D:
 		var t: Variant = p.get(name)
 		var i: Variant = t.texture.get("texture") if t is Dictionary and t.get("texture") is Dictionary else null
 		return textures[int(i)] if (i is float or i is int) and i >= 0 and i < textures.size() and textures[int(i)] is Texture2D else null
 	var slots := {
-		"base_texture": ["_MainTex", "_MainTex", ""],
 		"shade_texture": ["_ShadeTexture", "_ShadeTex", ""],
 		"shift_texture": ["", "_ShadingShiftTex", "SHIFT_TEXTURE"],
 		"normal_texture": ["_BumpMap", "_BumpMap", "NORMAL_TEXTURE"],
@@ -73,9 +61,7 @@ static func _material_of(record: Dictionary, textures: Array, priority: int, plu
 		u.matcap_color = Vector3.ONE
 	if u.uv_animation_speed != Vector3.ZERO:
 		defines.append("UV_ANIMATION")
-	var out := RenderState.shader_material(INCLUDES, modes, defines, u)
-	if blended:
-		out.render_priority = priority
+	var out := RenderState.state_material(INCLUDES, state, priority)
 	var mode := int(_float(p, "_OutlineWidthMode", 0.0))
 	if mode in [1, 2] and u.outline_width > 0.0:
 		var outline: Array[String] = defines.duplicate()
@@ -87,7 +73,7 @@ static func _material_of(record: Dictionary, textures: Array, priority: int, plu
 			u.outline_width_texture = tex
 			outline.append("OUTLINE_TEXTURE")
 		out.next_pass = RenderState.shader_material(INCLUDES, ["cull_front"] + modes.slice(1), outline, u)
-		out.next_pass.render_priority = out.render_priority + (1 if blended else 0)
+		out.next_pass.render_priority = out.render_priority + (1 if state.blended else 0)
 	return out
 
 
@@ -95,14 +81,6 @@ static func _material_of(record: Dictionary, textures: Array, priority: int, plu
 ## stay in Unity's space, its origin bottom left, as MToon animates them.
 static func _uniforms(p: Dictionary, v0: bool) -> Dictionary:
 	var u := {}
-	var base := _color(p, "_Color", [1, 1, 1, 1])
-	u.base_color = Vector4(base.r, base.g, base.b, base.a)
-	var st: Variant = p.get("_MainTex")
-	var t: Variant = st.get("texture") if st is Dictionary else null
-	var tiling: Variant = t.get("tiling") if t is Dictionary else null
-	var offset: Variant = t.get("offset") if t is Dictionary else null
-	u.uv_transform = Vector4(tiling[0], tiling[1], offset[0], offset[1]) if _finite(tiling, 2) and _finite(offset, 2) else Vector4(1, 1, 0, 0)
-	u.alpha_cutoff = _float(p, "_Cutoff", 0.5)
 	u.shade_color = _rgb(p, "_ShadeColor")
 	u.normal_scale = _float(p, "_BumpScale", 1.0)
 	u.rim_color = _rgb(p, "_RimColor")

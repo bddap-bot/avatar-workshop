@@ -3,10 +3,9 @@ extends RefCounted
 ## lilToon and Poiyomi materials lit from the shadow and light settings each record saved (README.md, "lilToon and
 ## Poiyomi"); emission is the glTF fallback's until the shaders' own is ported.
 
-const MToon := preload("res://addons/avatar_workshop/mtoon.gd")
 const Sps := preload("res://addons/avatar_workshop/sps.gd")
 const RenderState := preload("res://addons/avatar_workshop/render_state.gd")
-const INCLUDES: Array[String] = [RenderState.SQUARE_ROOT_BLEND, Sps.INCLUDE, RenderState.PARTICLE_BILLBOARD, "res://addons/avatar_workshop/toon.gdshaderinc"]
+const INCLUDES: Array[String] = [RenderState.SQUARE_ROOT_BLEND, Sps.INCLUDE, RenderState.PARTICLE_BILLBOARD, RenderState.UNITY_SPACE, "res://addons/avatar_workshop/toon.gdshaderinc"]
 
 const POIYOMI_FLAT := 5
 const POIYOMI_MULTILAYER := 1
@@ -34,34 +33,13 @@ static func toon(record: Variant) -> bool:
 static func material(record: Variant, textures: Array, fallback: Material, priority: int, plug: bool, cubemaps: Array = []) -> ShaderMaterial:
 	if not toon(record):
 		return null
-	var u := {}
-	var defines: Array[String] = []
+	var cut: Variant = RenderState.cutoff(record)
+	var state := RenderState.base_state(record, textures, cut if cut is float else -1.0)
+	var u: Dictionary = state.uniforms
+	var defines: Array[String] = state.defines
+	var modes: Array[String] = state.modes
 	if plug:
 		defines.append_array(Sps.defines())
-	var cull := str(record.get("cull", "back"))
-	var modes: Array[String] = ["cull_disabled" if cull == "off" else "cull_front" if cull == "front" else "cull_back"]
-	var pair := RenderState.blend(record)
-	var cut: Variant = RenderState.cutoff(record)
-	if not pair.is_empty():
-		defines.append("BLEND")
-		var mode: String = RenderState.godot_blend(pair)[1]
-		if mode == "blend_mix" and ProjectSettings.get_setting(MToon.SQUARE_ROOT_SCENE_BUFFER, false):
-			defines.append("SQUARE_ROOT_BLEND")
-			mode = "blend_premul_alpha"
-		modes.append(mode)
-		if record.get("depthWrite") == true:
-			modes.append("depth_draw_always")
-	elif cut is float and cut >= 0.0:
-		defines.append("CUTOUT")
-		u.alpha_cutoff = cut
-	var base: Color = _color(record, "_Color", Color.WHITE)
-	u.base_color = Vector4(base.r, base.g, base.b, base.a)
-	var main: Variant = RenderState.texture(record, "_MainTex")
-	if main != null:
-		u.uv_transform = main.st
-		var tex: Variant = _texture(textures, main.texture)
-		if tex != null:
-			u.base_texture = tex
 	if fallback is BaseMaterial3D and fallback.emission_enabled:
 		var e: Color = (fallback.emission as Color).srgb_to_linear() * fallback.emission_energy_multiplier
 		u.emission = Vector3(e.r, e.g, e.b)
@@ -72,13 +50,11 @@ static func material(record: Variant, textures: Array, fallback: Material, prior
 		_liltoon(record, textures, u, defines)
 	else:
 		_poiyomi(record, textures, cubemaps, u, defines)
-	var out := RenderState.shader_material(INCLUDES, modes, defines, u)
-	if not pair.is_empty():
-		out.render_priority = priority
+	var out := RenderState.state_material(INCLUDES, state, priority)
 	if str(record.shader) == "poiyomi":
 		out.next_pass = _outline(record, textures, u, defines, modes)
 		if out.next_pass != null:
-			out.next_pass.render_priority = out.render_priority + (0 if pair.is_empty() else 1)
+			out.next_pass.render_priority = out.render_priority + (1 if state.blended else 0)
 	return out
 
 

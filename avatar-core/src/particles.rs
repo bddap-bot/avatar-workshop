@@ -197,6 +197,28 @@ enum Event {
     Death,
 }
 
+/// When a particle takes its share of its emitter's velocity: once at its birth, or each step while it lives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Inherit {
+    Initial,
+    Current,
+}
+
+/// Unity's noise module: a smooth field over the simulation space, scrolled over time, that moves each particle as a
+/// velocity it does not keep.
+#[derive(Clone, Debug)]
+struct Noise {
+    strength: [MinMax; 3],
+    separate: bool,
+    frequency: f32,
+    damping: bool,
+    octaves: u32,
+    octave_multiplier: f32,
+    octave_scale: f32,
+    scroll: MinMax,
+    amount: MinMax,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct SubEmitter {
     system: usize,
@@ -232,6 +254,8 @@ struct Spec {
     velocity: Option<([MinMax; 3], Space, MinMax)>,
     force: Option<([MinMax; 3], Space)>,
     limit: Option<(MinMax, f32, MinMax)>,
+    inherit: Option<(Inherit, MinMax)>,
+    noise: Option<Noise>,
     size_over: Option<([MinMax; 3], bool)>,
     rotation_over: Option<([MinMax; 3], bool)>,
     color_over: Option<Colors>,
@@ -258,6 +282,9 @@ struct Particle {
     id: u64,
     position: Vec3,
     velocity: Vec3,
+    /// What it moved at over the last step: its velocity with what it does not keep (velocity over lifetime, noise,
+    /// an emitter's current velocity), as velocity alignment reads it.
+    moving: Vec3,
     rotation: Vec3,
     size: Vec3,
     color: Vec4,
@@ -296,6 +323,10 @@ pub struct Particles {
     /// Each system's node in the world, unscaled, and the scale its scaling mode gives it.
     worlds: Vec<Transform>,
     scales: Vec<Vec3>,
+    /// Each system's node's velocity in the world over the last step.
+    velocities: Vec<Vec3>,
+    /// Each system's clock and how far its noise field has scrolled.
+    scroll: Vec<[f32; 2]>,
     root: Transform,
 }
 
@@ -321,6 +352,8 @@ impl Particles {
         Particles {
             rng: specs.iter().map(|s| s.seed.max(1)).collect(),
             particles: vec![vec![]; specs.len()],
+            velocities: vec![Vec3::ZERO; specs.len()],
+            scroll: vec![[0.0; 2]; specs.len()],
             was_active: vec![false; specs.len()],
             plan: Plan::of(&specs),
             index,
@@ -388,7 +421,12 @@ impl Particles {
         self.root = Transform { scale: Vec3::ONE, ..root };
         let worlds: Vec<Transform> = self.specs.iter().map(|s| root.mul(&unity(&space[s.node]))).collect();
         self.scales = self.specs.iter().zip(&worlds).map(|(s, w)| if s.scaling == Scaling::Local { locals[s.node].scale } else { w.scale }).collect();
-        self.worlds = worlds.into_iter().map(|w| Transform { scale: Vec3::ONE, ..w }).collect();
+        let worlds: Vec<Transform> = worlds.into_iter().map(|w| Transform { scale: Vec3::ONE, ..w }).collect();
+        self.velocities = match self.worlds.len() == worlds.len() && dt > 0.0 {
+            true => self.worlds.iter().zip(&worlds).map(|(a, b)| (b.translation - a.translation) / dt).collect(),
+            false => vec![Vec3::ZERO; worlds.len()],
+        };
+        self.worlds = worlds;
         for k in 0..self.plan.order.len() {
             let s = self.plan.order[k];
             let on = crate::active_in_hierarchy(active, &self.parent, self.specs[s].node);
@@ -421,8 +459,8 @@ impl Particles {
                 let t = (p.age / p.lifetime).clamp(0.0, 1.0);
                 let r = unit_random(p.random);
                 let (position, velocity) = match spec.space {
-                    Space::World => (p.position, p.velocity),
-                    Space::Local => (world.point(p.position), world.rotation * p.velocity),
+                    Space::World => (p.position, p.moving),
+                    Space::Local => (world.point(p.position), world.rotation * p.moving),
                 };
                 let mut size = p.size * scale;
                 if let Some((curves, separate)) = &spec.size_over {
@@ -461,10 +499,10 @@ impl Particles {
         next(&mut self.rng[s])
     }
 
-    fn advance(&mut self, s: usize, dt: f32) {
+    fn advance(&mut self, s: usize, real: f32) {
         let spec = self.specs[s].clone();
         let world = self.worlds[s];
-        let dt = dt * spec.speed_scale;
+        let dt = real * spec.speed_scale;
         let mut died: Vec<Vec3> = vec![];
         let to_world = |p: Vec3| match spec.space {
             Space::World => p,
@@ -473,6 +511,21 @@ impl Particles {
         let gravity = match spec.space {
             Space::World => GRAVITY,
             Space::Local => world.rotation.inverse() * GRAVITY,
+        };
+        let scrolled = match &spec.noise {
+            Some(noise) => {
+                let [clock, offset] = &mut self.scroll[s];
+                let d = spec.duration.max(1e-4);
+                *offset += noise.scroll.at((*clock % d) / d, 0.5) * dt;
+                *clock += dt;
+                *offset
+            }
+            None => 0.0,
+        };
+        // A local-space particle already moves with its emitter, so only a world-space one inherits its velocity.
+        let carried = match (&spec.inherit, spec.space) {
+            (Some((Inherit::Current, share)), Space::World) => Some((share, self.velocities[s])),
+            _ => None,
         };
         self.particles[s].retain_mut(|p| {
             p.age += dt;
@@ -499,6 +552,13 @@ impl Particles {
                 v += in_space(Vec3::new(c[0].at(t, r), c[1].at(t, r), c[2].at(t, r)), *v_space, spec.space, &world);
                 v *= modifier.at(t, r);
             }
+            if let Some(noise) = &spec.noise {
+                v += noise.velocity(p.position, scrolled, t, r);
+            }
+            if let Some((share, velocity)) = carried {
+                v += velocity * share.at(t, r);
+            }
+            p.moving = v;
             p.position += v * dt;
             if let Some((c, separate)) = &spec.rotation_over {
                 let z = c[2].at(t, r);
@@ -552,7 +612,9 @@ impl Particles {
             }
             let b = if spec.looping { t1 } else { t1.min(d) };
             let tn = if spec.looping { (a % d) / d } else { a / d };
-            let moved = self.emitters[k].last.map_or(0.0, |l| l.distance(origin.translation));
+            let travel = self.emitters[k].last.map_or(Vec3::ZERO, |l| origin.translation - l);
+            let moved = travel.length();
+            let velocity = if real > 0.0 { travel / real } else { Vec3::ZERO };
             self.emitters[k].last = Some(origin.translation);
             let (r1, r2) = (self.random(s), self.random(s));
             let e = &mut self.emitters[k];
@@ -579,11 +641,12 @@ impl Particles {
                     }
                 }
             }
-            self.emit(s, count, &origin, tn, dt);
+            self.emit(s, count, &origin, velocity, tn, dt);
         }
     }
 
-    fn emit(&mut self, s: usize, count: usize, origin: &Transform, tn: f32, dt: f32) {
+    /// Births `count` particles at `origin`, an emitter moving at `moving` in the world, `tn` through its duration.
+    fn emit(&mut self, s: usize, count: usize, origin: &Transform, moving: Vec3, tn: f32, dt: f32) {
         let spec = self.specs[s].clone();
         let scale = self.size_scale(s);
         let shape_scale = self.scales[s];
@@ -599,6 +662,10 @@ impl Particles {
             let rotation = if spec.rotation3d { Vec3::new(spec.rotation[0].at(tn, r()), spec.rotation[1].at(tn, r()), spec.rotation[2].at(tn, r())) } else { Vec3::new(0.0, 0.0, spec.rotation[2].at(tn, r())) };
             let color = spec.color.at(tn, r());
             let gravity = spec.gravity.at(tn, r());
+            let inherited = match &spec.inherit {
+                Some((Inherit::Initial, share)) if spec.space == Space::World => moving * share.at(tn, r()),
+                _ => Vec3::ZERO,
+            };
             let (local, direction) = match &spec.shape {
                 Some((shape, shape_spec)) => place(*shape, shape_spec, &mut r),
                 None => (Vec3::ZERO, Vec3::Z),
@@ -607,7 +674,7 @@ impl Particles {
             let age = r() * dt;
             self.rng[s] = seed;
             let position = origin.translation + origin.rotation * (shape_scale * local);
-            let velocity = origin.rotation * (direction * speed);
+            let velocity = origin.rotation * (direction * speed) + inherited;
             let (position, velocity) = match spec.space {
                 Space::World => (position, velocity),
                 Space::Local => {
@@ -617,7 +684,7 @@ impl Particles {
             };
             let id = self.next_id;
             self.next_id += 1;
-            self.particles[s].push(Particle { id, position: position + velocity * age, velocity, rotation, size, color, gravity, age, lifetime, random });
+            self.particles[s].push(Particle { id, position: position + velocity * age, velocity, moving: velocity, rotation, size, color, gravity, age, lifetime, random });
             for e in spec.subs.iter().filter(|e| e.event == Event::Birth) {
                 if self.random(s) <= e.probability {
                     self.emitters.push(Emitter { system: e.system, time: 0.0, emitting: true, carry: 0.0, last: None, follow: Some((s, id)), at: None });
@@ -673,6 +740,42 @@ fn next(x: &mut u32) -> f32 {
     *x ^= *x >> 17;
     *x ^= *x << 5;
     (*x >> 8) as f32 / (1u32 << 24) as f32
+}
+
+impl Noise {
+    /// The field's velocity at `at` in the simulation's space, `scrolled` along it, `t` through the particle's life.
+    /// Damping divides the strength by the frequency, so a field scaled in size moves particles alike relative to it.
+    fn velocity(&self, at: Vec3, scrolled: f32, t: f32, r: f32) -> Vec3 {
+        let x = self.strength[0].at(t, r);
+        let mut strength = if self.separate { Vec3::new(x, self.strength[1].at(t, r), self.strength[2].at(t, r)) } else { Vec3::splat(x) };
+        if self.damping {
+            strength /= self.frequency.max(1e-4);
+        }
+        let mut q = at * self.frequency + Vec3::splat(scrolled);
+        let (mut weight, mut field) = (1.0, Vec3::ZERO);
+        for _ in 0..self.octaves {
+            field += weight * value_noise(q);
+            weight *= self.octave_multiplier;
+            q *= self.octave_scale;
+        }
+        strength * field * self.amount.at(t, r)
+    }
+}
+
+/// Smooth value noise in [-1, 1] on each axis, the three fields independent: random values on the integer lattice
+/// blended by the quintic fade, so the field and its slope are continuous.
+fn value_noise(q: Vec3) -> Vec3 {
+    let i = q.floor();
+    let f = q - i;
+    let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    let (x, y, z) = (i.x as i32, i.y as i32, i.z as i32);
+    let at = |dx: i32, dy: i32, dz: i32| {
+        let h = (x.wrapping_add(dx) as u32).wrapping_mul(0x8da6_b343) ^ (y.wrapping_add(dy) as u32).wrapping_mul(0xd816_3841) ^ (z.wrapping_add(dz) as u32).wrapping_mul(0xcb1a_b31f);
+        2.0 * Vec3::new(unit_random(h), unit_random(h ^ 0x1656_67b1), unit_random(h ^ 0x2d2d_d3a5)) - Vec3::ONE
+    };
+    let edge = |dy: i32, dz: i32| at(0, dy, dz).lerp(at(1, dy, dz), w.x);
+    let face = |dz: i32| edge(0, dz).lerp(edge(1, dz), w.y);
+    face(0).lerp(face(1), w.z)
 }
 
 fn loop_spans(a: f32, b: f32, d: f32, looping: bool) -> Vec<(f32, f32)> {
@@ -810,6 +913,18 @@ impl Spec {
         let velocity = enabled("VelocityModule").map(|f| ([mm(&f, "x"), mm(&f, "y"), mm(&f, "z")], space(&f, "inWorldSpace"), if f.contains_key("speedModifier") { mm(&f, "speedModifier") } else { MinMax::Constant(1.0) }));
         let force = enabled("ForceModule").map(|f| ([mm(&f, "x"), mm(&f, "y"), mm(&f, "z")], space(&f, "inWorldSpace")));
         let limit = enabled("ClampVelocityModule").map(|f| (mm(&f, "magnitude"), float(f.get("dampen")).unwrap_or(0.0), mm(&f, "drag")));
+        let inherit = enabled("InheritVelocityModule").map(|f| (if int(f.get("m_Mode")) == Some(1) { Inherit::Current } else { Inherit::Initial }, mm(&f, "m_Curve")));
+        let noise = enabled("NoiseModule").map(|f| Noise {
+            strength: [mm(&f, "strength"), mm(&f, "strengthY"), mm(&f, "strengthZ")],
+            separate: matches!(f.get("separateAxes"), Some(Serialized::Bool(true))),
+            frequency: float(f.get("frequency")).unwrap_or(0.5).max(0.0),
+            damping: !matches!(f.get("damping"), Some(Serialized::Bool(false))),
+            octaves: int(f.get("octaves")).unwrap_or(1).clamp(1, 4) as u32,
+            octave_multiplier: float(f.get("octaveMultiplier")).unwrap_or(0.5),
+            octave_scale: float(f.get("octaveScale")).unwrap_or(2.0),
+            scroll: mm(&f, "scrollSpeed"),
+            amount: if f.contains_key("positionAmount") { mm(&f, "positionAmount") } else { MinMax::Constant(1.0) },
+        });
         let size_over = enabled("SizeModule").map(|f| ([mm(&f, "curve"), mm(&f, "y"), mm(&f, "z")], matches!(f.get("separateAxes"), Some(Serialized::Bool(true)))));
         let rotation_over = enabled("RotationModule").map(|f| ([mm(&f, "x"), mm(&f, "y"), mm(&f, "curve")], matches!(f.get("separateAxes"), Some(Serialized::Bool(true)))));
         let color_over = enabled("ColorModule").map(|f| Colors::read(f.get("gradient")));
@@ -893,6 +1008,8 @@ impl Spec {
             velocity,
             force,
             limit,
+            inherit,
+            noise,
             size_over,
             rotation_over,
             color_over,

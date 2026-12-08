@@ -194,11 +194,17 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
   glTF importer, each texture an image buffer view holds given mipmaps and a greyscale one widened to RGB so Godot
   reads it as sRGB, and packs it with what binds an evaluator to it, or returns `{error}`; `AvatarScene.instance(packed)`
   instantiates it with its own evaluator, `{root, evaluator}`, for each avatar wearing the model. It draws each
-  lilToon and Poiyomi record with `toon.gd` (below) and every other record that is not MToon with its glTF fallback,
+  lilToon and Poiyomi record with `toon.gd` (below) and every other record that is neither MToon nor a Unity particle shader's with its glTF fallback,
   each in the record's render state (`render_state.gd`): opaque, cut out at the shader's cutoff, or blended as its pass blends colour (or, where the exporter could not read the
   pass, as its saved `_SrcBlend` and `_DstBlend` say), with the record's culling, blended materials in their render
-  queues' order, a Unity particle shader's record in its `_Color` past glTF's clamp to 1, unlit but for
-  Particles/Standard Surface; and each particle system as a top-level `MultiMeshInstance3D` under the root, which `apply()` places in Godot's global space at the root the frame was evaluated with, without its scale or mirror: the core simulates particles in the world under the whole root, scale and mirror included, and writes them relative to its position and rotation. `pack` takes the `GLTFState` a host's glTF document extensions read, and returns the glTF textures by index, as menu icons name them. Both are safe off the
+  queues' order, a Unity particle shader's record as that shader draws (`RenderState.particles`): its main texture
+  tinted by its `_Color` past glTF's clamp to 1 (a legacy shader's declared `_TintColor`, doubled) and each particle's
+  colour, premultiplied by its alpha under `_ALPHAPREMULTIPLY_ON` (the legacy premultiplied shader takes the texture
+  times the particle's alpha alone), plus its HDR `_EmissionColor` times `_EmissionMap`, both at the main texture's
+  UVs as Unity samples them, where its `_EMISSION` keyword or `_EmissionEnabled` enables emission; unlit but for
+  Particles/Standard Surface, which takes `_BumpMap` at `_BumpScale`, `_Metallic` and `_Glossiness`. lilToon,
+  Poiyomi, MToon and particle materials share their culling, blend, cutout, base colour and main texture
+  (`RenderState.base_state`) and Unity's UV space (`unity_space.gdshaderinc`); and each particle system as a top-level `MultiMeshInstance3D` under the root, which `apply()` places in Godot's global space at the root the frame was evaluated with, without its scale or mirror: the core simulates particles in the world under the whole root, scale and mirror included, and writes them relative to its position and rotation. `pack` takes the `GLTFState` a host's glTF document extensions read, and returns the glTF textures by index, as menu icons name them. Both are safe off the
   main thread; the root is outside the tree.
 - `AvatarEvaluator` drives `Evaluator`: `set_parameter`, `set_builtin`, `set_eyes`, `set_head`, `pose(node,
   root_space)` for the bones the host moves, `evaluate(dt, root, others)`, `root` the avatar's root in Godot's global space (a host keeping its avatars in another space passes that space's global transform times the root), with each other avatar's `hands(player)` and `sockets(player)` (and
@@ -210,10 +216,10 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
   (`bind_particles`, after `bind`; `particle_look(system)` gives its render mode, alignment, mesh and node) and the
   material each draws, the one in its renderer's first slot as the frame's slot choices leave it, with the main colour
   or tint and main texture tiling and offset (`_MainTex_ST`) that the frame's material properties set where its shader
-  declares them written over its own copy, billboarded as the renderer says: a `BaseMaterial3D`'s copy, taking each
-  particle's colour under Unity's particle shaders, or a `ShaderMaterial`'s, every pass drawn with its shader's
-  particle billboard variant, with `base_color` and `uv_transform` as `toon.gd` and `mtoon.gd` set them from `_Color`
-  and `_MainTex`; renderer visibility (each renderer alone, its node and every ancestor active), blendshapes,
+  declares them written over its own copy, billboarded as the renderer says: a `BaseMaterial3D`'s copy, or a
+  `ShaderMaterial`'s, every pass drawn with its shader's particle billboard variant, with `base_color` and
+  `uv_transform` as `toon.gd` and `mtoon.gd` set them from `_Color` and `_MainTex`, and an emitting particle shader's
+  `emission` from `_EmissionColor`; renderer visibility (each renderer alone, its node and every ancestor active), blendshapes,
   material slots and each plug's bend onto the bound scene, and hides SPS's socket and resolver markers; call it each frame once the scene is in the tree, since Godot resets a renderer's visibility as it enters. `bind` gives each renderer its own slots. `shown`, `space`, `local`,
   `parameters`, `saved`, `states`, `physbone_bones`, `parent` (a top node, -1, is the core's avatar root) and `materials` (the animated material properties, which a
   host's material renderer applies) read the last frame. A node or PhysBone index out of range is refused
@@ -375,8 +381,8 @@ UniVRM blends in linear light, as stock Godot's renderers do. An engine patched 
 light in its scene buffer blends square roots instead, darkening a light blended layer over a dark one and a dark
 layer over a light one (an outline is a blended material's second pass, drawn over the material itself). A project on
 such an engine sets the project setting `avatar_workshop/rendering/square_root_scene_buffer`
-(`MToon.SQUARE_ROOT_SCENE_BUFFER`) to `true` before building materials: each blended material and its outline, and
-each lilToon and Poiyomi material that mixes by alpha, then
+(`RenderState.SQUARE_ROOT_SCENE_BUFFER`) to `true` before building materials: each MToon, lilToon, Poiyomi and Unity
+particle shader material that mixes by alpha, with its outline, then
 blend premultiplied, with the alpha and per-channel colour scale of a least-squares line fitting the linear mix over
 stored values 0-1, exact for black layers. The fit takes the material's unlit colour, so it is closest where the
 light leaves a colour about as bright as its albedo.
@@ -414,8 +420,8 @@ on constructed materials and textures.
 optional features, linear colours and malformed input, `godot4 --headless --path . --script tests/toon.gd` the
 lilToon and Poiyomi materials, and `godot4 --headless --path . --script tests/render_state.gd`
 the render state other material records draw with. `godot4 --headless --path . --script tests/skin_bindings.gd` checks skin bindings
-(below). `tests/render.sh particle_billboard.gd` renders particle quads under the lilToon and MToon particle billboard
-variants and `tests/render.sh toon_render.gd` Poiyomi's colour adjustment, alpha dithering and rim lights, with Vulkan
+(below). `tests/render.sh particle_billboard.gd` renders particle quads under the lilToon, MToon and Unity
+particle shader billboard variants and an unlit particle record's emission, and `tests/render.sh toon_render.gd` Poiyomi's colour adjustment, alpha dithering and rim lights, with Vulkan
 (`VK_ICD_FILENAMES` naming lavapipe draws them on any host; without a `DISPLAY` it starts a private Xvfb).
 `tests/render.sh cubemap_render.gd` samples the cube texture `AvatarScene.pack` builds from
 `avatar-core/fixtures/unity-cubemap.glb` at every texel of every mip level and requires Unity's own texels there.

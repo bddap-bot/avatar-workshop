@@ -5,6 +5,10 @@ extends RefCounted
 
 const SQUARE_ROOT_BLEND := "res://addons/avatar_workshop/square_root_blend.gdshaderinc"
 const PARTICLE_BILLBOARD := "res://addons/avatar_workshop/particle_billboard.gdshaderinc"
+const PARTICLES := "res://addons/avatar_workshop/particles.gdshaderinc"
+const UNITY_SPACE := "res://addons/avatar_workshop/unity_space.gdshaderinc"
+## A project whose scene buffer stores the square root of linear light sets this, so blended materials mix as Unity's.
+const SQUARE_ROOT_SCENE_BUFFER := "avatar_workshop/rendering/square_root_scene_buffer"
 static var _shaders := {}
 static var _lock := Mutex.new()
 
@@ -76,17 +80,10 @@ static func _queue(r: Dictionary) -> int:
 
 
 ## The glTF fallback `source` drawn as `record` says; an unknown shader without a blend or alpha test keeps the
-## fallback's alpha mode. A Unity particle shader's record takes its own `_Color`, which glTF's colour factor clamps to
-## 1; all but Particles/Standard Surface draw unlit.
+## fallback's alpha mode.
 static func apply(record: Dictionary, source: BaseMaterial3D, priority: int) -> BaseMaterial3D:
 	var out := source.duplicate() as BaseMaterial3D
 	out.cull_mode = _cull(record)
-	if record.get("shader") == "particles":
-		var tint: Variant = saved_color(record, "_Color")
-		if tint != null:
-			out.albedo_color = tint
-		if record.get("shaderName") != "Particles/Standard Surface":
-			out.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	var pair := blend(record)
 	var cut: Variant = cutoff(record)
 	if not pair.is_empty():
@@ -100,6 +97,101 @@ static func apply(record: Dictionary, source: BaseMaterial3D, priority: int) -> 
 	elif cut is float:
 		out.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 	return out
+
+
+## The state the toon, MToon and particle shaders share (`toon.gd`, `mtoon.gd`, `particles`): `record`'s culling;
+## its blend, mixing fitted to linear light over a square-root scene buffer (`SQUARE_ROOT_SCENE_BUFFER`), with its depth
+## writes, or else its alpha cutout at `cut` where that is 0 or more; `tint` linear times `scale` as `base_color`
+## (white where the record saved none), and `_MainTex` from `textures` by index as `base_texture` with its Unity tiling
+## and offset as `uv_transform`. {modes, defines, uniforms, blended}.
+static func base_state(record: Dictionary, textures: Array, cut: float, tint := "_Color", scale := 1.0) -> Dictionary:
+	var cull := str(record.get("cull", "back"))
+	var modes: Array[String] = ["cull_disabled" if cull == "off" else "cull_front" if cull == "front" else "cull_back"]
+	var defines: Array[String] = []
+	var u := {}
+	var pair := blend(record)
+	if not pair.is_empty():
+		defines.append("BLEND")
+		var mode: String = godot_blend(pair)[1]
+		if mode == "blend_mix" and ProjectSettings.get_setting(SQUARE_ROOT_SCENE_BUFFER, false):
+			defines.append("SQUARE_ROOT_BLEND")
+			mode = "blend_premul_alpha"
+		modes.append(mode)
+		if record.get("depthWrite") == true:
+			modes.append("depth_draw_always")
+	elif cut >= 0.0:
+		defines.append("CUTOUT")
+		u.alpha_cutoff = cut
+	var c: Variant = color(record, tint)
+	var base: Color = c if c != null else Color.WHITE
+	u.base_color = Vector4(base.r, base.g, base.b, base.a) * scale
+	u.uv_transform = tiling(record, "_MainTex")
+	var main: Variant = bound_texture(record, textures, "_MainTex")
+	if main != null:
+		u.base_texture = main
+	return {"modes": modes, "defines": defines, "uniforms": u, "blended": not pair.is_empty()}
+
+
+## A material drawing `state` (`base_state`) with `includes`, blended ones at `priority`.
+static func state_material(includes: Array[String], state: Dictionary, priority: int) -> ShaderMaterial:
+	var out := shader_material(includes, state.modes, state.defines, state.uniforms)
+	if state.blended:
+		out.render_priority = priority
+	return out
+
+
+## A Unity particle shader's record drawn as that shader draws it, in its render state (`base_state`): the main texture
+## tinted by `_Color` (unclamped), or a legacy shader's doubled `_TintColor`, and each particle's colour, its colour
+## premultiplied by its alpha where the shader's premultiplied mode does; plus `_EmissionColor` (HDR) times
+## `_EmissionMap` where the record enables emission. Unlit but for Particles/Standard Surface, which takes `_BumpMap`
+## at `_BumpScale`, `_Metallic` and `_Glossiness`. Null for any other record. A `BaseMaterial3D` cannot draw it:
+## unshaded, it drops emission.
+static func particles(record: Variant, textures: Array, priority: int) -> ShaderMaterial:
+	if not record is Dictionary or record.get("shader") != "particles":
+		return null
+	var legacy := legacy_tint(record)
+	var cut: Variant = cutoff(record)
+	var state := base_state(record, textures, cut if cut is float else -1.0, "_TintColor" if legacy else "_Color", 2.0 if legacy else 1.0)
+	var u: Dictionary = state.uniforms
+	var name := str(record.get("shaderName", ""))
+	if name == "Particles/Standard Surface":
+		state.defines.append("LIT")
+		var metal: Variant = number(record, "_Metallic")
+		var gloss: Variant = number(record, "_Glossiness")
+		u.metallic = metal if metal != null else 0.0
+		u.smoothness = gloss if gloss != null else 0.5
+		var bump: Variant = bound_texture(record, textures, "_BumpMap")
+		if bump != null:
+			state.defines.append("NORMAL_TEXTURE")
+			u.normal_texture = bump
+			var depth: Variant = number(record, "_BumpScale")
+			u.normal_scale = depth if depth != null else 1.0
+	else:
+		state.modes.append("unshaded")
+	if name.contains("Premultiply"):
+		state.defines.append("LEGACY_PREMULTIPLY")
+	elif record.get("keywords") is Array and (record.keywords as Array).has("_ALPHAPREMULTIPLY_ON"):
+		state.defines.append("PREMULTIPLY")
+	var glow: Variant = color(record, "_EmissionColor")
+	if emits(record):
+		u.emission = Vector3(glow.r, glow.g, glow.b) if glow != null else Vector3.ZERO
+		var map: Variant = bound_texture(record, textures, "_EmissionMap")
+		if map != null:
+			u.emission_texture = map
+	return state_material([SQUARE_ROOT_BLEND, PARTICLE_BILLBOARD, UNITY_SPACE, PARTICLES], state, priority)
+
+
+## Whether a particle shader's record adds its emission colour, as its `_EMISSION` keyword or `_EmissionEnabled` says.
+## Decided here alone: the particles' copies take a bound `_EmissionColor` only where `particles` set `emission`.
+static func emits(record: Dictionary) -> bool:
+	return number(record, "_EmissionEnabled") == 1.0 or (record.get("keywords") is Array and (record.keywords as Array).has("_EMISSION"))
+
+
+## Whether a particle shader's record tints by a legacy shader's `_TintColor`, which it doubles: its shader declares
+## one. A saved but undeclared one is left over from another shader.
+static func legacy_tint(record: Dictionary) -> bool:
+	var declared: Variant = record.get("declared")
+	return declared is Dictionary and (declared as Dictionary).has("_TintColor")
 
 
 ## A blend as Godot draws it: [BaseMaterial3D's blend mode, the spatial shader's render mode].
@@ -181,13 +273,30 @@ static func texture(record: Dictionary, name: String) -> Variant:
 		var t: Variant = v.get("texture") if v is Dictionary else null
 		if not t is Dictionary or not (t.get("texture") is float or t.get("texture") is int):
 			continue
-		var tiling: Variant = t.get("tiling")
-		var offset: Variant = t.get("offset")
-		var st := Vector4(1, 1, 0, 0)
-		if _numbers(tiling, 2) and _numbers(offset, 2):
-			st = Vector4(tiling[0], tiling[1], offset[0], offset[1])
-		return {"texture": int(t.texture), "st": st}
+		return {"texture": int(t.texture), "st": _st(t)}
 	return null
+
+
+## A texture property's Unity tiling and offset, whether or not it names a texture; none where it saved none.
+static func tiling(record: Dictionary, name: String) -> Vector4:
+	for section: String in ["declared", "properties"]:
+		var props: Variant = record.get(section)
+		var v: Variant = props.get(name) if props is Dictionary else null
+		if v is Dictionary and v.get("texture") is Dictionary:
+			return _st(v.texture)
+	return Vector4(1, 1, 0, 0)
+
+
+static func _st(t: Dictionary) -> Vector4:
+	var tiling: Variant = t.get("tiling")
+	var offset: Variant = t.get("offset")
+	return Vector4(tiling[0], tiling[1], offset[0], offset[1]) if _numbers(tiling, 2) and _numbers(offset, 2) else Vector4(1, 1, 0, 0)
+
+
+## The texture a texture property names, from `textures` by index; null where it names none the model holds.
+static func bound_texture(record: Dictionary, textures: Array, name: String) -> Texture2D:
+	var t: Variant = texture(record, name)
+	return textures[t.texture] if t != null and t.texture >= 0 and t.texture < textures.size() and textures[t.texture] is Texture2D else null
 
 
 static func _numbers(v: Variant, n: int) -> bool:
