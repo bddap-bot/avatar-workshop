@@ -410,6 +410,9 @@ variants and `tests/render.sh toon_render.gd` Poiyomi's colour adjustment, alpha
 (`VK_ICD_FILENAMES` naming lavapipe draws them on any host; without a `DISPLAY` it starts a private Xvfb).
 `tests/render.sh cubemap_render.gd` samples the cube texture `AvatarScene.pack` builds from
 `avatar-core/fixtures/unity-cubemap.glb` at every texel of every mip level and requires Unity's own texels there.
+`tests/render.sh mip_render.gd` samples the far mip levels of an sRGB RGBA, an sRGB RGB and a linear texture built
+as `AvatarScene.pack` builds them and requires the averages Unity's levels hold: in linear light for an image the
+model lists in `srgbImages`, as stored for any other.
 No asset downloads are needed.
 
 ## Reference harness

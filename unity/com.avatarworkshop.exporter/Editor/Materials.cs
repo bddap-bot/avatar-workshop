@@ -16,6 +16,7 @@ namespace AvatarWorkshop.Exporter
         readonly List<object> materialRecords = new List<object>();
         int? missingMaterial;
         readonly Dictionary<Texture2D, int> textureIndex = new Dictionary<Texture2D, int>();
+        readonly List<object> srgbImages = new List<object>();
 
         int Material(Material m)
         {
@@ -275,7 +276,8 @@ namespace AvatarWorkshop.Exporter
             var path = AssetDatabase.GetAssetPath(t);
             var ext = System.IO.Path.GetExtension(path).ToLowerInvariant();
             var importer = AssetImporter.GetAtPath(path) as TextureImporter;
-            if (importer != null ? !importer.sRGBTexture && importer.textureType != TextureImporterType.NormalMap : !GraphicsFormatUtility.IsSRGBFormat(t.graphicsFormat))
+            bool linear = Linear(importer, t);
+            if (linear && !(importer != null && importer.textureType == TextureImporterType.NormalMap))
                 Drop("linear (non-sRGB) texture");
             int image;
             if ((ext == ".png" || ext == ".jpg" || ext == ".jpeg") && File.Exists(path) && AssetDatabase.IsMainAsset(t) && !(importer != null && importer.convertToNormalmap) && ImportKeepsSize(importer, t))
@@ -291,8 +293,14 @@ namespace AvatarWorkshop.Exporter
             gltf.Textures.Add(new Obj { { "source", image }, { "sampler", gltf.Samplers.Count - 1 }, { "name", t.name } });
             i = gltf.Textures.Count - 1;
             textureIndex[t] = i;
+            if (!linear) srgbImages.Add(image);
             return i;
         }
+
+        // Unity samples a normal map as stored whatever its sRGB setting says.
+        static bool Linear(TextureImporter importer, Texture2D t) => importer != null
+            ? !importer.sRGBTexture || importer.textureType == TextureImporterType.NormalMap
+            : !GraphicsFormatUtility.IsSRGBFormat(t.graphicsFormat);
 
         // An import that resizes (max size, platform override, power-of-two scaling) is what Unity draws.
         static bool ImportKeepsSize(TextureImporter importer, Texture2D t)
@@ -325,7 +333,7 @@ namespace AvatarWorkshop.Exporter
             var importer = AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(t)) as TextureImporter;
             bool normal = importer != null && importer.textureType == TextureImporterType.NormalMap;
             if (t.isReadable && t.format == TextureFormat.RGBA32 && !normal) return t.EncodeToPNG();
-            bool linear = normal || (importer != null ? !importer.sRGBTexture : !GraphicsFormatUtility.IsSRGBFormat(t.graphicsFormat));
+            bool linear = Linear(importer, t);
             if (GraphicsFormatUtility.IsHDRFormat(t.graphicsFormat)) Drop("HDR texture stored as 8-bit PNG");
             var rt = RenderTexture.GetTemporary(t.width, t.height, 0, RenderTextureFormat.ARGB32, linear ? RenderTextureReadWrite.Linear : RenderTextureReadWrite.sRGB);
             var previous = RenderTexture.active;

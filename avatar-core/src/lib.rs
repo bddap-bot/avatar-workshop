@@ -11,6 +11,7 @@ pub mod particles;
 pub mod physbones;
 pub mod replay;
 pub mod sps;
+pub mod srgb;
 pub mod validate;
 pub mod vrm;
 

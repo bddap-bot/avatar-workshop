@@ -180,6 +180,7 @@ pub fn import(bytes: &[u8]) -> Result<Avatar, Error> {
     for name in unread_extensions(doc.gltf) {
         doc.report.add(format!("vrm extension {name}"));
     }
+    let srgb_images = materials::srgb_images(&doc, &materials);
     let unsupported: Vec<Unsupported> = doc.report.0.into_iter().map(|(kind, count)| Unsupported { kind, count }).collect();
     let model = AwAvatar {
         source,
@@ -188,6 +189,7 @@ pub fn import(bytes: &[u8]) -> Result<Avatar, Error> {
         renderers,
         particle_systems: Vec::new(),
         nodes: vec![Node { active: true }; node_count],
+        srgb_images,
         materials,
         cubemaps: Vec::new(),
         physbones,

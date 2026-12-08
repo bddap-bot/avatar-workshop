@@ -8,7 +8,7 @@ use glam::{EulerRot, Quat, Vec3, Vec4};
 
 use crate::model::{AnimationCurve, Gradient, GradientMode, ParticleSystem, Serialized, SerializedPath};
 use crate::physbones::Transform;
-use crate::{lerp, Avatar};
+use crate::{lerp, srgb, Avatar};
 
 const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 
@@ -445,7 +445,7 @@ impl Particles {
                     rotation: mirror_rotation(to_root * aligned),
                     roll: -p.rotation.z,
                     size,
-                    color: Vec4::new(linear(color.x), linear(color.y), linear(color.z), color.w),
+                    color: Vec4::new(srgb::decode(color.x), srgb::decode(color.y), srgb::decode(color.z), color.w),
                     velocity: mirror(to_root * velocity),
                 }
             })
@@ -978,10 +978,6 @@ fn unit_random(seed: u32) -> f32 {
     let mut x = seed.wrapping_mul(747796405).wrapping_add(2891336453);
     x = ((x >> ((x >> 28) + 4)) ^ x).wrapping_mul(277803737);
     ((x >> 22) ^ x) as f32 / u32::MAX as f32
-}
-
-fn linear(c: f32) -> f32 {
-    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
 }
 
 fn mirror(v: Vec3) -> Vec3 {

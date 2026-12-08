@@ -54,7 +54,7 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 			mesh.set_blend_shape_value(k, float(weights[k]))
 	for n in root.find_children("*", "", true, false):
 		n.owner = root
-	var images := _unity_textures(state)
+	var images := _unity_textures(state, json)
 	var particle_meshes := {}
 	var gltf_meshes_built := state.get_meshes()
 	for ps: Dictionary in json.get("particleSystems", []):
@@ -151,11 +151,15 @@ static func _particles(packed: Dictionary, evaluator: AvatarEvaluator, root: Nod
 
 
 ## `state`'s images, each decoded again from its buffer view with mipmaps, which Godot's runtime glTF import leaves
-## out, and a greyscale one widened to RGB, which Godot would sample as linear rather than sRGB; the document's
-## `BaseMaterial3D`s take the new textures and `state` drops the old. Reads no texture back from the renderer, so a
-## worker may call it while the main thread waits.
-static func _unity_textures(state: GLTFState) -> Array[Texture2D]:
+## out, and a greyscale one widened to RGB, which Godot would sample as linear rather than sRGB. An image `model`
+## lists in `srgbImages` has its levels averaged in linear light, any other as stored, as Unity builds them. The
+## document's `BaseMaterial3D`s take the new textures and `state` drops the old. Reads no texture back from the
+## renderer, so a worker may call it while the main thread waits.
+static func _unity_textures(state: GLTFState, model: Dictionary) -> Array[Texture2D]:
 	var images := state.get_images()
+	var srgb := {}
+	for i: Variant in model.get("srgbImages", []):
+		srgb[int(i)] = true
 	var json: Array = state.json.get("images", []) if state.json.get("images") is Array else []
 	var views: Array = state.json.get("bufferViews", []) if state.json.get("bufferViews") is Array else []
 	var buffers := state.get_buffers()
@@ -170,7 +174,10 @@ static func _unity_textures(state: GLTFState) -> Array[Texture2D]:
 			image.convert(Image.FORMAT_RGB8)
 		elif image.get_format() == Image.FORMAT_LA8:
 			image.convert(Image.FORMAT_RGBA8)
-		image.generate_mipmaps()
+		if srgb.has(i):
+			image = AvatarModel.srgb_mipmapped(image)
+		else:
+			image.generate_mipmaps()
 		var made := ImageTexture.create_from_image(image)
 		made.resource_name = images[i].resource_name
 		swapped[images[i]] = made

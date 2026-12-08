@@ -809,6 +809,7 @@ fn model() -> AwAvatar {
             levels: vec![[0, 1, 2, 3, 4, 5].map(|i| ImageIndex(CUBE_FACES + i))],
             filter: Filter::Trilinear,
         }],
+        srgb_images: vec![],
         physbones: vec![
             PhysBone {
                 node: n(HAIR),

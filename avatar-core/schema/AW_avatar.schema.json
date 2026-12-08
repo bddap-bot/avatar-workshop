@@ -45,6 +45,13 @@
         "$ref": "#/$defs/Cubemap"
       }
     },
+    "srgbImages": {
+      "description": "The glTF images Unity holds sRGB-encoded, whose mip levels it averages in linear light. Every other image\n(a normal map, a linear import, any image of an export made before this list) has its levels averaged as\nstored.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ImageIndex"
+      }
+    },
     "physbones": {
       "type": "array",
       "items": {

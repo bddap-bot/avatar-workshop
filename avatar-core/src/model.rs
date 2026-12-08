@@ -82,6 +82,11 @@ pub struct AwAvatar {
     pub materials: Vec<Material>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cubemaps: Vec<Cubemap>,
+    /// The glTF images Unity holds sRGB-encoded, whose mip levels it averages in linear light. Every other image
+    /// (a normal map, a linear import, any image of an export made before this list) has its levels averaged as
+    /// stored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub srgb_images: Vec<ImageIndex>,
     pub physbones: Vec<PhysBone>,
     pub colliders: Vec<Collider>,
     pub contacts: Contacts,

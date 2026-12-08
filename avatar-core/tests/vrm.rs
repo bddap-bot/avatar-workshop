@@ -2,7 +2,7 @@ mod vrm_harness;
 
 use std::path::PathBuf;
 
-use avatar_core::model::{HumanBodyBone, LipSync, MaterialProperty, ShaderFamily, SourceFormat};
+use avatar_core::model::{HumanBodyBone, ImageIndex, LipSync, MaterialProperty, ShaderFamily, SourceFormat};
 use avatar_core::physbones::Nodes;
 use avatar_core::{glb, read, vrm as importer, write, Avatar};
 use glam::Vec3;
@@ -575,4 +575,33 @@ fn synthetic_vrms_are_generated() {
         }
         assert!(std::fs::read(&file).unwrap_or_default() == generated, "{name}.vrm differs from the generated one; regenerate with `AW_BLESS=1 cargo test`, then record it with vrm-reference/run.sh");
     }
+}
+
+#[test]
+fn colour_images_are_srgb_normal_maps_and_masks_not() {
+    let mut linear = 0;
+    for name in FIXTURES {
+        let avatar = import(name);
+        let textures = avatar.gltf.get("textures").and_then(Value::as_array).cloned().unwrap_or_default();
+        let mut colour = 0;
+        for (k, p) in avatar.model.materials.iter().flat_map(|m| &m.properties) {
+            let MaterialProperty::Texture(t) = p else { continue };
+            let Some(t) = t.texture else { continue };
+            let image = ImageIndex(textures[t.0 as usize]["source"].as_u64().unwrap() as u32);
+            let srgb = avatar.model.srgb_images.contains(&image);
+            match k.as_str() {
+                "_BumpMap" | "_ShadingGradeTexture" | "_ShadingShiftTex" | "_OutlineWidthTexture" | "_OutlineWidthTex" => {
+                    assert!(!srgb, "{name} {k}");
+                    linear += 1;
+                }
+                "_MainTex" | "_ShadeTexture" | "_ShadeTex" | "_EmissionMap" => {
+                    assert!(srgb, "{name} {k}");
+                    colour += 1;
+                }
+                _ => {}
+            }
+        }
+        assert!(colour > 0, "{name} samples a colour texture");
+    }
+    assert!(linear > 0, "a fixture samples a normal map or mask");
 }

@@ -81,6 +81,21 @@ impl AvatarModel {
         faces.map_or_else(Array::new, |f| f.into_iter().collect())
     }
 
+    /// `image`, holding sRGB-encoded colour, with mip levels averaged in linear light (`avatar_core::srgb::mip_chain`):
+    /// 8-bit RGB stays RGB; any other format becomes 8-bit RGBA.
+    #[func]
+    fn srgb_mipmapped(mut image: Gd<Image>) -> Gd<Image> {
+        image.clear_mipmaps();
+        if !matches!(image.get_format(), Format::RGB8 | Format::RGBA8) {
+            image.convert(Format::RGBA8);
+        }
+        let format = image.get_format();
+        let channels = if format == Format::RGB8 { 3 } else { 4 };
+        let (w, h) = (image.get_width(), image.get_height());
+        let chain = avatar_core::srgb::mip_chain(w as usize, h as usize, channels, image.get_data().as_slice());
+        Image::create_from_data(w, h, true, format, &PackedByteArray::from(chain.as_slice())).expect("a chain of the image's own size and format")
+    }
+
     /// Material `material`'s Poiyomi AudioLink terms as a dictionary of `avatar_core::audio_link::poiyomi::Terms`'
     /// fields, an absent term null; null for a material without them or out of range.
     #[func]

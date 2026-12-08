@@ -8,14 +8,14 @@ use serde_json::Value;
 
 use super::{floats, malformed, number, Doc, Error, Version};
 use crate::model::{
-    Blend, BlendFactor, BlendOp, CompareFunction, Cull, Material, MaterialProperty, ShaderFamily, TextureIndex,
+    Blend, BlendFactor, BlendOp, CompareFunction, Cull, ImageIndex, Material, MaterialProperty, ShaderFamily, TextureIndex,
     TextureProperty,
 };
 
 type Properties = BTreeMap<String, MaterialProperty>;
 
 pub(super) fn to_srgb(c: [f32; 4]) -> [f32; 4] {
-    let encode = |x: f32| if x <= 0.003_130_8 { 12.92 * x } else { 1.055 * libm::powf(x.max(0.0), 1.0 / 2.4) - 0.055 };
+    let encode = |x: f32| crate::srgb::encode(x.max(0.0));
     [encode(c[0]), encode(c[1]), encode(c[2]), c[3]]
 }
 
@@ -362,4 +362,34 @@ fn v0_material(doc: &mut Doc, e: &Value) -> Result<Material, Error> {
         }
     };
     Ok(record(family, &shader, (family == ShaderFamily::Mtoon).then_some("0.x"), p, declared, keywords, state))
+}
+
+/// The properties UniVRM imports as linear textures: normal maps and data masks. Every other texture it imports sRGB.
+const LINEAR_PROPERTIES: [&str; 10] = [
+    "_BumpMap",
+    "_MetallicGlossMap",
+    "_OcclusionMap",
+    "_ShadingShiftTex",
+    "_ShadingGradeTexture",
+    "_ReceiveShadowTexture",
+    "_OutlineWidthTex",
+    "_OutlineWidthTexture",
+    "_UvAnimMaskTex",
+    "_UvAnimMaskTexture",
+];
+
+/// The images `materials` sample through a colour property; an image also sampled as data stays sRGB, as the colour
+/// is what a player sees of it.
+pub(super) fn srgb_images(doc: &Doc, materials: &[Material]) -> Vec<ImageIndex> {
+    let images: std::collections::BTreeSet<ImageIndex> = materials
+        .iter()
+        .flat_map(|m| &m.properties)
+        .filter(|(name, _)| !LINEAR_PROPERTIES.contains(&name.as_str()))
+        .filter_map(|(_, p)| match p {
+            MaterialProperty::Texture(TextureProperty { texture: Some(t), .. }) => doc.array("textures").get(t.0 as usize)?.get("source")?.as_u64(),
+            _ => None,
+        })
+        .map(|i| ImageIndex(i as u32))
+        .collect();
+    images.into_iter().collect()
 }

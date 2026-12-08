@@ -205,6 +205,7 @@ namespace AvatarWorkshop.Exporter
             model.Add("nodes", nodes.Select(t => (object)new Obj { { "active", t.gameObject.activeSelf } }).ToList());
             model.Add("materials", materialRecords);
             if (cubemapRecords.Count > 0) model.Add("cubemaps", cubemapRecords);
+            if (srgbImages.Count > 0) model.Add("srgbImages", srgbImages);
             model.Add("physbones", physbones.Select(p => (object)p.record).ToList());
             model.Add("colliders", colliders);
             model.Add("contacts", new Obj { { "senders", contacts.Where(c => c.sender).Select(c => (object)c.record).ToList() }, { "receivers", contacts.Where(c => !c.sender).Select(c => (object)c.record).ToList() } });
