@@ -1,0 +1,87 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace AvatarWorkshop.Reference
+{
+    // Reads back what Unity's forward base pass hands a shader drawn at a point: the main light's colour, the ambient
+    // probe's coefficients and the reflection cubemap, decoded, as an equirectangular image (top row up, centre column +Z,
+    // longitude turning toward +X).
+    public static class Lighting
+    {
+        public const int EnvironmentWidth = 256, EnvironmentHeight = 128;
+        const int Layer = 31;
+        static readonly string[] Coefficients = { "unity_SHAr", "unity_SHAg", "unity_SHAb", "unity_SHBr", "unity_SHBg", "unity_SHBb", "unity_SHC" };
+
+        public static Dictionary<string, object> Capture(Vector3 at, string output, string environmentName)
+        {
+            var shader = Shader.Find("Hidden/AvatarWorkshop/Lighting") ?? throw new Exception("the lighting capture shader is missing");
+            var rows = EnvironmentHeight + 1;
+            var material = new Material(shader);
+            material.SetFloat("_Columns", EnvironmentWidth);
+            material.SetFloat("_Rows", rows);
+            var quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            Object.DestroyImmediate(quad.GetComponent<Collider>());
+            quad.layer = Layer;
+            quad.transform.SetPositionAndRotation(at, Quaternion.identity);
+            quad.transform.localScale = new Vector3(2, 1, 1);
+            quad.GetComponent<MeshRenderer>().sharedMaterial = material;
+            var camera = new GameObject("AWLightingCamera").AddComponent<Camera>();
+            camera.enabled = false;
+            camera.orthographic = true;
+            camera.orthographicSize = 0.5f;
+            camera.nearClipPlane = 0.5f;
+            camera.farClipPlane = 1.5f;
+            camera.cullingMask = 1 << Layer;
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = Color.clear;
+            camera.allowMSAA = false;
+            camera.allowHDR = true;
+            camera.transform.SetPositionAndRotation(at - Vector3.forward, Quaternion.identity);
+            var target = new RenderTexture(EnvironmentWidth, rows, 24, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
+            camera.targetTexture = target;
+            camera.aspect = 2;
+            Color[] pixels;
+            try
+            {
+                camera.Render();
+                var prev = RenderTexture.active;
+                RenderTexture.active = target;
+                var read = new Texture2D(EnvironmentWidth, rows, TextureFormat.RGBAFloat, false, true);
+                read.ReadPixels(new Rect(0, 0, EnvironmentWidth, rows), 0, 0);
+                read.Apply();
+                RenderTexture.active = prev;
+                pixels = read.GetPixels();
+                Object.DestroyImmediate(read);
+            }
+            finally
+            {
+                camera.targetTexture = null;
+                Object.DestroyImmediate(camera.gameObject);
+                Object.DestroyImmediate(quad);
+                Object.DestroyImmediate(material);
+                target.Release();
+                Object.DestroyImmediate(target);
+            }
+            var environment = new Texture2D(EnvironmentWidth, EnvironmentHeight, TextureFormat.RGBAFloat, false, true);
+            var image = new Color[EnvironmentWidth * EnvironmentHeight];
+            Array.Copy(pixels, EnvironmentWidth, image, 0, image.Length);
+            environment.SetPixels(image);
+            environment.Apply();
+            File.WriteAllBytes(Path.Combine(output, environmentName), environment.EncodeToEXR(Texture2D.EXRFlags.OutputAsFloat));
+            Object.DestroyImmediate(environment);
+            float[] Rgba(int column) { var c = pixels[column]; return new[] { c.r, c.g, c.b, c.a }; }
+            var coefficients = new Dictionary<string, object>();
+            for (var i = 0; i < Coefficients.Length; i++) coefficients[Coefficients[i]] = Rgba(1 + i);
+            var light = pixels[0];
+            return new Dictionary<string, object>
+            {
+                ["light_color"] = new[] { light.r, light.g, light.b },
+                ["ambient_sh"] = coefficients,
+                ["environment"] = environmentName,
+            };
+        }
+    }
+}

@@ -428,6 +428,9 @@ particle shader billboard variants and an unlit particle record's emission, and 
 `tests/render.sh mip_render.gd` samples the far mip levels of an sRGB RGBA, an sRGB RGB and a linear texture built
 as `AvatarScene.pack` builds them and requires the averages Unity's levels hold: in linear light for an image the
 model lists in `srgbImages`, as stored for any other.
+`tests/render.sh replay_lighting.gd` lights a scene as the replay (below) lights a recording from its `lighting` record,
+refuses an ambient probe that varies with direction, and looks along six directions at the sky built from an
+environment map laid out as the harness writes it.
 No asset downloads are needed.
 
 ## Reference harness
@@ -494,7 +497,7 @@ each muscle sample with the core's sampling of the same clip alone.
 | `moved.tsv` | the poses the SDK's dynamics left on what its constraints and contacts read from PhysBones: each transform at or under a PhysBone bone that is a constraint's source, world-up object or target's parent, or a contact sender or receiver, taken at `constrained.tsv`'s stage as a `root` row in `poses.tsv`'s layout, each written when it changes. A recording fails if one is gone, or a frame has no constrained poses |
 | `clocks.tsv` | each layer's current state's normalized time as its animator holds it, every frame from the one the graph is created on, one column per `<playable>:<layer>`, with `>` and the next state's during a transition; a recording fails if a layer holds no state time on a frame, and the replay fails if a frame has no row |
 | `grabs.tsv` | empty but for the fixture, which after the built-in steps has its tail, antenna and left ear grabbed through the SDK's own grab call (a ray at the bone, as its editor grab helper casts), the held point moved and let go, the tail once posed; each row is `frame, event, bone, x,y,z`, the event `grab` (at the point the SDK grabbed), `miss`, `hold` (the held point that frame), `release` or `pose` |
-| `render/`, `renders.tsv`, `camera.json` | a render at the end of every swept step from a fixed camera and light, multisampled as the project's active quality level samples (`camera.json`'s `msaa`), and of each control's `base` step, which comes before the control's first swept step and holds what its sweep holds with the swept parameters at rest |
+| `render/`, `renders.tsv`, `camera.json` | a render at the end of every swept step from a fixed camera and light, multisampled as the project's active quality level samples (`camera.json`'s `msaa`), lit by one white directional light and a flat ambient light of 0.35, whose effect `camera.json`'s `lighting` records as Unity hands it to a shader drawn at the avatar's centre (`reference/Editor/Lighting.cs`): the light's colour (`light_color`, linear), the ambient probe's coefficients (`ambient_sh`, `unity_SHAr` to `unity_SHC`) and the reflection cubemap, decoded, as the equirectangular `environment.exr` (linear light; top row up, centre column +Z, longitude turning toward +X), and of each control's `base` step, which comes before the control's first swept step and holds what its sweep holds with the swept parameters at rest |
 | `menu.tsv` | every menu control: indexed path, name path (control names joined by `/`), type, parameter |
 | `time.tsv` | the time of the emulator's playable graph after each frame's evaluation, every frame from the one the graph is created on, so the first evaluation's delta shows; a recording fails if the graph is gone on a frame |
 | `avatar.glb`, `census.json`, `export.txt` | the exporter's model and census of the build this recording runs, written as the last step of its build preprocess, with the build tools' generated names and ids (and, as the emulator skips the SDK's material locking, unlocked shaders); `cargo run --release --example census -- avatar.glb census.json` in `avatar-core/` checks one; `export.txt` lists what the model does not represent |
@@ -895,7 +898,7 @@ swept step's to `compare-steps.tsv` in `RUNTIME`. Where `RUNTIME/id` holds the r
 
 `replay/render.sh RECORDING OUT` is that runtime for an export: it plays `RECORDING`'s script on `RECORDING/avatar.glb`
 through `AvatarScene` and the core's `Replay` (`AvatarEvaluator.replay`, above) and, at each frame `renders.tsv` names,
-draws it from `camera.json`'s camera and light, with its `msaa` samples per pixel (a recording without them is refused), into `OUT/render/`, under the same names,
+draws it from `camera.json`'s camera, with its `msaa` samples per pixel, lit as its `lighting` records: the light at its recorded colour, the ambient probe's constant term as Godot's ambient light, and `environment.exr` as the sky Godot reflects, which no background shows (a recording without samples or lighting, or whose ambient probe varies with direction, is refused), into `OUT/render/`, under the same names,
 then draws it again without multisampling, with each
 glTF material unlit in a colour naming its index (red and green the index, blue 200; cut-out and blended materials keep
 their texture's holes) into `OUT/id/render/`, with the model's material records in `OUT/id/materials.json`. The camera

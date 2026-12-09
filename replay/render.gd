@@ -10,6 +10,13 @@ const AvatarScene = preload("res://addons/avatar_workshop/avatar_scene.gd")
 const Draw = preload("res://replay/draw.gd")
 const RenderState = preload("res://addons/avatar_workshop/render_state.gd")
 
+## An ambient probe coefficient past this, other than the constant term, is light that varies with direction.
+const AMBIENT_FLAT := 1e-4
+
+## The harness's environment map: linear light, its top row up, its centre column Unity's +Z, longitude turning toward
+## Unity's +X, which is Godot's -X. Longitude wraps; latitude stops at the first and last rows' centres.
+const ENVIRONMENT_SKY := "shader_type sky;\nuniform sampler2D map : filter_linear, repeat_enable;\nvoid sky() {\n\tvec3 d = vec3(-EYEDIR.x, EYEDIR.y, EYEDIR.z);\n\tfloat edge = 0.5 / float(textureSize(map, 0).y);\n\tvec2 uv = vec2(atan(d.x, d.z) / TAU + 0.5, clamp(0.5 - asin(clamp(d.y, -1.0, 1.0)) / PI, edge, 1.0 - edge));\n\tCOLOR = texture(map, uv).rgb;\n}\n"
+
 ## Where a blended surface's own alpha reaches this, its slot names the pixel.
 const BLENDED_CUTOFF := 0.5
 
@@ -70,6 +77,10 @@ func _run(args: Array) -> void:
 		f.close()
 		packed.json = packed.json.duplicate()
 		packed.json.erase("materials")
+	var lit: Variant = lighting(spec, recording)
+	if lit is String:
+		_fail(lit)
+		return
 	ProjectSettings.set_setting(RenderState.SQUARE_ROOT_SCENE_BUFFER, await Draw.square_root_scene(self))
 	var instance := AvatarScene.instance(packed)
 	if instance.has("error"):
@@ -94,7 +105,7 @@ func _run(args: Array) -> void:
 			break
 		placed.transform = ev.replay_root()
 		if not staged:
-			_stage(spec, placed.transform)
+			_stage(spec, lit, placed.transform)
 			staged = true
 		if not renders.has(f):
 			continue
@@ -112,15 +123,11 @@ func _run(args: Array) -> void:
 
 
 ## The harness's camera and light, placed once from the avatar root's pose on the first frame, as Unity's stay.
-func _stage(spec: Dictionary, at: Transform3D) -> void:
+func _stage(spec: Dictionary, lit: Dictionary, at: Transform3D) -> void:
 	root.size = Vector2i(int(spec.width), int(spec.height))
-	var env := Environment.new()
+	var env: Environment = lit.environment
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = _color(spec.background)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = _color(spec.ambient)
-	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
-	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	var world := WorldEnvironment.new()
 	world.environment = env
 	root.add_child(world)
@@ -134,9 +141,48 @@ func _stage(spec: Dictionary, at: Transform3D) -> void:
 	root.add_child(camera)
 	camera.make_current()
 	var light := DirectionalLight3D.new()
-	light.light_energy = float(spec.light_intensity)
+	light.light_color = lit.light_color
+	light.light_energy = lit.light_energy
 	light.basis = at.basis * Basis.looking_at(_turn(spec.light_euler) * Vector3.BACK)
 	root.add_child(light)
+
+
+## What `camera.json`'s `lighting` records Unity handing its shaders, as Godot takes it: the light's colour and energy,
+## and an Environment whose ambient light is the ambient probe and whose sky, reflected and drawn by no background, is
+## the environment map. A string names what the replay cannot light from.
+static func lighting(spec: Dictionary, recording: String) -> Variant:
+	var record: Variant = spec.get("lighting")
+	if not record is Dictionary:
+		return "the recording's camera.json records no lighting: record it again"
+	var c: Array = record.light_color
+	var energy := maxf(maxf(c[0], c[1]), maxf(c[2], 1e-6))
+	var sh: Dictionary = record.ambient_sh
+	var constant := Color(sh.unity_SHAr[3], sh.unity_SHAg[3], sh.unity_SHAb[3])
+	for k in sh:
+		var v: Array = sh[k]
+		for i in (4 if k.begins_with("unity_SHB") else 3):
+			if absf(v[i]) > AMBIENT_FLAT:
+				return "the recording's ambient probe varies with direction (%s[%d] = %s), which the replay does not draw" % [k, i, v[i]]
+	var image := Image.load_from_file(recording.path_join(record.environment))
+	if image == null:
+		return "the recording's environment map %s does not load" % record.environment
+	var sky_shader := Shader.new()
+	sky_shader.code = ENVIRONMENT_SKY
+	var sky_material := ShaderMaterial.new()
+	sky_material.shader = sky_shader
+	sky_material.set_shader_parameter("map", ImageTexture.create_from_image(image))
+	var env := Environment.new()
+	env.sky = Sky.new()
+	env.sky.sky_material = sky_material
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = constant.linear_to_srgb()
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	return {
+		"light_color": Color(c[0] / energy, c[1] / energy, c[2] / energy).linear_to_srgb(),
+		"light_energy": energy,
+		"environment": env,
+	}
 
 
 static func _color(rgb: Array) -> Color:
