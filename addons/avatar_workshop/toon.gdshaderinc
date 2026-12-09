@@ -64,7 +64,6 @@ uniform sampler2D rim0_texture : source_color, hint_default_white, filter_linear
 uniform sampler2D rim1_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform sampler2D rim0_mask : hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform sampler2D rim1_mask : hint_default_white, filter_linear_mipmap, repeat_enable;
-// Poiyomi's two matcaps by slot, each its own define, MATCAP0 and MATCAP1.
 uniform sampler2D matcap0_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform sampler2D matcap1_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform sampler2D matcap0_mask : hint_default_white, filter_linear_mipmap, repeat_enable;
@@ -96,8 +95,7 @@ uniform vec3 matcap_circle[2];
 // A global mask's index plus one, 0 for none, and how it blends into the mask.
 uniform int matcap_global[2];
 uniform int matcap_global_blend[2];
-// Poiyomi's four decal slots, each its own define, DECAL0 to DECAL3, and DECAL0_TEXTURE to DECAL3_TEXTURE where it
-// samples a texture rather than drawing its colour alone.
+// An unbound decal texture samples white, so its slot draws its colour alone.
 uniform sampler2D decal0_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform sampler2D decal1_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform sampler2D decal2_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
@@ -333,18 +331,13 @@ void decal(int i, vec4 colour, vec2 uv, vec4 masks, vec2 mesh_uv, bool front, in
 	glow += c.rgb * c.a * max(decal_emission[i], 0.0);
 }
 
-// One decal slot: its UVs, then its texture sampled with their gradients (a tiny one across a UV seam, as Poiyomi's
-// does) where it has one, or its colour alone.
-#define DECAL(I, TEX, TEXTURED) { \
+// One decal slot, its texture sampled with its UVs' gradients, a tiny one across a UV seam as Poiyomi's does.
+#define DECAL(I, TEX) { \
 	vec2 duv = decal_space(I, decal_uvs[clamp(decal_uv[I], 0, 1)], TIME); \
-	vec4 sampled = vec4(1.0); \
-	if (TEXTURED) { \
-		vec2 tuv = duv * decal_st[I].xy + decal_st[I].zw; \
-		tuv.y = 1.0 - tuv.y; \
-		bool seam = any(greaterThan(fwidth(duv), vec2(0.5))); \
-		sampled = textureGrad(TEX, tuv, seam ? vec2(0.001) : dFdx(tuv), seam ? vec2(0.001) : dFdy(tuv)); \
-	} \
-	decal(I, sampled, duv, decal_masks, UV, FRONT_FACING, base, EMISSION); \
+	vec2 tuv = duv * decal_st[I].xy + decal_st[I].zw; \
+	tuv.y = 1.0 - tuv.y; \
+	bool seam = any(greaterThan(fwidth(duv), vec2(0.5))); \
+	decal(I, textureGrad(TEX, tuv, seam ? vec2(0.001) : dFdx(tuv), seam ? vec2(0.001) : dFdy(tuv)), duv, decal_masks, UV, FRONT_FACING, base, EMISSION); \
 }
 #endif
 
@@ -484,25 +477,17 @@ void fragment() {
 	vec4 decal_masks = texture(decal_mask, unity_space(UV, decal_mask_st));
 	vec2 decal_uvs[2] = vec2[](vec2(UV.x, 1.0 - UV.y), vec2(UV2.x, 1.0 - UV2.y));
 #endif
-#if defined(DECAL0) && defined(DECAL0_TEXTURE)
-	DECAL(0, decal0_texture, true)
-#elif defined(DECAL0)
-	DECAL(0, decal0_texture, false)
+#ifdef DECAL0
+	DECAL(0, decal0_texture)
 #endif
-#if defined(DECAL1) && defined(DECAL1_TEXTURE)
-	DECAL(1, decal1_texture, true)
-#elif defined(DECAL1)
-	DECAL(1, decal1_texture, false)
+#ifdef DECAL1
+	DECAL(1, decal1_texture)
 #endif
-#if defined(DECAL2) && defined(DECAL2_TEXTURE)
-	DECAL(2, decal2_texture, true)
-#elif defined(DECAL2)
-	DECAL(2, decal2_texture, false)
+#ifdef DECAL2
+	DECAL(2, decal2_texture)
 #endif
-#if defined(DECAL3) && defined(DECAL3_TEXTURE)
-	DECAL(3, decal3_texture, true)
-#elif defined(DECAL3)
-	DECAL(3, decal3_texture, false)
+#ifdef DECAL3
+	DECAL(3, decal3_texture)
 #endif
 #if defined(MATCAP0) || defined(MATCAP1)
 	vec3 world_view = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz);
@@ -552,7 +537,7 @@ void fragment() {
 	float grazing = pow(1.0 - facing, 5.0);
 	coat_reflection = environment * mix(CLEARCOAT_F0, f90, grazing) / (brdf * brdf + 1.0) * clearcoat_reflection_tint * strength.z;
 	coat = vec4(strength.x, strength.w, brdf, facing);
-	EMISSION += clamp(coat_reflection * coat_visibility(brdf, vec3(1.0), facing), 0.0, 1.0) * strength.x * (1.0 - clearcoat_lit_fallback);
+	EMISSION += clamp(coat_reflection * coat_visibility(brdf, vec3(1.0), facing) * strength.x, 0.0, 1.0) * (1.0 - clearcoat_lit_fallback);
 #endif
 #ifdef SHADOW
 #ifdef SHADOW_OWN_ST
@@ -611,7 +596,7 @@ void light() {
 		float shadowed = min(clamp(ndl, 0.0, 1.0), LIGHT_IS_DIRECTIONAL ? ATTENUATION : 1.0);
 		vec3 specular = light * max(0.0, ggx * max(0.00001, ndl)) * fresnel * coat.y * clearcoat_specular_tint * shadowed;
 		vec3 reflected = coat_reflection * coat_visibility(r, light, coat.w) * light * clearcoat_lit_fallback;
-		SPECULAR_LIGHT += clamp(specular + reflected, 0.0, 1.0) * coat.x;
+		SPECULAR_LIGHT += clamp((specular + reflected) * coat.x, 0.0, 1.0);
 	}
 #endif
 #if defined(LAMBERT)

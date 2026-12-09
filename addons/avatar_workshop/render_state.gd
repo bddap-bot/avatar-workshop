@@ -129,7 +129,6 @@ static func number(record: Dictionary, name: String) -> Variant:
 	return null
 
 
-## Whether the record's shader keywords, as Unity compiles it, include `name`.
 static func keyword(record: Dictionary, name: String) -> bool:
 	return record.get("keywords") is Array and (record.keywords as Array).has(name)
 

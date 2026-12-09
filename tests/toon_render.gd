@@ -199,6 +199,9 @@ func run() -> void:
 	var shine := await draw({"_ClearCoatSmoothness": f(0.5), "_ClearCoatGSAAEnabled": f(0)}, false, [], null, Basis(), ["POI_CLEARCOAT"], [])
 	var spec := 0.25 * 16.0 / PI * f0
 	check(close(centre(shine), plus(base, Color(1, 1, 1), spec)), "a light behind the view adds its GGX highlight at the fresnel's reflectance: %s" % centre(shine))
+	# Smoothness 0.8 makes that highlight about 11; Poiyomi masks it by the coat's strength before saturating it.
+	var masked_shine := await draw({"_ClearCoatSmoothness": f(0.8), "_ClearCoatStrength": f(0.5), "_ClearCoatGSAAEnabled": f(0)}, false, [], null, Basis(), ["POI_CLEARCOAT"], [])
+	check(close(centre(masked_shine), Color(1, 1, 1)), "a highlight past one is masked by the coat's strength, then saturated: %s" % centre(masked_shine))
 
 	var ball := SphereMesh.new()
 	ball.radius = 0.25

@@ -141,7 +141,7 @@ static func _poiyomi(record: Dictionary, textures: Array, cubemaps: Array, u: Di
 	u.monochrome = _float(record, "_LightingMonochromatic", 0.0)
 	u.monochrome_weights = Vector3(0.299, 0.587, 0.114)
 	_color_adjust(record, textures, u, defines)
-	if RenderState.keyword(record, "POI_GLOBALMASK_TEXTURES"):
+	if _compiled(record, "POI_GLOBALMASK_TEXTURES", "_GlobalMaskTexturesEnable"):
 		var st := PackedVector4Array([Vector4(1, 1, 0, 0), Vector4(1, 1, 0, 0), Vector4(1, 1, 0, 0), Vector4(1, 1, 0, 0)])
 		for i in 4:
 			var mask := {}
@@ -213,7 +213,6 @@ static func _decals(record: Dictionary, textures: Array, u: Dictionary, defines:
 			defines.append("DECAL%d" % i)
 			var t := {}
 			if _bind(record, textures, t, "_DecalTexture" + n, "texture"):
-				defines.append("DECAL%d_TEXTURE" % i)
 				u["decal%d_texture" % i] = t.texture
 		var c: Color = _color(record, "_DecalColor" + n, Color.WHITE)
 		vectors.color.append(Vector4(c.r, c.g, c.b, c.a))
@@ -309,10 +308,9 @@ static func _clearcoat(record: Dictionary, textures: Array, cubemaps: Array, u: 
 	_bind(record, textures, u, "_ClearCoatMaps", "clearcoat_maps")
 	u.clearcoat_strengths = Vector4(_float(record, "_ClearCoatStrength", 1.0), _float(record, "_ClearCoatSmoothness", 1.0), _float(record, "_ClearCoatReflectionStrength", 1.0), _float(record, "_ClearCoatSpecularStrength", 1.0))
 	var names := ["ClearCoatMask", "Roughness", "ReflectionMask", "SpecularMask"]
-	var defaults := [0, 1, 2, 3]
 	var channels := Vector4i()
 	for k in 4:
-		channels[k] = clampi(int(_float(record, "_ClearCoatMaps%sChannel" % names[k], defaults[k])), 0, 4)
+		channels[k] = int(_float(record, "_ClearCoatMaps%sChannel" % names[k], k))
 	u.clearcoat_channels = channels
 	u.clearcoat_invert = Vector4i(int(_float(record, "_ClearCoatMaskInvert", 0.0) != 0.0), int(_float(record, "_ClearCoatSmoothnessMapInvert", 0.0) != 0.0), int(_float(record, "_ClearCoatReflectionMaskInvert", 0.0) != 0.0), int(_float(record, "_ClearCoatSpecularMaskInvert", 0.0) != 0.0))
 	var globals := ["_ClearCoatGlobalMask", "_ClearCoatSmoothnessGlobalMask", "_ClearCoatReflectionStrengthGlobalMask", "_ClearCoatSpecularStrengthGlobalMask"]
@@ -381,7 +379,7 @@ static func _bind(record: Dictionary, textures: Array, u: Dictionary, property: 
 	return true
 
 
-## The channel `name` picks, `default` (red unless given) unless it names one.
+## The channel `name` picks, else `default`.
 static func _channel(record: Dictionary, name: String, default := 0) -> Vector4:
 	var i := _float(record, name, default)
 	var out := Vector4.ZERO

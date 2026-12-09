@@ -344,9 +344,15 @@ monochrome and alpha offset apply, and its alpha dithering lowers alpha by an 8x
 counted up from the bottom as Unity counts them, less its bias, times its gradient and alpha's distance from one. Its colour
 adjustment turns the base colour's hue (in OKLab, HSV or a mix; shifting or selecting it, replacing by the
 adjustment mask's red or offsetting by it, turning at its speed), then applies its gamma, saturation and brightness,
-each by its channel of that mask. Its first matcap mixes into the base colour before lighting, by replace,
-multiply, add, screen and mixed shares, colour, intensity, border, base colour share and mask, in its normal or
-top-pinch UV mode, and then each of its two rim lights in Poiyomi's own style, by how far the view turns from the
+each by its channel of that mask. A Poiyomi feature draws when its shader keyword is listed or its toggle is on, since
+a locked shader drops the keywords it was locked with from the material's list. Its four decals mix into the base
+colour first: each placed, scaled, side-offset, turned, tiled or clipped and mirrored by its symmetry mode on its UV
+set, limited to front or back faces, cut by its mask channel and global mask, blended by its blend type at its alpha
+and intensity, with its alpha override and emission; a decal without a texture draws its colour alone. Then its two
+matcaps, one implementation for both, mix in by replace, multiply, add, screen and mixed shares, colour, intensity,
+border, rotation, base colour share, mask, circle mask, global mask and alpha override, in the normal, top-pinch or
+reflected UV mode, turned toward the normal map's normal by their normal strength and blurred by smoothness through
+the texture's mip levels; and then each of its two rim lights in Poiyomi's own style, by how far the view turns from the
 surface (inverted, raised to its power, cut by its width and sharpness, scaled by its mask and bias), in its colour,
 texture, base colour share and brightness, added, replacing, multiplying, mixed or screened at its blend alpha,
 with its emission. Godot adds the scene's ambient light outside that clamp and unshadowed, and clamps each light
@@ -356,10 +362,13 @@ mesh's space, or the world's when the record picks world space), scaled by the o
 term (its share of the camera distance up to its maximum), culled as the record's outline sets, blended as the base
 and, when blended, depth-written as its outline sets, in the line colour tinted by the colour-adjusted base colour by
 its tint share, its back faces lit by their own normals as the base is lit, or unshaded, without matcaps, rim lights or
-emission. Its other modes, lilToon's outlines,
-normal maps, lilToon's matcaps, rim lights and hue shift,
-Poiyomi's rim lights in other styles and their hue shifts, shadow masks and alpha, its second matcap, matcap normals,
-PBR and clear coat layers, decals and dissolve are not drawn. Malformed values
+emission. Poiyomi's clear coat adds, past the lit colour, its GGX highlight and its fallback cube texture's reflection
+at the mip level its roughness picks (raised by geometric specular anti-aliasing), at its fresnel's reflectance, by
+its strength, smoothness, reflection and specular maps, masks and tints, lit by each light or unlit by its lit-fallback
+share, then saturated. Its other outline modes, lilToon's outlines, normal maps, lilToon's matcaps, rim lights and hue
+shift, Poiyomi's rim lights in other styles and their hue shifts, shadow masks and alpha, its gradient and
+light-direction matcap UV modes, its decals' mirrored UV modes, depth, hue shift and audio link, its PBR layer and
+dissolve are not drawn. Malformed values
 fall back to the shaders' defaults.
 
 UniVRM blends in linear light, as stock Godot's renderers do. An engine patched to store the square root of linear
