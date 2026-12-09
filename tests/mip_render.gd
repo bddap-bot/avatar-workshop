@@ -92,9 +92,10 @@ func run() -> void:
 			var t := texel(SIDE - 1 - y, x)
 			opaque.set_pixel(x, y, Color(t.b, t.r, t.g))
 	var state := GLTFState.new()
+	AvatarScene._keep_images(state)
 	var pngs: Array[PackedByteArray] = [base.save_png_to_buffer(), base.save_png_to_buffer(), opaque.save_png_to_buffer()]
 	check(GLTFDocument.new().append_from_buffer(glb(pngs), "", state) == OK, "the document reads")
-	var textures := AvatarScene._unity_textures(state, {"srgbImages": [0.0, 2.0]})
+	var textures := AvatarScene._unity_textures(state, {"srgbImages": [0.0, 2.0]}, AvatarScene._kept(state))
 	check(textures.size() == 3 and textures.all(func(t: Texture2D) -> bool: return t != null and t.get_image().has_mipmaps()), "every image is mipmapped")
 	check(textures.size() == 3 and textures[2].get_image().get_format() == Image.FORMAT_RGB8, "an RGB image stays RGB")
 	if failures > 0:

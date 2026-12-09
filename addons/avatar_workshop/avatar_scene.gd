@@ -6,14 +6,26 @@ const MToon = preload("res://addons/avatar_workshop/mtoon.gd")
 const Sps = preload("res://addons/avatar_workshop/sps.gd")
 const RenderState = preload("res://addons/avatar_workshop/render_state.gd")
 const Toon = preload("res://addons/avatar_workshop/toon.gd")
+const KEPT := &"avatar_workshop_images"
+
+
+## Registered on load, ahead of every extension registered before it, so it sees each image before any of those fills
+## it. One registered later with `first_priority` runs ahead of it, and each image that one fills draws without
+## mipmaps; one registered later without it runs behind.
+static func _static_init() -> void:
+	GLTFDocument.register_gltf_document_extension(Keeper.new(), true)
 
 
 ## `{scene, model, json, textures, cubemaps, ...binding}` safe to share between instances, or `{error}` naming why the model has
 ## no scene. `state` carries what the host's glTF document extensions read; the scene nodes it names are freed on
-## return. Safe to call off the main thread.
+## return. The textures are made from the images the import decodes, as the host's extensions leave them, for an
+## extension registered before this script loads or without `first_priority` (`_static_init`). Safe to call off the
+## main thread.
 static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
+	_keep_images(state)
 	var doc := GLTFDocument.new()
 	var err := doc.append_from_buffer(model.glb(), "", state)
+	var decoded := _kept(state)
 	if err != OK:
 		return {"error": "glTF: %s" % error_string(err)}
 	var root := doc.generate_scene(state) as Node3D
@@ -54,7 +66,7 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 			mesh.set_blend_shape_value(k, float(weights[k]))
 	for n in root.find_children("*", "", true, false):
 		n.owner = root
-	var images := _unity_textures(state, json)
+	var images := _unity_textures(state, json, decoded)
 	var particle_meshes := {}
 	var gltf_meshes_built := state.get_meshes()
 	for ps: Dictionary in json.get("particleSystems", []):
@@ -153,26 +165,48 @@ static func _particles(packed: Dictionary, evaluator: AvatarEvaluator, root: Nod
 	return out
 
 
-## `state`'s images, each decoded again from its buffer view with mipmaps, which Godot's runtime glTF import leaves
-## out, and a greyscale one widened to RGB, which Godot would sample as linear rather than sRGB. An image `model`
-## lists in `srgbImages` has its levels averaged in linear light, any other as stored, as Unity builds them. The
-## document's `BaseMaterial3D`s take the new textures and `state` drops the old. Reads no texture back from the
+## Has the import into `state` keep each image it decodes, whichever extension or decoder fills it.
+static func _keep_images(state: GLTFState) -> void:
+	state.set_meta(KEPT, [])
+
+
+## The images the import into `state` kept, by name; `state` stops keeping them.
+static func _kept(state: GLTFState) -> Dictionary:
+	var out := {}
+	for image: Image in state.get_meta(KEPT, []):
+		out[image.resource_name] = image
+	state.remove_meta(KEPT)
+	return out
+
+
+## Sees each image first, while it is still empty, and keeps it as the extensions and decoders after it fill it.
+class Keeper extends GLTFDocumentExtension:
+	func _parse_image_data(state: GLTFState, _data: PackedByteArray, _mime: String, image: Image) -> Error:
+		if state.has_meta(KEPT):
+			(state.get_meta(KEPT) as Array).append(image)
+		return OK
+
+
+## `state`'s images, as its import decoded them (`decoded`, from `_kept`), each copied with mipmaps, which Godot's runtime glTF import
+## leaves out, and a greyscale one widened to RGB, which Godot would sample as linear rather than sRGB. An image
+## `model` lists in `srgbImages` has its levels averaged in linear light, any other as stored, as Unity builds them.
+## The document's `BaseMaterial3D`s take the new textures and `state` drops the old. Reads no texture back from the
 ## renderer, so a worker may call it while the main thread waits.
-static func _unity_textures(state: GLTFState, model: Dictionary) -> Array[Texture2D]:
+static func _unity_textures(state: GLTFState, model: Dictionary, decoded: Dictionary) -> Array[Texture2D]:
 	var images := state.get_images()
 	var srgb := {}
 	for i: Variant in model.get("srgbImages", []):
 		srgb[int(i)] = true
-	var json: Array = state.json.get("images", []) if state.json.get("images") is Array else []
-	var views: Array = state.json.get("bufferViews", []) if state.json.get("bufferViews") is Array else []
-	var buffers := state.get_buffers()
 	var swapped := {}
 	var out: Array[Texture2D] = []
 	for i in images.size():
-		var image := _decoded(json[i], views, buffers) if images[i] != null and i < json.size() else null
-		if image == null:
+		var image: Image = decoded.get(images[i].resource_name) if images[i] != null else null
+		if image == null or image.is_empty():
+			if images[i] != null:
+				push_error("glTF image %d was filled by an extension registered with first_priority after avatar_scene.gd loaded; it draws without mipmaps" % i)
 			out.append(images[i])
 			continue
+		image = image.duplicate()
 		if image.get_format() == Image.FORMAT_L8:
 			image.convert(Image.FORMAT_RGB8)
 		elif image.get_format() == Image.FORMAT_LA8:
@@ -192,28 +226,6 @@ static func _unity_textures(state: GLTFState, model: Dictionary) -> Array[Textur
 					m.set_texture(p, swapped[m.get_texture(p)])
 	state.set_images(out)
 	return out
-
-
-## The PNG or JPEG image a glTF `image` holds in a buffer view, or null.
-static func _decoded(image: Variant, views: Array, buffers: Array[PackedByteArray]) -> Image:
-	var v: Variant = image.get("bufferView") if image is Dictionary else null
-	if not (v is float or v is int) or int(v) < 0 or int(v) >= views.size() or not views[int(v)] is Dictionary:
-		return null
-	var view: Dictionary = views[int(v)]
-	var numbers := [view.get("buffer", 0), view.get("byteOffset", 0), view.get("byteLength", 0)]
-	if not numbers.all(func(n: Variant) -> bool: return n is float or n is int) or int(numbers[0]) < 0 or int(numbers[0]) >= buffers.size():
-		return null
-	var bytes := buffers[int(numbers[0])].slice(int(numbers[1]), int(numbers[1]) + int(numbers[2]))
-	var out := Image.new()
-	var err: Error
-	match str(image.get("mimeType", "")):
-		"image/png":
-			err = out.load_png_from_buffer(bytes)
-		"image/jpeg":
-			err = out.load_jpg_from_buffer(bytes)
-		_:
-			return null
-	return out if err == OK and not out.is_empty() else null
 
 
 static func _name_all(n: Node, root: Node, named: Dictionary) -> void:

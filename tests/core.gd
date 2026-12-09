@@ -26,6 +26,7 @@ func _initialize() -> void:
 
 
 func run() -> void:
+	GLTFDocument.register_gltf_document_extension(Shrinker.new())
 	off_the_main_thread()
 	check(AvatarModel.read(PackedByteArray([1, 2, 3])) is String, "a file that is no glTF binary is refused with a reason")
 	var plain := GLTFDocument.new()
@@ -136,6 +137,7 @@ func run() -> void:
 	replay()
 	skinned_transform()
 	texture_formats()
+	host_shrunk_images()
 	authored_weights()
 	plugs()
 	audio_link()
@@ -301,6 +303,50 @@ func texture_formats() -> void:
 				if m.get_texture(p) != null:
 					used.append(m.get_texture(p))
 	check(not used.is_empty() and used.all(func(t: Texture2D) -> bool: return (packed.textures as Array).has(t)), "the glTF materials draw with the packed textures")
+
+
+## A host's import shrinking each image of a state it marks as it decodes it to a grey checker, whose levels differ by
+## how they are averaged, and holding it and a copy; registered after `avatar_scene.gd` loads, without
+## `first_priority`.
+class Shrinker extends GLTFDocumentExtension:
+	func _parse_image_data(state: GLTFState, data: PackedByteArray, _mime: String, image: Image) -> Error:
+		if state.has_meta(&"shrunk"):
+			image.load_png_from_buffer(data)
+			image.resize(maxi(1, image.get_width() / 4), maxi(1, image.get_height() / 4), Image.INTERPOLATE_LANCZOS)
+			image.convert(Image.FORMAT_L8)
+			for y in image.get_height():
+				for x in image.get_width():
+					image.set_pixel(x, y, Color.WHITE if (x + y) % 2 == 0 else Color.BLACK)
+			(state.get_meta(&"shrunk") as Array).append([image, image.duplicate()])
+		return OK
+
+
+## The packed textures are the images the host's import produced, at its size, and an image the model lists in
+## `srgbImages` has that image's levels, widened to RGB, averaged in linear light; the host's image is left as it made
+## it, and the state keeps nothing of pack's.
+func host_shrunk_images() -> void:
+	var model: Variant = synthetic_with("\"AW_avatar\":{\"source\"", "\"AW_avatar\":{\"srgbImages\":[0],\"source\"", "unity-synthetic.glb")
+	if not model is AvatarModel:
+		return
+	var full := AvatarScene.pack(model)
+	var state := GLTFState.new()
+	state.set_meta(&"shrunk", [])
+	var packed := AvatarScene.pack(model, state)
+	var shrunk: Array = state.get_meta(&"shrunk")
+	var whole: Texture2D = full.textures[0]
+	var drawn: Texture2D = packed.textures[0]
+	check(shrunk.size() == 1 and whole.get_width() >= 4 and drawn.get_size() == Vector2((shrunk[0][1] as Image).get_size()) and drawn.get_size() == Vector2(whole.get_width() / 4, whole.get_height() / 4), "a host's shrunk image draws at its size: %s from %s" % [drawn.get_size(), whole.get_size()])
+	if shrunk.size() != 1:
+		return
+	var host: Image = shrunk[0][0]
+	var made: Image = shrunk[0][1]
+	check(host.get_format() == Image.FORMAT_L8 and not host.has_mipmaps() and host.get_data() == made.get_data(), "the host's image is left as it made it")
+	var widened := made.duplicate()
+	widened.convert(Image.FORMAT_RGB8)
+	var image := drawn.get_image()
+	var level := image.get_mipmap_offset(1)
+	check(image.has_mipmaps() and image.get_data() == AvatarModel.srgb_mipmapped(widened).get_data() and image.get_data()[level] == 188, "the host's image has its levels averaged in linear light: %d" % image.get_data()[level])
+	check(not state.has_meta(AvatarScene.KEPT), "the state keeps no images for pack")
 
 
 ## glTF ignores a skinned mesh node's own transform: turning it changes nothing `apply` writes to the mesh.

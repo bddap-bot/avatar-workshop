@@ -191,8 +191,8 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
   importer, or the reason it refuses as a string. `glb()` is the glTF binary the model's indices name and
   `model()` the `AW_avatar` extension as JSON. Both are safe off the main thread.
 - `AvatarScene.pack(model)` (`addons/avatar_workshop/avatar_scene.gd`) builds the model's scene once with Godot's
-  glTF importer, each texture an image buffer view holds given mipmaps and a greyscale one widened to RGB so Godot
-  reads it as sRGB, and packs it with what binds an evaluator to it, or returns `{error}`; `AvatarScene.instance(packed)`
+  glTF importer, each image as the import decoded it (a host's `GLTFDocumentExtension` may change it, registered
+  before `avatar_scene.gd` loads or without `first_priority`) given mipmaps and a greyscale one widened to RGB so Godot reads it as sRGB, and packs it with what binds an evaluator to it, or returns `{error}`; `AvatarScene.instance(packed)`
   instantiates it with its own evaluator, `{root, evaluator}`, for each avatar wearing the model. It draws each
   lilToon and Poiyomi record with `toon.gd` (below) and every other record that is neither MToon nor a Unity particle shader's with its glTF fallback,
   each in the record's render state (`render_state.gd`): opaque, cut out at the shader's cutoff, or blended as its pass blends colour (or, where the exporter could not read the
