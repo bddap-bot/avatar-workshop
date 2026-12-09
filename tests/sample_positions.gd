@@ -1,13 +1,14 @@
 extends SceneTree
 
-## Draws a thin strip, white where it faces the camera, on black with four samples per pixel through `replay/draw.gd`'s `rows_up`, as the replay
-## draws its colour pass, and checks that it faces the camera and is drawn, and that each pixel along its edges covers as many of its samples as the strip holds
-## of OpenGL's four sample positions, which Vulkan's mirror top to bottom: (3/8, 1/8), (7/8, 3/8), (1/8, 5/8) and
-## (5/8, 7/8) of a pixel from its bottom left corner. Then draws a Poiyomi quad dithered by its alpha the same way and
-## checks that its Bayer cells still count up from the image's bottom, as Unity's do.
+## Checks the replay's colour pass (`replay/draw.gd`'s `rows_up`): a thin strip drawn with four samples per pixel faces
+## the camera and covers, in each pixel along its edges, as many samples as it holds of OpenGL's four positions, which
+## mirror Vulkan's top to bottom; a dithered Poiyomi surface keeps its Bayer cells counted up from the image's bottom;
+## and `reversed` swaps each triangle's corners in 16- and 32-bit, unindexed and level-of-detail indices, keeping blend
+## shapes and leaving lines alone.
 
 const Draw = preload("res://replay/draw.gd")
 const Toon = preload("res://addons/avatar_workshop/toon.gd")
+const ToonRender = preload("res://tests/toon_render.gd")
 const W := 64
 const H := 64
 ## The standard four-sample pattern, from a pixel's top left corner as Vulkan places it.
@@ -15,7 +16,7 @@ const VULKAN := [Vector2(0.375, 0.125), Vector2(0.875, 0.375), Vector2(0.125, 0.
 ## The strip's corners in pixels from the image's top left, its long edges rising one pixel in seven.
 const STRIP := [Vector2(2.0, 20.3), Vector2(62.0, 11.73), Vector2(62.0, 13.6), Vector2(2.0, 22.17)]
 ## White where a triangle faces the camera, red where Godot reports it facing away.
-const FACING := "shader_type spatial;\nrender_mode unshaded, cull_back;\nvoid fragment() {\n\tALBEDO = FRONT_FACING ? vec3(1.0) : vec3(1.0, 0.0, 0.0);\n}\n"
+const FACING := "shader_type spatial;\nrender_mode unshaded, cull_disabled;\nvoid fragment() {\n\tALBEDO = FRONT_FACING ? vec3(1.0) : vec3(1.0, 0.0, 0.0);\n}\n"
 var failures := 0
 
 
@@ -29,7 +30,6 @@ func _initialize() -> void:
 	run.call_deferred()
 
 
-## Of `samples`, as offsets from a pixel's top left corner, how many in pixel `p` the strip covers.
 static func covered(p: Vector2i, samples: Array) -> int:
 	var n := 0
 	for s: Vector2 in samples:
@@ -72,7 +72,7 @@ func run() -> void:
 	scene.add_child(world)
 	root.add_child(scene)
 	camera.make_current()
-	Draw.rows_up(self, camera, scene)
+	check(Draw.rows_up(self, camera, scene) == "", "the strip turns")
 	await Draw.settled(self)
 	var image := Draw.upright(self)
 	Draw.rows_down(self)
@@ -95,23 +95,12 @@ func run() -> void:
 	check(partial >= 80 and telling >= 30, "the strip's edges cover %d pixels partly, %d of them differently with Vulkan's positions" % [partial, telling])
 	scene.free()
 	await dither()
+	winding()
 	if failures > 0:
 		quit(1)
 		return
 	print("sample positions: %d edge pixels cover OpenGL's samples, %d of them other than Vulkan's would" % [partial, telling])
 	quit()
-
-
-## Poiyomi's 8 by 8 Bayer thresholds, row by row up from a cell's bottom.
-const BAYER := [
-	0.015625, 0.765625, 0.203125, 0.953125, 0.0625, 0.8125, 0.25, 1.0,
-	0.515625, 0.265625, 0.703125, 0.453125, 0.5625, 0.3125, 0.75, 0.5,
-	0.140625, 0.890625, 0.078125, 0.828125, 0.1875, 0.9375, 0.125, 0.875,
-	0.640625, 0.390625, 0.578125, 0.328125, 0.6875, 0.4375, 0.625, 0.375,
-	0.046875, 0.796875, 0.234375, 0.984375, 0.03125, 0.78125, 0.21875, 0.96875,
-	0.546875, 0.296875, 0.734375, 0.484375, 0.53125, 0.28125, 0.71875, 0.46875,
-	0.171875, 0.921875, 0.109375, 0.859375, 0.15625, 0.90625, 0.09375, 0.84375,
-	0.671875, 0.421875, 0.609375, 0.359375, 0.65625, 0.40625, 0.59375, 0.34375]
 
 
 func dither() -> void:
@@ -141,7 +130,7 @@ func dither() -> void:
 	scene.add_child(quad)
 	root.add_child(scene)
 	camera.make_current()
-	Draw.rows_up(self, camera, scene)
+	check(Draw.rows_up(self, camera, scene) == "", "the quad turns")
 	await Draw.settled(self)
 	var image := Draw.upright(self)
 	Draw.rows_down(self)
@@ -150,6 +139,55 @@ func dither() -> void:
 	var worst := 0.0
 	for y in H:
 		for x in W:
-			var alpha := clampf(0.4 - (BAYER[(H - 1 - y) % 8 * 8 + x % 8] - 0.1) * 0.6, 0.0, 1.0)
+			var alpha := clampf(0.4 - (ToonRender.BAYER[(H - 1 - y) % 8 * 8 + x % 8] - 0.1) * 0.6, 0.0, 1.0)
 			worst = maxf(worst, absf(image.get_pixel(x, y).srgb_to_linear().r - base * alpha))
 	check(worst < 0.02, "a dithered surface's Bayer cells count up from the image's bottom with its rows drawn up: %f off" % worst)
+
+
+func indices(mesh: ArrayMesh, surface: int) -> PackedInt32Array:
+	var arrays := mesh.surface_get_arrays(surface)
+	return arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+
+
+func winding() -> void:
+	var mesh := ArrayMesh.new()
+	mesh.add_blend_shape("shape")
+	var small := []
+	small.resize(Mesh.ARRAY_MAX)
+	small[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP, Vector3.ONE])
+	small[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 1, 3, 2])
+	var shape := []
+	shape.resize(Mesh.ARRAY_MAX)
+	shape[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP, Vector3.ONE * 2.0])
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, small, [shape], {0.5: PackedInt32Array([0, 1, 3])})
+	var wide := []
+	wide.resize(Mesh.ARRAY_MAX)
+	var many := PackedVector3Array()
+	many.resize(65537)
+	wide[Mesh.ARRAY_VERTEX] = many
+	wide[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 65536, 2])
+	var wide_shape := []
+	wide_shape.resize(Mesh.ARRAY_MAX)
+	wide_shape[Mesh.ARRAY_VERTEX] = many
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, wide, [wide_shape])
+	var loose := []
+	loose.resize(Mesh.ARRAY_MAX)
+	loose[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, loose, [loose])
+	var line := []
+	line.resize(Mesh.ARRAY_MAX)
+	line[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT])
+	line[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1])
+	var line_shape := []
+	line_shape.resize(Mesh.ARRAY_MAX)
+	line_shape[Mesh.ARRAY_VERTEX] = line[Mesh.ARRAY_VERTEX]
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_LINES, line, [line_shape])
+	var turned := Draw.reversed(mesh)
+	check(indices(turned, 0) == PackedInt32Array([0, 2, 1, 1, 2, 3]), "16-bit indices turn: %s" % indices(turned, 0))
+	check(indices(turned, 1) == PackedInt32Array([0, 2, 65536]), "32-bit indices turn: %s" % indices(turned, 1))
+	check(indices(turned, 2) == PackedInt32Array([0, 2, 1]), "an unindexed surface turns: %s" % indices(turned, 2))
+	check(indices(turned, 3) == PackedInt32Array([0, 1]), "a line stays: %s" % indices(turned, 3))
+	var lods: Array = turned._get_surfaces()[0].lods
+	var lod := (lods[1] as PackedByteArray)
+	check(lods.size() == 2 and lod.decode_u16(0) == 0 and lod.decode_u16(2) == 3 and lod.decode_u16(4) == 1, "a level of detail turns: %s" % [lods])
+	check(turned.get_blend_shape_count() == 1 and turned.surface_get_blend_shape_arrays(0)[0][Mesh.ARRAY_VERTEX][3] == Vector3.ONE * 2.0, "the blend shape stays")

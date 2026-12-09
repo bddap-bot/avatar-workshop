@@ -78,22 +78,27 @@ static func square_root_scene(tree: SceneTree) -> bool:
 	return mixed < 0.64
 
 
-## Has the root viewport draw through `camera` with its rows running up from the bottom, as OpenGL draws into a render
-## texture, so each pixel's multisamples sit where the reference harness's do: Vulkan places them from a pixel's top
-## left corner, OpenGL from its bottom left. Only the rasterization turns: the view, and so every lookup a shader makes
-## in it, stays the camera's. The image reads upside down (`upright`), and every triangle turns the other way round on
-## screen, which Godot culls and reports facing by, so the meshes under `scene` are turned back (`reverse_winding`).
-static func rows_up(tree: SceneTree, camera: Camera3D, scene: Node) -> void:
-	reverse_winding(scene)
+
+## Has the root viewport draw through `camera`, a perspective one, with its rows running up from the bottom, as OpenGL
+## draws into a render texture, so each pixel's multisamples sit where the reference harness's do: Vulkan places them
+## from a pixel's top left corner, OpenGL from its bottom left. The view, and so every lookup a shader makes in it,
+## stays the camera's; screen positions turn with the rows. Every triangle then turns the other way round on screen,
+## which Godot culls and reports facing by, so the meshes under `scene` are turned back. A string names what under
+## `scene` cannot be turned.
+static func rows_up(tree: SceneTree, camera: Camera3D, scene: Node) -> String:
+	var refused := reverse_winding(scene)
+	if refused != "":
+		return refused
 	var flip := RowsUp.new()
 	flip.camera = camera
 	XRServer.add_interface(flip)
 	flip.initialize()
 	XRServer.primary_interface = flip
 	tree.root.use_xr = true
+	return ""
 
 
-## Undoes `rows_up`'s view, which the engine must not still hold as it quits.
+## Undoes `rows_up`, whose interface the engine must not still hold as it quits.
 static func rows_down(tree: SceneTree) -> void:
 	tree.root.use_xr = false
 	var flip := XRServer.find_interface("rows up")
@@ -102,7 +107,6 @@ static func rows_down(tree: SceneTree) -> void:
 		XRServer.remove_interface(flip)
 
 
-## The root viewport's image as it is drawn, turned upright if `rows_up` turned it.
 static func upright(tree: SceneTree) -> Image:
 	var image := tree.root.get_texture().get_image()
 	if tree.root.use_xr:
@@ -110,44 +114,55 @@ static func upright(tree: SceneTree) -> Image:
 	return image
 
 
-## Reverses the corner order of every triangle each mesh under `node` draws, the meshes of its multimeshes included.
-static func reverse_winding(node: Node) -> void:
+## A string names a node that draws geometry this cannot turn.
+static func reverse_winding(node: Node) -> String:
 	for n in [node] + node.find_children("*", "", true, false):
-		if n is MeshInstance3D and n.mesh != null:
-			n.mesh = reversed(n.mesh)
-		elif n is MultiMeshInstance3D and n.multimesh != null and n.multimesh.mesh != null:
-			n.multimesh.mesh = reversed(n.multimesh.mesh)
+		if n is MeshInstance3D:
+			if n.mesh != null:
+				n.mesh = reversed(n.mesh)
+		elif n is MultiMeshInstance3D:
+			if n.multimesh != null:
+				n.multimesh = n.multimesh.duplicate()
+				if n.multimesh.mesh != null:
+					n.multimesh.mesh = reversed(n.multimesh.mesh)
+		elif n is GeometryInstance3D:
+			return "%s draws a %s, whose triangles the replay cannot turn" % [n.name, n.get_class()]
+	return ""
 
 
-## `mesh` with each triangle's last two corners swapped, its vertices, blend shapes, levels of detail and materials as
-## they are.
+## `mesh` with each triangle's last two corners swapped, everything else, its shadow mesh's too, as it is. Lines and
+## points have no winding and stay.
 static func reversed(mesh: Mesh) -> ArrayMesh:
 	var source := mesh as ArrayMesh
 	if source == null:
 		source = ArrayMesh.new()
 		for i in mesh.get_surface_count():
-			source.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, mesh.surface_get_arrays(i), [], {}, 0)
+			var primitive: int = RenderingServer.mesh_get_surface(mesh.get_rid(), i).primitive
+			source.add_surface_from_arrays(primitive, mesh.surface_get_arrays(i))
 			source.surface_set_material(i, mesh.surface_get_material(i))
-	var surfaces: Array = source.get("_surfaces").duplicate(true)
+	var out := source.duplicate() as ArrayMesh
+	var surfaces: Array = source._get_surfaces()
 	for s: Dictionary in surfaces:
-		assert(int(s.primitive) == Mesh.PRIMITIVE_TRIANGLES, "only triangles turn")
+		var primitive: int = s.primitive
+		assert(primitive != Mesh.PRIMITIVE_TRIANGLE_STRIP, "a triangle strip's winding alternates; reverse_winding does not turn it")
+		if primitive != Mesh.PRIMITIVE_TRIANGLES:
+			continue
 		if not s.has("index_data"):
-			var count: int = s.vertex_count
 			var order := PackedInt32Array()
-			order.resize(count)
-			for i in count:
+			order.resize(s.vertex_count)
+			for i in order.size():
 				order[i] = i
 			s.format = int(s.format) | Mesh.ARRAY_FORMAT_INDEX
-			s.index_count = count
-			s.index_data = _indices(order, count)
+			s.index_count = order.size()
+			s.index_data = _indices(order, s.vertex_count)
 		s.index_data = _swapped(s.index_data, s.vertex_count)
-		for lod: Dictionary in s.get("lods", []):
-			lod.index_data = _swapped(lod.index_data, s.vertex_count)
-	var out := ArrayMesh.new()
-	out.blend_shape_mode = source.blend_shape_mode
-	out.set("_blend_shape_names", source.get("_blend_shape_names"))
-	out.set("_surfaces", surfaces)
-	out.custom_aabb = source.custom_aabb
+		# A surface's levels of detail alternate an edge length and its indices.
+		var lods: Array = s.get("lods", [])
+		for i in range(1, lods.size(), 2):
+			lods[i] = _swapped(lods[i], s.vertex_count)
+	out._set_surfaces(surfaces)
+	if source.shadow_mesh != null:
+		out.shadow_mesh = reversed(source.shadow_mesh)
 	return out
 
 
@@ -180,6 +195,7 @@ static func _swapped(data: PackedByteArray, vertices: int) -> PackedByteArray:
 ## image's bottom row first in memory.
 class RowsUp extends XRInterfaceExtension:
 	var camera: Camera3D
+	var on := false
 
 	func _get_name() -> StringName:
 		return &"rows up"
@@ -188,10 +204,14 @@ class RowsUp extends XRInterfaceExtension:
 		return XRInterface.XR_MONO
 
 	func _initialize() -> bool:
+		on = true
 		return true
 
+	func _uninitialize() -> void:
+		on = false
+
 	func _is_initialized() -> bool:
-		return true
+		return on
 
 	func _get_view_count() -> int:
 		return 1
@@ -200,10 +220,10 @@ class RowsUp extends XRInterfaceExtension:
 		return Vector2(camera.get_viewport().size)
 
 	func _get_camera_transform() -> Transform3D:
-		return camera.global_transform
+		return camera.get_camera_transform()
 
 	func _get_transform_for_view(_view: int, _origin: Transform3D) -> Transform3D:
-		return camera.global_transform
+		return camera.get_camera_transform()
 
 	func _get_projection_for_view(_view: int, _aspect: float, _near: float, _far: float) -> PackedFloat64Array:
 		var p := camera.get_camera_projection()

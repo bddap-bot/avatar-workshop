@@ -107,7 +107,10 @@ func _run(args: Array) -> void:
 			break
 		placed.transform = ev.replay_root()
 		if not staged:
-			_stage(spec, lit, placed.transform)
+			var refused_stage := _stage(spec, lit, placed.transform)
+			if refused_stage != "":
+				_fail(refused_stage)
+				return
 			staged = true
 		if not renders.has(f):
 			continue
@@ -126,8 +129,8 @@ func _run(args: Array) -> void:
 
 
 ## The harness's camera and light, placed once from the avatar root's pose on the first frame, as Unity's stay, the
-## camera drawing rows up from the bottom as the harness's OpenGL does.
-func _stage(spec: Dictionary, lit: Dictionary, at: Transform3D) -> void:
+## camera drawing rows up from the bottom as the harness's OpenGL does. A string names what it cannot draw that way.
+func _stage(spec: Dictionary, lit: Dictionary, at: Transform3D) -> String:
 	root.size = Vector2i(int(spec.width), int(spec.height))
 	var env: Environment = lit.environment
 	env.background_mode = Environment.BG_COLOR
@@ -144,11 +147,11 @@ func _stage(spec: Dictionary, lit: Dictionary, at: Transform3D) -> void:
 	camera.transform = at * Transform3D(_turn(spec.rotation_euler) * Basis(Vector3.UP, PI), Vector3(-p[0], p[1], p[2]))
 	root.add_child(camera)
 	camera.make_current()
-	Draw.rows_up(self, camera, root)
 	var light := DirectionalLight3D.new()
 	light.light_color = lit.light_color
 	light.basis = at.basis * Basis.looking_at(_turn(spec.light_euler) * Vector3.BACK)
 	root.add_child(light)
+	return Draw.rows_up(self, camera, root)
 
 
 ## What `camera.json`'s `lighting` records Unity handing its shaders, as Godot takes it: the light's colour, and an

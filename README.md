@@ -429,8 +429,9 @@ particle shader billboard variants and an unlit particle record's emission, and 
 as `AvatarScene.pack` builds them and requires the averages Unity's levels hold: in linear light for an image the
 model lists in `srgbImages`, as stored for any other.
 `tests/render.sh sample_positions.gd` draws a thin strip with four samples per pixel as the replay draws its colour
-pass and requires each edge pixel to cover the strip's share of OpenGL's sample positions, and a dithered Poiyomi
-surface drawn that way to keep its Bayer cells counted from the image's bottom.
+pass and requires it to face the camera and each edge pixel to cover the strip's share of OpenGL's sample positions,
+and a dithered Poiyomi surface drawn that way to keep its Bayer cells counted from the image's bottom; it checks the
+turned meshes' 16- and 32-bit, unindexed and level-of-detail indices, blend shapes and lines.
 `tests/render.sh replay_lighting.gd` lights a scene as the replay (below) lights a recording from its `lighting` record,
 refuses an ambient probe that varies with direction, and looks along six directions at the sky built from an
 environment map laid out as the harness writes it.
@@ -901,12 +902,15 @@ swept step's to `compare-steps.tsv` in `RUNTIME`. Where `RUNTIME/id` holds the r
 
 `replay/render.sh RECORDING OUT` is that runtime for an export: it plays `RECORDING`'s script on `RECORDING/avatar.glb`
 through `AvatarScene` and the core's `Replay` (`AvatarEvaluator.replay`, above) and, at each frame `renders.tsv` names,
-draws it from `camera.json`'s camera, with its `msaa` samples per pixel at the positions the harness's OpenGL takes them (it draws the rows up from the bottom, as OpenGL draws into a render texture, through a one-view XR interface whose projection turns only the rasterization, with every triangle's corners reversed so it still faces and culls as authored), lit as its `lighting` records: the light at its recorded colour, the ambient probe's constant term as Godot's ambient light, and `environment.exr` as the sky Godot reflects, which no background shows, its rougher levels filtered as Godot filters a sky rather than as Unity holds them (a recording without samples or lighting, or whose ambient probe varies with direction, is refused), into `OUT/render/`, under the same names,
+draws it from `camera.json`'s camera, with its `msaa` samples per pixel at the positions the harness's OpenGL takes them, lit as its `lighting` records: the light at its recorded colour, the ambient probe's constant term as Godot's ambient light, and `environment.exr` as the sky Godot reflects, which no background shows, its rougher levels filtered as Godot filters a sky rather than as Unity holds them (a recording without samples or lighting, or whose ambient probe varies with direction, is refused), into `OUT/render/`, under the same names,
 then draws it again without multisampling, with each
 glTF material unlit in a colour naming its index (red and green the index, blue 200; cut-out and blended materials keep
 their texture's holes) into `OUT/id/render/`, with the model's material records in `OUT/id/materials.json`. The camera
 and light stand where the harness set them, from the avatar root's pose on the recording's first frame; the avatar root
-follows `track.tsv`. It sets `avatar_workshop/rendering/square_root_scene_buffer` from a probe of how its engine mixes
+follows `track.tsv`. Both passes draw the rows up from the bottom, as OpenGL draws into a render texture: through a
+one-view XR interface whose projection negates its rows, so the view and every lookup a shader makes in it stay the
+camera's while screen positions turn with the rows, with every triangle's corners reversed so it faces and culls as
+authored, and the image turned upright; a node drawing geometry other than meshes and multimeshes is refused. It sets `avatar_workshop/rendering/square_root_scene_buffer` from a probe of how its engine mixes
 blended layers, as `vrm-reference/mtoon/godot.gd` does. A render waits until Godot has compiled every pipeline it draws: on an engine that counts the draws
 it skipped until there are none, on another until the image has held still for two seconds. It needs the extension
 built (`avatar-godot/install.sh`), Godot 4.6 (`GODOT`, default `godot4`) and Vulkan; a software driver
