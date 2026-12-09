@@ -76,3 +76,138 @@ static func square_root_scene(tree: SceneTree) -> bool:
 	var mixed := image.get_pixel(image.get_width() / 2, image.get_height() / 2).r
 	probe.free()
 	return mixed < 0.64
+
+
+## Has the root viewport draw through `camera` with its rows running up from the bottom, as OpenGL draws into a render
+## texture, so each pixel's multisamples sit where the reference harness's do: Vulkan places them from a pixel's top
+## left corner, OpenGL from its bottom left. Only the rasterization turns: the view, and so every lookup a shader makes
+## in it, stays the camera's. The image reads upside down (`upright`), and every triangle turns the other way round on
+## screen, which Godot culls and reports facing by, so the meshes under `scene` are turned back (`reverse_winding`).
+static func rows_up(tree: SceneTree, camera: Camera3D, scene: Node) -> void:
+	reverse_winding(scene)
+	var flip := RowsUp.new()
+	flip.camera = camera
+	XRServer.add_interface(flip)
+	flip.initialize()
+	XRServer.primary_interface = flip
+	tree.root.use_xr = true
+
+
+## Undoes `rows_up`'s view, which the engine must not still hold as it quits.
+static func rows_down(tree: SceneTree) -> void:
+	tree.root.use_xr = false
+	var flip := XRServer.find_interface("rows up")
+	if flip != null:
+		flip.uninitialize()
+		XRServer.remove_interface(flip)
+
+
+## The root viewport's image as it is drawn, turned upright if `rows_up` turned it.
+static func upright(tree: SceneTree) -> Image:
+	var image := tree.root.get_texture().get_image()
+	if tree.root.use_xr:
+		image.flip_y()
+	return image
+
+
+## Reverses the corner order of every triangle each mesh under `node` draws, the meshes of its multimeshes included.
+static func reverse_winding(node: Node) -> void:
+	for n in [node] + node.find_children("*", "", true, false):
+		if n is MeshInstance3D and n.mesh != null:
+			n.mesh = reversed(n.mesh)
+		elif n is MultiMeshInstance3D and n.multimesh != null and n.multimesh.mesh != null:
+			n.multimesh.mesh = reversed(n.multimesh.mesh)
+
+
+## `mesh` with each triangle's last two corners swapped, its vertices, blend shapes, levels of detail and materials as
+## they are.
+static func reversed(mesh: Mesh) -> ArrayMesh:
+	var source := mesh as ArrayMesh
+	if source == null:
+		source = ArrayMesh.new()
+		for i in mesh.get_surface_count():
+			source.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, mesh.surface_get_arrays(i), [], {}, 0)
+			source.surface_set_material(i, mesh.surface_get_material(i))
+	var surfaces: Array = source.get("_surfaces").duplicate(true)
+	for s: Dictionary in surfaces:
+		assert(int(s.primitive) == Mesh.PRIMITIVE_TRIANGLES, "only triangles turn")
+		if not s.has("index_data"):
+			var count: int = s.vertex_count
+			var order := PackedInt32Array()
+			order.resize(count)
+			for i in count:
+				order[i] = i
+			s.format = int(s.format) | Mesh.ARRAY_FORMAT_INDEX
+			s.index_count = count
+			s.index_data = _indices(order, count)
+		s.index_data = _swapped(s.index_data, s.vertex_count)
+		for lod: Dictionary in s.get("lods", []):
+			lod.index_data = _swapped(lod.index_data, s.vertex_count)
+	var out := ArrayMesh.new()
+	out.blend_shape_mode = source.blend_shape_mode
+	out.set("_blend_shape_names", source.get("_blend_shape_names"))
+	out.set("_surfaces", surfaces)
+	out.custom_aabb = source.custom_aabb
+	return out
+
+
+## Godot stores a surface's indices in 16 bits while it has at most 65536 vertices, in 32 past that.
+static func _indices(order: PackedInt32Array, vertices: int) -> PackedByteArray:
+	if vertices <= 65536:
+		var short := PackedByteArray()
+		short.resize(order.size() * 2)
+		for i in order.size():
+			short.encode_u16(i * 2, order[i])
+		return short
+	return order.to_byte_array()
+
+
+static func _swapped(data: PackedByteArray, vertices: int) -> PackedByteArray:
+	var wide := vertices > 65536
+	var order := data.to_int32_array() if wide else PackedInt32Array()
+	if not wide:
+		order.resize(data.size() / 2)
+		for i in order.size():
+			order[i] = data.decode_u16(i * 2)
+	for t in range(0, order.size() - 2, 3):
+		var c := order[t + 1]
+		order[t + 1] = order[t + 2]
+		order[t + 2] = c
+	return _indices(order, vertices)
+
+
+## A single view: the camera's, its projection's rows negated, which with the turn Godot gives every view puts the
+## image's bottom row first in memory.
+class RowsUp extends XRInterfaceExtension:
+	var camera: Camera3D
+
+	func _get_name() -> StringName:
+		return &"rows up"
+
+	func _get_capabilities() -> int:
+		return XRInterface.XR_MONO
+
+	func _initialize() -> bool:
+		return true
+
+	func _is_initialized() -> bool:
+		return true
+
+	func _get_view_count() -> int:
+		return 1
+
+	func _get_render_target_size() -> Vector2:
+		return Vector2(camera.get_viewport().size)
+
+	func _get_camera_transform() -> Transform3D:
+		return camera.global_transform
+
+	func _get_transform_for_view(_view: int, _origin: Transform3D) -> Transform3D:
+		return camera.global_transform
+
+	func _get_projection_for_view(_view: int, _aspect: float, _near: float, _far: float) -> PackedFloat64Array:
+		var p := camera.get_camera_projection()
+		var out := PackedFloat64Array()
+		for c in [p.x, p.y, p.z, p.w]:
+			out.append_array([c.x, -c.y, c.z, c.w])
+		return out

@@ -32,6 +32,7 @@ func _init() -> void:
 
 func _fail(why: String) -> void:
 	printerr(why)
+	Draw.rows_down(self)
 	quit(1)
 
 
@@ -112,7 +113,7 @@ func _run(args: Array) -> void:
 			continue
 		ev.apply()
 		await Draw.settled(self)
-		var image := root.get_texture().get_image()
+		var image := Draw.upright(self)
 		image.convert(Image.FORMAT_RGB8)
 		image.save_png(out.path_join(renders[f]))
 		drawn += 1
@@ -120,10 +121,12 @@ func _run(args: Array) -> void:
 		_fail("drew %d of the %d renders renders.tsv names" % [drawn, renders.size()])
 		return
 	print("drew %d renders" % drawn)
+	Draw.rows_down(self)
 	quit()
 
 
-## The harness's camera and light, placed once from the avatar root's pose on the first frame, as Unity's stay.
+## The harness's camera and light, placed once from the avatar root's pose on the first frame, as Unity's stay, the
+## camera drawing rows up from the bottom as the harness's OpenGL does.
 func _stage(spec: Dictionary, lit: Dictionary, at: Transform3D) -> void:
 	root.size = Vector2i(int(spec.width), int(spec.height))
 	var env: Environment = lit.environment
@@ -141,6 +144,7 @@ func _stage(spec: Dictionary, lit: Dictionary, at: Transform3D) -> void:
 	camera.transform = at * Transform3D(_turn(spec.rotation_euler) * Basis(Vector3.UP, PI), Vector3(-p[0], p[1], p[2]))
 	root.add_child(camera)
 	camera.make_current()
+	Draw.rows_up(self, camera, root)
 	var light := DirectionalLight3D.new()
 	light.light_color = lit.light_color
 	light.basis = at.basis * Basis.looking_at(_turn(spec.light_euler) * Vector3.BACK)

@@ -463,8 +463,10 @@ void fragment() {
 	NORMAL = FRONT_FACING ? NORMAL : -NORMAL;
 #endif
 #ifdef DITHER
-	// Unity counts screen pixels up from the bottom.
-	ivec2 cell = ivec2(int(FRAGCOORD.x), int(VIEWPORT_SIZE.y - FRAGCOORD.y)) % 8;
+	// Unity counts screen pixels up from the bottom. Godot's projection turns its rows upside down when they run down
+	// from the top, as Unity's _ProjectionParams.x says.
+	float up = PROJECTION_MATRIX[1][1] < 0.0 ? VIEWPORT_SIZE.y - FRAGCOORD.y : FRAGCOORD.y;
+	ivec2 cell = ivec2(int(FRAGCOORD.x), int(up)) % 8;
 	base.a = clamp(base.a - (BAYER[cell.y * 8 + cell.x] - dither_bias) * (1.0 - base.a) * dither_gradient, 0.0, 1.0);
 #endif
 	EMISSION = emission * texture(emission_texture, UV * emission_uv.xy + emission_uv.zw).rgb;

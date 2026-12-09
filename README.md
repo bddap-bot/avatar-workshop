@@ -347,7 +347,7 @@ monochrome and unlit shares apply. Poiyomi lights by its lighting mode: Flat by 
 Math with lilToon's shadows under the same property names, Realistic as Lambert, and every other mode as one shadow
 band in its shadow tint (ShadeMap's first shade colour), the nearest toon form; its light cap, minimum brightness,
 monochrome and alpha offset apply, and its alpha dithering lowers alpha by an 8x8 Bayer threshold over screen pixels,
-counted up from the bottom as Unity counts them, less its bias, times its gradient and alpha's distance from one. Its colour
+counted up from the image's bottom as Unity counts them, whichever way the rows are drawn, less its bias, times its gradient and alpha's distance from one. Its colour
 adjustment turns the base colour's hue (in OKLab, HSV or a mix; shifting or selecting it, replacing by the
 adjustment mask's red or offsetting by it, turning at its speed), then applies its gamma, saturation and brightness,
 each by its channel of that mask. A Poiyomi feature draws when its shader keyword is listed or its toggle is on, since
@@ -428,6 +428,9 @@ particle shader billboard variants and an unlit particle record's emission, and 
 `tests/render.sh mip_render.gd` samples the far mip levels of an sRGB RGBA, an sRGB RGB and a linear texture built
 as `AvatarScene.pack` builds them and requires the averages Unity's levels hold: in linear light for an image the
 model lists in `srgbImages`, as stored for any other.
+`tests/render.sh sample_positions.gd` draws a thin strip with four samples per pixel as the replay draws its colour
+pass and requires each edge pixel to cover the strip's share of OpenGL's sample positions, and a dithered Poiyomi
+surface drawn that way to keep its Bayer cells counted from the image's bottom.
 `tests/render.sh replay_lighting.gd` lights a scene as the replay (below) lights a recording from its `lighting` record,
 refuses an ambient probe that varies with direction, and looks along six directions at the sky built from an
 environment map laid out as the harness writes it.
@@ -898,7 +901,7 @@ swept step's to `compare-steps.tsv` in `RUNTIME`. Where `RUNTIME/id` holds the r
 
 `replay/render.sh RECORDING OUT` is that runtime for an export: it plays `RECORDING`'s script on `RECORDING/avatar.glb`
 through `AvatarScene` and the core's `Replay` (`AvatarEvaluator.replay`, above) and, at each frame `renders.tsv` names,
-draws it from `camera.json`'s camera, with its `msaa` samples per pixel, lit as its `lighting` records: the light at its recorded colour, the ambient probe's constant term as Godot's ambient light, and `environment.exr` as the sky Godot reflects, which no background shows, its rougher levels filtered as Godot filters a sky rather than as Unity holds them (a recording without samples or lighting, or whose ambient probe varies with direction, is refused), into `OUT/render/`, under the same names,
+draws it from `camera.json`'s camera, with its `msaa` samples per pixel at the positions the harness's OpenGL takes them (it draws the rows up from the bottom, as OpenGL draws into a render texture, through a one-view XR interface whose projection turns only the rasterization, with every triangle's corners reversed so it still faces and culls as authored), lit as its `lighting` records: the light at its recorded colour, the ambient probe's constant term as Godot's ambient light, and `environment.exr` as the sky Godot reflects, which no background shows, its rougher levels filtered as Godot filters a sky rather than as Unity holds them (a recording without samples or lighting, or whose ambient probe varies with direction, is refused), into `OUT/render/`, under the same names,
 then draws it again without multisampling, with each
 glTF material unlit in a colour naming its index (red and green the index, blue 200; cut-out and blended materials keep
 their texture's holes) into `OUT/id/render/`, with the model's material records in `OUT/id/materials.json`. The camera
