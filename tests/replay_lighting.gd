@@ -1,7 +1,7 @@
 extends SceneTree
 
 ## Lights a scene as `replay/render.gd` lights a recording from what `camera.json`'s `lighting` records, and checks
-## it: the light's colour and energy, the ambient probe's constant term as the ambient light, a probe that varies with
+## it: the light's colour, the ambient probe's constant term as the ambient light, a probe that varies with
 ## direction refused, and the environment map drawn the way the harness lays it out (`reference/Editor/Lighting.cs`),
 ## seen as a sky along six directions.
 
