@@ -365,7 +365,7 @@ its tint share, its back faces lit by their own normals as the base is lit, or u
 emission. Poiyomi's clear coat adds, past the lit colour, its GGX highlight and its fallback cube texture's reflection
 at the mip level its roughness picks (raised by geometric specular anti-aliasing), at its fresnel's reflectance, by
 its strength, smoothness, reflection and specular maps, masks and tints, lit by each light or unlit by its lit-fallback
-share, then saturated. Its other outline modes, lilToon's outlines, normal maps, lilToon's matcaps, rim lights and hue
+share, each saturated on its own, so several lights can carry it past one where Poiyomi saturates the sum. Its other outline modes, lilToon's outlines, normal maps, lilToon's matcaps, rim lights and hue
 shift, Poiyomi's rim lights in other styles and their hue shifts, shadow masks and alpha, its gradient and
 light-direction matcap UV modes, its decals' mirrored UV modes, depth, hue shift and audio link, its PBR layer and
 dissolve are not drawn. Malformed values
