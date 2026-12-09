@@ -11,12 +11,14 @@ namespace AvatarWorkshop.Reference
     // longitude turning toward +X).
     public static class Lighting
     {
-        public const int EnvironmentWidth = 256, EnvironmentHeight = 128;
+        public const string EnvironmentMap = "environment.exr";
+        const int EnvironmentWidth = 256, EnvironmentHeight = 128;
         const int Layer = 31;
         static readonly string[] Coefficients = { "unity_SHAr", "unity_SHAg", "unity_SHAb", "unity_SHBr", "unity_SHBg", "unity_SHBb", "unity_SHC" };
 
-        public static Dictionary<string, object> Capture(Vector3 at, string output, string environmentName)
+        public static Dictionary<string, object> Capture(Vector3 at, string output)
         {
+            if (QualitySettings.activeColorSpace != ColorSpace.Linear) throw new Exception("the project draws in gamma space; the lighting record holds linear light");
             var shader = Shader.Find("Hidden/AvatarWorkshop/Lighting") ?? throw new Exception("the lighting capture shader is missing");
             var rows = EnvironmentHeight + 1;
             var material = new Material(shader);
@@ -70,7 +72,7 @@ namespace AvatarWorkshop.Reference
             Array.Copy(pixels, EnvironmentWidth, image, 0, image.Length);
             environment.SetPixels(image);
             environment.Apply();
-            File.WriteAllBytes(Path.Combine(output, environmentName), environment.EncodeToEXR(Texture2D.EXRFlags.OutputAsFloat));
+            File.WriteAllBytes(Path.Combine(output, EnvironmentMap), environment.EncodeToEXR(Texture2D.EXRFlags.OutputAsFloat));
             Object.DestroyImmediate(environment);
             float[] Rgba(int column) { var c = pixels[column]; return new[] { c.r, c.g, c.b, c.a }; }
             var coefficients = new Dictionary<string, object>();
@@ -80,7 +82,7 @@ namespace AvatarWorkshop.Reference
             {
                 ["light_color"] = new[] { light.r, light.g, light.b },
                 ["ambient_sh"] = coefficients,
-                ["environment"] = environmentName,
+                ["environment"] = EnvironmentMap,
             };
         }
     }

@@ -10,6 +10,7 @@ const AvatarScene = preload("res://addons/avatar_workshop/avatar_scene.gd")
 const Draw = preload("res://replay/draw.gd")
 const RenderState = preload("res://addons/avatar_workshop/render_state.gd")
 
+const AMBIENT_SH := ["unity_SHAr", "unity_SHAg", "unity_SHAb", "unity_SHBr", "unity_SHBg", "unity_SHBb", "unity_SHC"]
 ## An ambient probe coefficient past this, other than the constant term, is light that varies with direction.
 const AMBIENT_FLAT := 1e-4
 
@@ -142,27 +143,27 @@ func _stage(spec: Dictionary, lit: Dictionary, at: Transform3D) -> void:
 	camera.make_current()
 	var light := DirectionalLight3D.new()
 	light.light_color = lit.light_color
-	light.light_energy = lit.light_energy
 	light.basis = at.basis * Basis.looking_at(_turn(spec.light_euler) * Vector3.BACK)
 	root.add_child(light)
 
 
-## What `camera.json`'s `lighting` records Unity handing its shaders, as Godot takes it: the light's colour and energy,
-## and an Environment whose ambient light is the ambient probe and whose sky, reflected and drawn by no background, is
-## the environment map. A string names what the replay cannot light from.
+## What `camera.json`'s `lighting` records Unity handing its shaders, as Godot takes it: the light's colour, and an
+## Environment whose ambient light is the ambient probe and whose sky, reflected and drawn by no background, is the
+## environment map. A string names what the replay cannot light from.
 static func lighting(spec: Dictionary, recording: String) -> Variant:
 	var record: Variant = spec.get("lighting")
 	if not record is Dictionary:
 		return "the recording's camera.json records no lighting: record it again"
-	var c: Array = record.light_color
-	var energy := maxf(maxf(c[0], c[1]), maxf(c[2], 1e-6))
-	var sh: Dictionary = record.ambient_sh
-	var constant := Color(sh.unity_SHAr[3], sh.unity_SHAg[3], sh.unity_SHAb[3])
-	for k in sh:
-		var v: Array = sh[k]
+	var c: Variant = record.get("light_color")
+	var sh: Variant = record.get("ambient_sh")
+	if not (c is Array and c.size() == 3 and sh is Dictionary and record.get("environment") is String):
+		return "the recording's lighting record is incomplete: %s" % [record]
+	for k in AMBIENT_SH:
+		if not (sh.get(k) is Array and sh[k].size() == 4):
+			return "the recording's ambient probe lacks %s" % k
 		for i in (4 if k.begins_with("unity_SHB") else 3):
-			if absf(v[i]) > AMBIENT_FLAT:
-				return "the recording's ambient probe varies with direction (%s[%d] = %s), which the replay does not draw" % [k, i, v[i]]
+			if absf(sh[k][i]) > AMBIENT_FLAT:
+				return "the recording's ambient probe varies with direction (%s[%d] = %s), which the replay does not draw" % [k, i, sh[k][i]]
 	var image := Image.load_from_file(recording.path_join(record.environment))
 	if image == null:
 		return "the recording's environment map %s does not load" % record.environment
@@ -175,14 +176,10 @@ static func lighting(spec: Dictionary, recording: String) -> Variant:
 	env.sky = Sky.new()
 	env.sky.sky_material = sky_material
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = constant.linear_to_srgb()
+	env.ambient_light_color = Color(sh.unity_SHAr[3], sh.unity_SHAg[3], sh.unity_SHAb[3]).linear_to_srgb()
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
-	return {
-		"light_color": Color(c[0] / energy, c[1] / energy, c[2] / energy).linear_to_srgb(),
-		"light_energy": energy,
-		"environment": env,
-	}
+	return {"light_color": Color(c[0], c[1], c[2]).linear_to_srgb(), "environment": env}
 
 
 static func _color(rgb: Array) -> Color:

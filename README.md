@@ -898,7 +898,7 @@ swept step's to `compare-steps.tsv` in `RUNTIME`. Where `RUNTIME/id` holds the r
 
 `replay/render.sh RECORDING OUT` is that runtime for an export: it plays `RECORDING`'s script on `RECORDING/avatar.glb`
 through `AvatarScene` and the core's `Replay` (`AvatarEvaluator.replay`, above) and, at each frame `renders.tsv` names,
-draws it from `camera.json`'s camera, with its `msaa` samples per pixel, lit as its `lighting` records: the light at its recorded colour, the ambient probe's constant term as Godot's ambient light, and `environment.exr` as the sky Godot reflects, which no background shows (a recording without samples or lighting, or whose ambient probe varies with direction, is refused), into `OUT/render/`, under the same names,
+draws it from `camera.json`'s camera, with its `msaa` samples per pixel, lit as its `lighting` records: the light at its recorded colour, the ambient probe's constant term as Godot's ambient light, and `environment.exr` as the sky Godot reflects, which no background shows, its rougher levels filtered as Godot filters a sky rather than as Unity holds them (a recording without samples or lighting, or whose ambient probe varies with direction, is refused), into `OUT/render/`, under the same names,
 then draws it again without multisampling, with each
 glTF material unlit in a colour naming its index (red and green the index, blue 200; cut-out and blended materials keep
 their texture's holes) into `OUT/id/render/`, with the model's material records in `OUT/id/materials.json`. The camera

@@ -1679,7 +1679,7 @@ namespace AvatarWorkshop.Reference
                 ["msaa"] = msaa,
                 ["background"] = new[] { 0.5f, 0.5f, 0.5f },
                 ["light_euler"] = new[] { 40f, 160f, 0f },
-                ["lighting"] = Lighting.Capture(bounds.center, output, "environment.exr"),
+                ["lighting"] = Lighting.Capture(bounds.center, output),
             }));
         }
 

@@ -53,9 +53,8 @@ func run() -> void:
 	if failures > 0:
 		quit(1)
 		return
-	check(is_equal_approx(lit.light_energy, 2.0), "the light's energy is its brightest channel: %s" % lit.light_energy)
 	var linear: Color = (lit.light_color as Color).srgb_to_linear()
-	check(linear.is_equal_approx(Color(1.0, 0.5, 0.25)), "the light's colour is the rest, in linear light: %s" % linear)
+	check(linear.is_equal_approx(Color(2.0, 1.0, 0.5)), "the light's colour, past 1 where Unity's is, in linear light: %s" % linear)
 	var env: Environment = lit.environment
 	var ambient := env.ambient_light_color.srgb_to_linear()
 	check(env.ambient_light_source == Environment.AMBIENT_SOURCE_COLOR and ambient.is_equal_approx(Color(0.1, 0.2, 0.3)), "the ambient light is the probe's constant term, in linear light: %s" % ambient)
@@ -68,6 +67,10 @@ func run() -> void:
 		var refused: Variant = Render.lighting({"lighting": {"light_color": [1.0, 1.0, 1.0], "ambient_sh": sh, "environment": "environment.exr"}}, dir)
 		check(refused is String and (refused as String).contains(k), "a probe whose %s varies with direction is refused: %s" % [k, refused])
 	check(Render.lighting({}, dir) is String, "a recording without lighting is refused")
+	var partial := flat_sh(Vector3.ZERO)
+	partial.erase("unity_SHBg")
+	check(Render.lighting({"lighting": {"light_color": [1.0, 1.0, 1.0], "ambient_sh": partial, "environment": "environment.exr"}}, dir) is String, "a probe missing a coefficient is refused")
+	check(Render.lighting({"lighting": {"light_color": [1.0, 1.0], "ambient_sh": flat_sh(Vector3.ZERO), "environment": "environment.exr"}}, dir) is String, "a short light colour is refused")
 	check(Render.lighting({"lighting": {"light_color": [1.0, 1.0, 1.0], "ambient_sh": flat_sh(Vector3.ZERO), "environment": "absent.exr"}}, dir) is String, "a missing environment map is refused")
 
 	root.size = Vector2i(64, 64)
@@ -79,7 +82,6 @@ func run() -> void:
 	camera.fov = 10.0
 	root.add_child(camera)
 	camera.make_current()
-	# Godot's axes, Unity's X negated.
 	for godot in [Vector3.RIGHT, Vector3.LEFT, Vector3.UP, Vector3.DOWN, Vector3.FORWARD, Vector3.BACK]:
 		var up := Vector3.BACK if absf(godot.y) > 0.5 else Vector3.UP
 		camera.basis = Basis.looking_at(godot, up)
