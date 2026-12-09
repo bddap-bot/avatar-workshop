@@ -32,9 +32,10 @@ func _initialize() -> void:
 	run.call_deferred()
 
 
-## The image `declared` draws on a quad filling the view, or on `mesh`, with `textures` by index.
-func draw(declared: Dictionary, blended := false, textures: Array = [], mesh: Mesh = null, light := Basis()) -> Image:
-	var record := {"shader": "poiyomi", "declared": declared.merged({"_LightingMode": f(5), "_Color": {"color": [0.8, 0.4, 0.2, 1.0]}})}
+## The image `declared` draws on a quad filling the view, or on `mesh`, with `textures` and `cubemaps` by index, its
+## shader compiled with `keywords`, turned by `turn`.
+func draw(declared: Dictionary, blended := false, textures: Array = [], mesh: Mesh = null, light := Basis(), keywords: Array = [], cubemaps: Array = [], turn := Basis()) -> Image:
+	var record := {"shader": "poiyomi", "keywords": keywords, "declared": declared.merged({"_LightingMode": f(5), "_Color": {"color": [0.8, 0.4, 0.2, 1.0]}})}
 	if blended:
 		record.blend = {"srcColor": "srcAlpha", "dstColor": "oneMinusSrcAlpha", "srcAlpha": "one", "dstAlpha": "one", "colorOp": "add", "alphaOp": "add"}
 	var view := SubViewport.new()
@@ -62,7 +63,8 @@ func draw(declared: Dictionary, blended := false, textures: Array = [], mesh: Me
 	if mesh == null:
 		quad.mesh = QuadMesh.new()
 		quad.scale = Vector3.ONE * 2.0
-	quad.material_override = Toon.material(record, textures, null, 0, false)
+	quad.basis = turn * quad.basis
+	quad.material_override = Toon.material(record, textures, null, 0, false, cubemaps)
 	view.add_child(quad)
 	root.add_child(view)
 	for i in 4:
@@ -71,6 +73,32 @@ func draw(declared: Dictionary, blended := false, textures: Array = [], mesh: Me
 	var image := view.get_texture().get_image()
 	view.free()
 	return image
+
+
+func solid(c: Color) -> ImageTexture:
+	var image := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+	image.fill(c)
+	return ImageTexture.create_from_image(image)
+
+
+## A cube texture whose faces, in Unity's order, are `faces`' linear colours.
+func cube(faces: Array) -> Cubemap:
+	var images: Array[Image] = []
+	for c: Color in faces:
+		var image := Image.create(4, 4, true, Image.FORMAT_RGBAH)
+		image.fill(c)
+		images.append(image)
+	var out := Cubemap.new()
+	out.create_from_images(images)
+	return out
+
+
+func times(a: Color, b: Color) -> Color:
+	return Color(a.r * b.r, a.g * b.g, a.b * b.b)
+
+
+func plus(a: Color, b: Color, k := 1.0) -> Color:
+	return Color(a.r + b.r * k, a.g + b.g * k, a.b + b.b * k)
 
 
 func linear(image: Image, x: int, y: int) -> Color:
@@ -129,6 +157,48 @@ func run() -> void:
 	var c := Color(base.r * grey * 2, base.g * grey * 2, base.b * grey * 2)
 	var mixed := base.lerp(Color(base.r * c.r, base.g * c.g, base.b * c.b), 0.5)
 	check(close(centre(multiplied), Color(mixed.r + c.r * 0.5, mixed.g + c.g * 0.5, mixed.b + c.b * 0.5)), "the second rim light multiplies by its base-tinted colour at its blend alpha and glows by its emission")
+
+	# Poiyomi's decals, worked from its applyDecals: a slot without a texture is its colour over the whole UV square,
+	# its alpha its colour's alpha times its mask channel, global mask, blend alpha and alpha intensity.
+	var tint := Color(0.25, 0.5, 1.0)
+	var decal := {"_DecalColor2": {"color": [0.25, 0.5, 1.0, 1.0]}, "_DecalBlendType2": f(2), "_DecalBlendAlpha2": f(0.5), "_DecalAlphaIntensity2": f(1.5)}
+	check(close(centre(await draw(decal, false, [], null, Basis(), ["GEOM_TYPE_FROND"])), base.lerp(times(base, tint.srgb_to_linear()), 0.75)), "a multiplying decal without a texture at its blend alpha times its alpha intensity")
+	var masks := [solid(Color(0.25, 0.5, 0.75, 1.0))]
+	var global := decal.merged({"_Decal2GlobalMask": f(7), "_Decal2GlobalMaskBlendType": f(2), "_GlobalMaskTexture1": {"texture": {"texture": 0, "tiling": [1, 1], "offset": [0, 0]}}})
+	check(close(centre(await draw(global, false, masks, null, Basis(), ["GEOM_TYPE_FROND", "POI_GLOBALMASK_TEXTURES"])), base.lerp(times(base, tint.srgb_to_linear()), 0.75 * 0.75)), "multiplied by global mask 7, the second mask texture's blue")
+	check(close(centre(await draw(decal.merged({"_Decal2FaceMask": f(2)}), false, [], null, Basis(), ["GEOM_TYPE_FROND"])), base), "a decal on back faces only leaves the front")
+	var reds := [solid(Color.RED)]
+	var placed := {"_DecalTexture": {"texture": {"texture": 0, "tiling": [1, 1], "offset": [0, 0]}}, "_DecalPosition": {"vector": [0.25, 0.75, 0, 0]}, "_DecalScale": {"vector": [0.5, 0.5, 1, 0]}}
+	var at := await draw(placed, false, reds, null, Basis(), ["GEOM_TYPE_BRANCH"])
+	check(close(linear(at, 16, 16), Color.RED) and close(linear(at, 48, 16), base) and close(linear(at, 16, 48), base), "a textured decal at its position and scale in Unity's UVs, upward from the bottom, nothing outside it")
+	var turned_decal := await draw(placed.merged({"_DecalPosition": {"vector": [0.5, 0.5, 0, 0]}, "_DecalScale": {"vector": [0.5, 0.1, 1, 0]}, "_DecalRotation": f(90)}, true), false, reds, null, Basis(), ["GEOM_TYPE_BRANCH"])
+	check(close(linear(turned_decal, 32, 20), Color.RED) and close(linear(turned_decal, 20, 32), base), "turned a quarter, a wide decal stands tall")
+
+	# Poiyomi's second matcap, worked from its blendMatcap: its colour times its intensity and the base colour by its
+	# base colour share, multiplied in at its multiply share, then mixed at its mixed share.
+	var grey_matcap := [solid(Color(0.5, 0.5, 0.5))]
+	var second := {"_Matcap2": {"texture": {"texture": 0, "tiling": [1, 1], "offset": [0, 0]}}, "_Matcap2Intensity": f(0.8), "_Matcap2Multiply": f(0.5), "_Matcap2Mixed": f(0.25), "_Matcap2BaseColorMix": f(1)}
+	var m := times(Color(grey * 0.8, grey * 0.8, grey * 0.8), base)
+	var multiplied_base := times(base, Color(1, 1, 1).lerp(m, 0.5))
+	check(close(centre(await draw(second, false, grey_matcap, null, Basis(), ["COLOR_GRADING_HDR_3D"])), multiplied_base.lerp(plus(multiplied_base, times(multiplied_base, m)), 0.25)), "the second matcap multiplies, then mixes")
+	check(close(centre(await draw(second, false, grey_matcap)), base), "it draws only by its keyword")
+
+	# Poiyomi's clear coat, worked from its poiClearCoat: the fallback cube texture seen in the mirrored view, times the
+	# fresnel of its dielectric reflectance, lit by the light, added past the lit base.
+	var f0 := 0.220916301
+	var coat := {"_ClearCoatFallback": {"texture": {"cubemap": 0, "tiling": [1, 1], "offset": [0, 0]}}, "_ClearCoatStrength": f(0.5)}
+	var aside := Basis(Vector3.UP, PI / 3)
+	var blue := cube([Color.BLACK, Color.BLACK, Color.BLACK, Color.BLACK, Color(0, 0, 0.5), Color.BLACK])
+	check(close(centre(await draw(coat, false, [], null, aside, ["POI_CLEARCOAT"], [blue])), plus(base, Color(0, 0, 0.5), f0 * 0.5)), "a surface facing the view reflects the cube's +Z face at its reflectance, by the coat's strength")
+	# Turned an eighth about Y, the view mirrors to glTF's +X, Unity's -X.
+	var sides := cube([Color(0, 0.5, 0), Color(0.5, 0, 0), Color.BLACK, Color.BLACK, Color.BLACK, Color.BLACK])
+	var f90 := f0 + lerpf(f0, 1.0, 0.5) * 0.5
+	var glancing := lerpf(f0, f90, pow(1.0 - cos(PI / 4), 5.0))
+	check(close(centre(await draw(coat, false, [], null, aside, ["POI_CLEARCOAT"], [sides], Basis(Vector3.UP, PI / 4))), plus(base, Color(0.5, 0, 0), glancing * 0.5)), "turned toward +X it reflects Unity's -X face, its reflectance raised toward the fresnel's")
+	# Smoothness 0.5 is a BRDF roughness of 0.25: at the mirror direction GGX is 0.25 * 16 / PI and the fresnel F0.
+	var shine := await draw({"_ClearCoatSmoothness": f(0.5), "_ClearCoatGSAAEnabled": f(0)}, false, [], null, Basis(), ["POI_CLEARCOAT"], [])
+	var spec := 0.25 * 16.0 / PI * f0
+	check(close(centre(shine), plus(base, Color(1, 1, 1), spec)), "a light behind the view adds its GGX highlight at the fresnel's reflectance: %s" % centre(shine))
 
 	var ball := SphereMesh.new()
 	ball.radius = 0.25

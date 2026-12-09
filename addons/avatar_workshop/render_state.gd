@@ -32,7 +32,7 @@ static func blended(record: Variant) -> bool:
 static func cutoff(record: Dictionary) -> Variant:
 	var mode: Variant = number(record, "_Mode")
 	var name := str(record.get("shaderName", ""))
-	var cut := (record.get("keywords", []) as Array).has("_ALPHATEST_ON") if record.get("keywords") is Array else false
+	var cut := keyword(record, "_ALPHATEST_ON")
 	match str(record.get("shader", "")):
 		"poiyomi":
 			cut = cut or mode in [1.0, 9.0]
@@ -127,6 +127,33 @@ static func number(record: Dictionary, name: String) -> Variant:
 				if (v.get(k) is float or v.get(k) is int) and is_finite(float(v.get(k))):
 					return float(v.get(k))
 	return null
+
+
+## Whether the record's shader keywords, as Unity compiles it, include `name`.
+static func keyword(record: Dictionary, name: String) -> bool:
+	return record.get("keywords") is Array and (record.keywords as Array).has(name)
+
+
+## A vector property's four numbers, or null where the shader saved none.
+static func vector(record: Dictionary, name: String) -> Variant:
+	for section: String in ["declared", "properties"]:
+		var props: Variant = record.get(section)
+		var v: Variant = props.get(name) if props is Dictionary else null
+		var c: Variant = v.get("vector", v.get("color")) if v is Dictionary else null
+		if _numbers(c, 4):
+			return Vector4(c[0], c[1], c[2], c[3])
+	return null
+
+
+## A cube texture property's index among the model's cubemaps, or -1 where it names none.
+static func cubemap(record: Dictionary, name: String) -> int:
+	for section: String in ["declared", "properties"]:
+		var props: Variant = record.get(section)
+		var v: Variant = props.get(name) if props is Dictionary else null
+		var t: Variant = v.get("texture") if v is Dictionary else null
+		if t is Dictionary and (t.get("cubemap") is float or t.get("cubemap") is int):
+			return int(t.cubemap)
+	return -1
 
 
 ## A colour property as Unity holds it, sRGB-encoded and unclamped; null where the shader saved none.

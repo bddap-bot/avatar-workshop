@@ -108,7 +108,7 @@ static func instance(packed: Dictionary) -> Dictionary:
 	for i in (packed.materials as Array).size():
 		var gltf := packed.materials[i] as Material
 		var record: Variant = records[i] if i < records.size() else null
-		var toon := Toon.material(record, packed.textures, gltf, priorities[i] if i < priorities.size() else 0, i in plugs)
+		var toon := Toon.material(record, packed.textures, gltf, priorities[i] if i < priorities.size() else 0, i in plugs, packed.cubemaps)
 		if gltf is BaseMaterial3D and record is Dictionary:
 			gltf = RenderState.apply(record, gltf, priorities[i])
 		if i < mtoon.size() and mtoon[i] != null:
