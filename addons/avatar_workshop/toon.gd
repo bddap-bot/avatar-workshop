@@ -8,6 +8,8 @@ const RenderState := preload("res://addons/avatar_workshop/render_state.gd")
 const INCLUDES: Array[String] = [RenderState.SQUARE_ROOT_BLEND, Sps.INCLUDE, RenderState.PARTICLE_BILLBOARD, RenderState.UNITY_SPACE, "res://addons/avatar_workshop/toon.gdshaderinc"]
 
 const POIYOMI_FLAT := 5
+## `_LightingColorMode`'s Poi Custom, which weighs the ambient probe into the light colour.
+const POIYOMI_CUSTOM_LIGHT_COLOR := 0
 const POIYOMI_MULTILAYER := 1
 const POIYOMI_REALISTIC := 6
 const POIYOMI_SHADEMAP := 4
@@ -128,11 +130,16 @@ static func _poiyomi(record: Dictionary, textures: Array, cubemaps: Array, u: Di
 	_decals(record, textures, u, defines)
 	_matcaps(record, textures, u, defines)
 	_rims(record, textures, u, defines)
+	if defines.any(func(x: String) -> bool: return x.begins_with("MATCAP") or x.begins_with("RIM")) and _bind(record, textures, u, "_BumpMap", "normal_map"):
+		defines.append("NORMAL_MAPPED")
+		u.normal_scale = _float(record, "_BumpScale", 1.0)
 	_clearcoat(record, textures, cubemaps, u, defines)
 	var mode := int(_float(record, "_LightingMode", POIYOMI_FLAT))
 	match mode:
 		POIYOMI_FLAT:
-			pass
+			if int(_float(record, "_LightingColorMode", 0.0)) == POIYOMI_CUSTOM_LIGHT_COLOR:
+				RenderState.declare_ambient()
+				defines.append("AMBIENT_UNDER_CAP")
 		POIYOMI_REALISTIC:
 			defines.append("LAMBERT")
 		POIYOMI_MULTILAYER:
@@ -264,9 +271,6 @@ static func _matcaps(record: Dictionary, textures: Array, u: Dictionary, defines
 		ints.global_blend.append(int(_float(record, p + "MaskGlobalMaskBlendType", 2.0)))
 	if not any:
 		return
-	if _bind(record, textures, u, "_BumpMap", "normal_map"):
-		defines.append("NORMAL_MAPPED")
-		u.normal_scale = _float(record, "_BumpScale", 1.0)
 	for table: Dictionary in [floats, ints, vectors]:
 		for k: String in table:
 			u["matcap_" + k] = table[k]
@@ -309,7 +313,7 @@ static func _clearcoat(record: Dictionary, textures: Array, cubemaps: Array, u: 
 
 ## Poiyomi's two rim lights in its own style (README.md, "lilToon and Poiyomi"), each its own define, RIM0 and RIM1.
 static func _rims(record: Dictionary, textures: Array, u: Dictionary, defines: Array[String]) -> void:
-	var floats := {"power": PackedFloat32Array([1, 1]), "width": PackedFloat32Array([0.8, 0.8]), "sharpness": PackedFloat32Array([0.25, 0.25]), "blend": PackedFloat32Array([1, 1]), "base_mix": PackedFloat32Array([0, 0]), "brightness": PackedFloat32Array([1, 1]), "emission": PackedFloat32Array([0, 0]), "bias": PackedFloat32Array([0, 0])}
+	var floats := {"power": PackedFloat32Array([1, 1]), "width": PackedFloat32Array([0.8, 0.8]), "sharpness": PackedFloat32Array([0.25, 0.25]), "blend": PackedFloat32Array([1, 1]), "base_mix": PackedFloat32Array([0, 0]), "brightness": PackedFloat32Array([1, 1]), "emission": PackedFloat32Array([0, 0]), "bias": PackedFloat32Array([0, 0]), "normal": PackedFloat32Array([1, 1])}
 	var ints := {"invert": PackedInt32Array([0, 0]), "mode": PackedInt32Array([0, 0]), "mask_invert": PackedInt32Array([0, 0])}
 	var vectors := {"color": PackedVector4Array([Vector4.ONE, Vector4.ONE]), "texture_st": PackedVector4Array([Vector4(1, 1, 0, 0), Vector4(1, 1, 0, 0)]), "mask_st": PackedVector4Array([Vector4(1, 1, 0, 0), Vector4(1, 1, 0, 0)]), "mask_channel": PackedVector4Array([Vector4(1, 0, 0, 0), Vector4(1, 0, 0, 0)])}
 	var any := false
@@ -325,6 +329,7 @@ static func _rims(record: Dictionary, textures: Array, u: Dictionary, defines: A
 		floats.base_mix[i] = _float(record, p + "BaseColorMix", 0.0)
 		floats.emission[i] = _float(record, p + "Strength", 0.0)
 		floats.bias[i] = _float(record, p + "BiasIntensity", 0.0)
+		floats.normal[i] = _float(record, "_Is_NormalMapToRimLight" if i == 0 else "_Is_NormalMapToRim2Light", 1.0)
 		ints.invert[i] = int(_float(record, p + "LightingInvert", 0.0) != 0.0)
 		ints.mask_invert[i] = int(_float(record, p + "MaskInvert", 0.0) != 0.0)
 		ints.mode[i] = int(_float(record, "_RimPoiBlendMode" if i == 0 else "_RimPoi2BlendMode", 0.0))

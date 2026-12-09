@@ -17,6 +17,10 @@ uniform float light_cap = 1.0;
 uniform float monochrome = 0.0;
 uniform vec3 monochrome_weights = vec3(0.333333);
 uniform float unlit = 0.0;
+#ifdef AMBIENT_UNDER_CAP
+// The scene's ambient light in linear light (RenderState.set_ambient).
+global uniform vec3 avatar_ambient;
+#endif
 uniform vec3 shadow_color = vec3(1.0);
 uniform sampler2D shadow_texture : source_color, hint_default_transparent, filter_linear_mipmap, repeat_enable;
 uniform vec4 shadow_st = vec4(1.0, 1.0, 0.0, 0.0);
@@ -60,6 +64,8 @@ uniform vec4 rim_mask_channel[2];
 uniform int rim_mask_invert[2];
 // How far the mask's alpha scales the view term.
 uniform float rim_bias[2];
+// How far each rim light turns from the mesh's normal to the normal map's.
+uniform float rim_normal[2];
 uniform sampler2D rim0_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform sampler2D rim1_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform sampler2D rim0_mask : hint_default_white, filter_linear_mipmap, repeat_enable;
@@ -72,7 +78,7 @@ uniform sampler2D matcap1_mask : hint_default_white, filter_linear_mipmap, repea
 uniform int matcap_uv_mode[2];
 // How far each matcap turns from the mesh's normal to the normal map's.
 uniform float matcap_normal[2];
-// Poiyomi's normal map, which only its matcaps read here.
+// Poiyomi's normal map, which only its matcaps and rim lights read here.
 uniform sampler2D normal_map : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform vec4 normal_map_st = vec4(1.0, 1.0, 0.0, 0.0);
 uniform float normal_scale = 1.0;
@@ -486,8 +492,7 @@ void fragment() {
 #ifdef DECAL3
 	DECAL(3, decal3_texture)
 #endif
-#if defined(MATCAP0) || defined(MATCAP1)
-	vec3 world_view = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz);
+#if defined(MATCAP0) || defined(MATCAP1) || defined(RIM0) || defined(RIM1)
 	vec3 mapped = NORMAL;
 #ifdef NORMAL_MAPPED
 	// Unity's UnpackScaleNormal: x and y scaled, z rebuilt.
@@ -496,6 +501,9 @@ void fragment() {
 	mapped = dot(TANGENT, TANGENT) > 0.0 ? normalize(bent) : NORMAL;
 #endif
 #endif
+#if defined(MATCAP0) || defined(MATCAP1)
+	vec3 world_view = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz);
+#endif
 #ifdef MATCAP0
 	MATCAP(0, matcap0_texture, matcap0_mask)
 #endif
@@ -503,10 +511,10 @@ void fragment() {
 	MATCAP(1, matcap1_texture, matcap1_mask)
 #endif
 #ifdef RIM0
-	rim(0, texture(rim0_texture, unity_space(UV, rim_texture_st[0])), texture(rim0_mask, unity_space(UV, rim_mask_st[0])), abs(dot(VIEW, NORMAL)), base.rgb, EMISSION);
+	rim(0, texture(rim0_texture, unity_space(UV, rim_texture_st[0])), texture(rim0_mask, unity_space(UV, rim_mask_st[0])), abs(dot(VIEW, mix(NORMAL, mapped, rim_normal[0]))), base.rgb, EMISSION);
 #endif
 #ifdef RIM1
-	rim(1, texture(rim1_texture, unity_space(UV, rim_texture_st[1])), texture(rim1_mask, unity_space(UV, rim_mask_st[1])), abs(dot(VIEW, NORMAL)), base.rgb, EMISSION);
+	rim(1, texture(rim1_texture, unity_space(UV, rim_texture_st[1])), texture(rim1_mask, unity_space(UV, rim_mask_st[1])), abs(dot(VIEW, mix(NORMAL, mapped, rim_normal[1]))), base.rgb, EMISSION);
 #endif
 	ALBEDO = base.rgb;
 #ifdef CLEARCOAT
@@ -574,6 +582,17 @@ float edge(float value, float border, float blur, float range) {
 
 void light() {
 	vec3 light = LIGHT_COLOR / PI * (LIGHT_IS_DIRECTIONAL ? 1.0 : ATTENUATION);
+#ifdef AMBIENT_UNDER_CAP
+	// Poiyomi's own light colour takes the ambient probe into the directional light, each weighed by its luminance
+	// (the weights its monochrome takes), before the cap. Godot adds its ambient past the cap; it comes off the
+	// diffuse light below.
+	if (LIGHT_IS_DIRECTIONAL) {
+		vec3 normal_light = light + avatar_ambient;
+		float a = dot(avatar_ambient, monochrome_weights);
+		float l = dot(normal_light, monochrome_weights);
+		light = (avatar_ambient + normal_light) * (a * a + l * l) / max((a + l) * (a + l), 1e-8);
+	}
+#endif
 	light = clamp(light, vec3(light_floor), vec3(light_cap));
 	light = mix(light, vec3(dot(light, monochrome_weights)), monochrome);
 	light = mix(light, vec3(1.0), unlit);
@@ -609,6 +628,8 @@ void light() {
 	dark = mix(min(dark, ALBEDO), ALBEDO, edged * shadow_edge_color);
 	DIFFUSE_LIGHT += light * lit;
 	SPECULAR_LIGHT += light * (1.0 - lit) * dark;
+#elif defined(AMBIENT_UNDER_CAP)
+	DIFFUSE_LIGHT += light - (LIGHT_IS_DIRECTIONAL ? avatar_ambient : vec3(0.0));
 #else
 	DIFFUSE_LIGHT += light;
 #endif

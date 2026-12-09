@@ -1,10 +1,11 @@
 extends SceneTree
 
 ## Draws a quad facing the camera under Poiyomi Flat materials from `toon.gd`, one white light at its cap and no ambient
-## light, and checks the drawn colours against Poiyomi's colour adjustment, alpha dithering, rim light and outline
-## worked here.
+## light, and checks the drawn colours against Poiyomi's light colour, colour adjustment, alpha dithering, rim light and
+## outline worked here.
 
 const Toon = preload("res://addons/avatar_workshop/toon.gd")
+const RenderState = preload("res://addons/avatar_workshop/render_state.gd")
 const BAYER := [
 	0.015625, 0.765625, 0.203125, 0.953125, 0.0625, 0.8125, 0.25, 1.0,
 	0.515625, 0.265625, 0.703125, 0.453125, 0.5625, 0.3125, 0.75, 0.5,
@@ -33,8 +34,8 @@ func _initialize() -> void:
 
 
 ## The image `declared` draws on a quad filling the view, or on `mesh`, with `textures` and `cubemaps` by index, its
-## shader compiled with `keywords`, turned by `turn`.
-func draw(declared: Dictionary, blended := false, textures: Array = [], mesh: Mesh = null, light := Basis(), keywords: Array = [], cubemaps: Array = [], turn := Basis()) -> Image:
+## shader compiled with `keywords`, turned by `turn`. `energy` scales the light, and `ambient` is the scene's linear ambient light.
+func draw(declared: Dictionary, blended := false, textures: Array = [], mesh: Mesh = null, light := Basis(), keywords: Array = [], cubemaps: Array = [], turn := Basis(), energy := 1.0, ambient := 0.0) -> Image:
 	var record := {"shader": "poiyomi", "keywords": keywords, "declared": declared.merged({"_LightingMode": f(5), "_Color": {"color": [0.8, 0.4, 0.2, 1.0]}})}
 	if blended:
 		record.blend = {"srcColor": "srcAlpha", "dstColor": "oneMinusSrcAlpha", "srcAlpha": "one", "dstAlpha": "one", "colorOp": "add", "alphaOp": "add"}
@@ -46,11 +47,12 @@ func draw(declared: Dictionary, blended := false, textures: Array = [], mesh: Me
 	env.environment.background_mode = Environment.BG_COLOR
 	env.environment.background_color = Color.BLACK
 	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.environment.ambient_light_color = Color.BLACK
-	env.environment.ambient_light_energy = 0.0
+	env.environment.ambient_light_color = Color(ambient, ambient, ambient).linear_to_srgb()
+	RenderState.set_ambient(env.environment)
 	view.add_child(env)
 	var sun := DirectionalLight3D.new()
 	sun.basis = light
+	sun.light_energy = energy
 	view.add_child(sun)
 	var camera := Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
@@ -123,6 +125,10 @@ func centre(image: Image) -> Color:
 func run() -> void:
 	var base := Color(0.8, 0.4, 0.2).srgb_to_linear()
 	check(close(centre(await draw({})), base), "a Flat quad at its cap draws its base colour")
+	check(close(centre(await draw({}, false, [], null, Basis(), [], [], Basis(), 1.0, 0.1)), base), "ambient light under a light at its cap leaves it there")
+	# Poiyomi's own light colour: the light and the ambient probe, (L + 2A) times (A² + (L + A)²) over (L + 2A)², in luminance.
+	var weighed := 1.0 * (0.09 + 0.49) / 1.0
+	check(close(centre(await draw({}, false, [], null, Basis(), [], [], Basis(), 0.4, 0.3)), base * weighed), "a light of 0.4 with ambient light of 0.3 lights it %.2f, as Poiyomi weighs them, not 0.7" % weighed)
 
 	var adjust := {"_MainColorAdjustToggle": f(1), "_MainGamma": f(1.5), "_Saturation": f(-0.5), "_MainBrightness": f(0.5)}
 	check(close(centre(await draw(adjust)), adjusted(base, 1.5, -0.5, 0.5)), "gamma, then saturation, then brightness")
@@ -152,6 +158,10 @@ func run() -> void:
 	image.fill(Color(0.25, 0.5, 0.75, 1.0))
 	var masked := await draw(red.merged({"_RimLightingInvert": f(1), "_RimMask": {"texture": {"texture": 0, "tiling": [1, 1], "offset": [0, 0]}}, "_RimMaskChannel": f(2), "_RimMaskInvert": f(1)}), false, [ImageTexture.create_from_image(image)])
 	check(close(centre(masked), base.lerp(Color.RED, 0.25)), "its mask's blue, inverted, scales it")
+	# The normal map turns the quad's normal about 78° along its tangent, so the rim sees it nearly edge on.
+	var bump := solid(Color(0.99, 0.5, 0.6))
+	var bumped := red.merged({"_BumpMap": {"texture": {"texture": 0, "tiling": [1, 1], "offset": [0, 0]}}})
+	check(close(centre(await draw(bumped, false, [bump])), Color.RED) and close(centre(await draw(bumped.merged({"_Is_NormalMapToRimLight": f(0)}), false, [bump])), base), "a rim light reads the normal map's normal by its strength")
 	var grey := Color(0.5, 0.5, 0.5).srgb_to_linear().r
 	var multiplied := await draw({"_EnableRim2Lighting": f(1), "_Rim2LightingInvert": f(1), "_RimPoi2BlendMode": f(2), "_Rim2BlendStrength": f(0.5), "_Rim2BaseColorMix": f(1), "_Rim2Brightness": f(2), "_Rim2Strength": f(0.5), "_Rim2LightColor": {"color": [0.5, 0.5, 0.5, 1.0]}})
 	var c := Color(base.r * grey * 2, base.g * grey * 2, base.b * grey * 2)

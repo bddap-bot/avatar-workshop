@@ -343,7 +343,9 @@ shader's minimum and maximum, as both shaders clamp theirs, so a flat-lit surfac
 colour, whichever way it faces. lilToon with shadows on darkens toward its shadow colour (with its shadow colour
 texture and main colour share) by its border, blur and strength over the half-Lambert term, then toward its second
 shadow colour by that colour's alpha, border and blur, with its border colour across the band's range; its
-monochrome and unlit shares apply. Poiyomi lights by its lighting mode: Flat by the light colour alone, Multilayer
+monochrome and unlit shares apply. Poiyomi lights by its lighting mode: Flat by the light colour alone (in its own
+light colour mode, the directional light and the scene's ambient light weighed by their luminance, as Poiyomi weighs
+the light and its ambient probe, before the cap), Multilayer
 Math with lilToon's shadows under the same property names, Realistic as Lambert, and every other mode as one shadow
 band in its shadow tint (ShadeMap's first shade colour), the nearest toon form; its light cap, minimum brightness,
 monochrome and alpha offset apply, and its alpha dithering lowers alpha by an 8x8 Bayer threshold over screen pixels,
@@ -359,10 +361,16 @@ matcaps, one implementation for both, mix in by replace, multiply, add, screen a
 border, rotation, base colour share, mask, circle mask, global mask and alpha override, in the normal, top-pinch or
 reflected UV mode, turned toward the normal map's normal by their normal strength and blurred by smoothness through
 the texture's mip levels; and then each of its two rim lights in Poiyomi's own style, by how far the view turns from the
-surface (inverted, raised to its power, cut by its width and sharpness, scaled by its mask and bias), in its colour,
+surface (turned toward the normal map's normal by its normal strength, inverted, raised to its power, cut by its
+width and sharpness, scaled by its mask and bias), in its colour,
 texture, base colour share and brightness, added, replacing, multiplying, mixed or screened at its blend alpha,
 with its emission. Godot adds the scene's ambient light outside that clamp and unshadowed, and clamps each light
-on its own, so several lights or strong ambient light read brighter than either shader draws them. Poiyomi's outline in its
+on its own, so several lights or strong ambient light read brighter than either shader draws them; Poiyomi's Flat
+mode in its own light colour mode takes the ambient light under its cap once the host gives `RenderState.set_ambient`
+the environment, again whenever its ambient light changes, which must be a colour source (one global value, whichever
+viewport draws), and
+Godot's ambient comes off each directional light's share, so a second directional light reads darker by it. Until
+then, its ambient light adds past the cap as elsewhere. Poiyomi's outline in its
 basic mode is the record's next pass: the surface pushed out along its normals by the line width in centimetres (in the
 mesh's space, or the world's when the record picks world space), scaled by the outline mask's channel and its fixed-size
 term (its share of the camera distance up to its maximum), culled as the record's outline sets, blended as the base
@@ -902,7 +910,7 @@ swept step's to `compare-steps.tsv` in `RUNTIME`. Where `RUNTIME/id` holds the r
 
 `replay/render.sh RECORDING OUT` is that runtime for an export: it plays `RECORDING`'s script on `RECORDING/avatar.glb`
 through `AvatarScene` and the core's `Replay` (`AvatarEvaluator.replay`, above) and, at each frame `renders.tsv` names,
-draws it from `camera.json`'s camera, with its `msaa` samples per pixel at the positions the harness's OpenGL takes them, lit as its `lighting` records: the light at its recorded colour, the ambient probe's constant term as Godot's ambient light, and `environment.exr` as the sky Godot reflects, which no background shows, its rougher levels filtered as Godot filters a sky rather than as Unity holds them (a recording without samples or lighting, or whose ambient probe varies with direction, is refused), into `OUT/render/`, under the same names,
+draws it from `camera.json`'s camera, with its `msaa` samples per pixel at the positions the harness's OpenGL takes them, lit as its `lighting` records: the light at its recorded colour, the ambient probe's constant term as Godot's ambient light, given `RenderState.set_ambient` too, and `environment.exr` as the sky Godot reflects, which no background shows, its rougher levels filtered as Godot filters a sky rather than as Unity holds them (a recording without samples or lighting, or whose ambient probe varies with direction, is refused), into `OUT/render/`, under the same names,
 then draws it again without multisampling, with each
 glTF material unlit in a colour naming its index (red and green the index, blue 200; cut-out and blended materials keep
 their texture's holes) into `OUT/id/render/`, with the model's material records in `OUT/id/materials.json`. The camera

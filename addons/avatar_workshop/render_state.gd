@@ -9,8 +9,11 @@ const PARTICLES := "res://addons/avatar_workshop/particles.gdshaderinc"
 const UNITY_SPACE := "res://addons/avatar_workshop/unity_space.gdshaderinc"
 ## A project whose scene buffer stores the square root of linear light sets this, so blended materials mix as Unity's.
 const SQUARE_ROOT_SCENE_BUFFER := "avatar_workshop/rendering/square_root_scene_buffer"
+## The global uniform Poiyomi's flat light reads the scene's ambient light from (`set_ambient`).
+const AMBIENT_UNIFORM := &"avatar_ambient"
 static var _shaders := {}
 static var _lock := Mutex.new()
+static var _ambient_declared := false
 
 const _FACTORS := ["zero", "one", "dstColor", "srcColor", "oneMinusDstColor", "srcAlpha", "oneMinusSrcColor", "dstAlpha", "oneMinusDstAlpha", "srcAlphaSaturate", "oneMinusSrcAlpha"]
 
@@ -321,3 +324,26 @@ static func shader_material(includes: Array[String], modes: Array, defines: Arra
 	for k: String in params:
 		out.set_shader_parameter(k, params[k])
 	return out
+
+
+## Gives Poiyomi's flat-lit records `env`'s ambient light as it is now, which they take under their brightness cap as
+## Poiyomi does, rather than past it as Godot adds it; call it again when it changes. Only an ambient light of a colour
+## (`AMBIENT_SOURCE_COLOR`) is taken; any other source is refused and is black to them, as it is until this is called.
+static func set_ambient(env: Environment) -> void:
+	declare_ambient()
+	var c := Color.BLACK
+	if env.ambient_light_source == Environment.AMBIENT_SOURCE_COLOR:
+		c = env.ambient_light_color.srgb_to_linear() * env.ambient_light_energy
+	else:
+		push_error("RenderState.set_ambient: only an ambient light of a colour is taken under Poiyomi's cap")
+	RenderingServer.global_shader_parameter_set(AMBIENT_UNIFORM, Vector3(c.r, c.g, c.b))
+
+
+## Declares `AMBIENT_UNIFORM`, which a shader reading it needs before it compiles. Godot lists global uniforms only in
+## the editor, so the project declares none of that name itself.
+static func declare_ambient() -> void:
+	_lock.lock()
+	if not _ambient_declared:
+		RenderingServer.global_shader_parameter_add(AMBIENT_UNIFORM, RenderingServer.GLOBAL_VAR_TYPE_VEC3, Vector3.ZERO)
+		_ambient_declared = true
+	_lock.unlock()

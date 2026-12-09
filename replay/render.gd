@@ -84,6 +84,7 @@ func _run(args: Array) -> void:
 		_fail(lit)
 		return
 	ProjectSettings.set_setting(RenderState.SQUARE_ROOT_SCENE_BUFFER, await Draw.square_root_scene(self))
+	RenderState.set_ambient(lit.environment)
 	var instance := AvatarScene.instance(packed)
 	if instance.has("error"):
 		_fail(instance.error)
