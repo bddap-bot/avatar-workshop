@@ -121,6 +121,8 @@ namespace AvatarWorkshop.Reference
         public static string Build(Kind kind)
         {
             var scenePath = $"{Dir}/{kind}.unity";
+            // A new project draws in gamma space; VRChat's projects and the replay draw in linear light.
+            PlayerSettings.colorSpace = ColorSpace.Linear;
             if (AssetDatabase.IsValidFolder(Dir)) AssetDatabase.DeleteAsset(Dir);
             AssetDatabase.CreateFolder("Assets", "AWFixture");
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);

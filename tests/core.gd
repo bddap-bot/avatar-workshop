@@ -325,7 +325,7 @@ class Shrinker extends GLTFDocumentExtension:
 ## `srgbImages` has that image's levels, widened to RGB, averaged in linear light; the host's image is left as it made
 ## it, and the state keeps nothing of pack's.
 func host_shrunk_images() -> void:
-	var model: Variant = synthetic_with("\"AW_avatar\":{\"source\"", "\"AW_avatar\":{\"srgbImages\":[0],\"source\"", "unity-synthetic.glb")
+	var model: Variant = read("unity-synthetic.glb")
 	if not model is AvatarModel:
 		return
 	var full := AvatarScene.pack(model)

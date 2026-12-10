@@ -76,10 +76,11 @@ fn fixture_fills_every_section() {
 }
 
 /// The synthetic fixture as the Unity exporter writes it from its Unity build of the fixture, which holds no particle
-/// system or cubemap: the writer leaves out those two sections when empty.
+/// system or cubemap: the writer leaves out those two sections when empty. It lists its sRGB image, which the
+/// synthetic fixture does not.
 #[test]
 fn unity_export_fills_every_section() {
-    assert_every_section_filled("fixtures/unity-synthetic.glb", 16);
+    assert_every_section_filled("fixtures/unity-synthetic.glb", 17);
 }
 
 /// The reference fixture's hat texture has a source twice the size its importer holds (`Fixture.OversizedMaxSize`).
