@@ -69,7 +69,7 @@ static func _outline(record: Dictionary, textures: Array, base: Dictionary, defi
 	var d: Array[String] = ["OUTLINE"]
 	# Poiyomi's outline pass draws no matcap, rim light, decal or clear coat.
 	for x in defines:
-		if not (x.begins_with("MATCAP") or x.begins_with("RIM") or x.begins_with("DECAL") or x == "CLEARCOAT"):
+		if not (x.begins_with("MATCAP") or x.begins_with("RIM") or x.begins_with("DECAL") or x == "CLEARCOAT" or x == "OCCLUSION"):
 			d.append(x)
 	if _float(record, "_OutlineSpace", 0.0) == 1.0:
 		d.append("OUTLINE_WORLD")
@@ -309,6 +309,14 @@ static func _clearcoat(record: Dictionary, textures: Array, cubemaps: Array, u: 
 	u.clearcoat_exposure_occlusion = _float(record, "_ClearcoatExposureOcclusion", 0.0)
 	u.clearcoat_gsaa = Vector2(_float(record, "_ClearCoatGSAAVariance", 0.15) if _float(record, "_ClearCoatGSAAEnabled", 1.0) == 1.0 else -1.0, _float(record, "_ClearCoatGSAAThreshold", 0.1))
 	u.clearcoat_lit_fallback = _float(record, "_ClearCoatLitFallback", 1.0)
+	var mapped := _bind(record, textures, u, "_LightingAOMaps", "occlusion_map")
+	var global := int(_float(record, "_LightDataAOGlobalMaskR", 0.0))
+	if mapped or global > 0:
+		defines.append("OCCLUSION")
+		u.occlusion_strengths = Vector4(_float(record, "_LightDataAOStrengthR", 1.0), _float(record, "_LightDataAOStrengthG", 0.0), _float(record, "_LightDataAOStrengthB", 0.0), _float(record, "_LightDataAOStrengthA", 0.0))
+		u.occlusion_uv = int(_float(record, "_LightingAOMapsUV", 0.0))
+		u.occlusion_global = global
+		u.occlusion_global_blend = int(_float(record, "_LightDataAOGlobalMaskBlendTypeR", 2.0))
 
 
 ## Poiyomi's two rim lights in its own style (README.md, "lilToon and Poiyomi"), each its own define, RIM0 and RIM1.

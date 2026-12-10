@@ -378,7 +378,8 @@ and, when blended, depth-written as its outline sets, in the line colour tinted 
 its tint share, its back faces lit by their own normals as the base is lit, or unshaded, without matcaps, rim lights or
 emission. Poiyomi's clear coat adds, past the lit colour, its GGX highlight and its fallback cube texture's reflection
 at the mip level its roughness picks (raised by geometric specular anti-aliasing), at its fresnel's reflectance, by
-its strength, smoothness, reflection and specular maps, masks and tints, lit by each light or unlit by its lit-fallback
+its strength, smoothness, reflection and specular maps, masks and tints, both darkened by its ambient occlusion maps
+(the least of their channels, each weighed by its strength, read from UV0 or UV1, unpanned) and their global mask, lit by each light or unlit by its lit-fallback
 share, each saturated on its own, so several lights can carry it past one where Poiyomi saturates the sum. Its other outline modes, lilToon's outlines, normal maps, lilToon's matcaps, rim lights and hue
 shift, Poiyomi's rim lights in other styles and their hue shifts, shadow masks and alpha, its gradient and
 light-direction matcap UV modes, its decals' mirrored UV modes, depth, hue shift and audio link, its PBR layer and
@@ -474,7 +475,12 @@ composition probe (`reference/Editor/HumanProbe.cs`), with `SCENE` `blend` the b
 Recordings started on one machine take turns in the order they were asked for, each waiting for those asked
 before it, so callers need not coordinate; a waiting one prints how many are ahead and how long it has waited,
 and one that dies frees its turn; a signal to the script stops its editor with it. `AW_TURNS` names the queue's directory (`/tmp/avatar-workshop-recordings` unless
-set). `tests/recording_turns.sh` checks the order with a stand-in editor.
+set). `tests/recording_turns.sh` checks the order with a stand-in editor. `AW_UNTIL` names a step label after which the recording ends.
+It must name one step; the recording's `meta.json` records it. `AW_TERMS=<n>` adds, to each render, `n` linear float
+images `render/NNNN.termK.exr`, drawn again without MSAA, cleared to 0, with the global shader property `_AwTerm` at `K`.
+A project whose shaders are instrumented to return a value of their own for it records that value per pixel, as the
+passes there leave it (a Poiyomi pass's alpha reaches the image as at least 1, so values go in RGB); a shader that
+reads no `_AwTerm` draws its colour there. The curve probe and `AW_CLIPS` refuse both.
 
 With the environment variable `AW_CLIPS` naming a recording of `SCENE`'s avatar, it records no steps. It enters play mode
 as a recording does, so the emulator builds the same avatar, then plays each clip that recording's playables played

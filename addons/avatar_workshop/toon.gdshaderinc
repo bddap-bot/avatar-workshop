@@ -155,6 +155,15 @@ uniform float clearcoat_exposure_occlusion = 0.0;
 uniform vec2 clearcoat_gsaa = vec2(0.15, 0.1);
 // 1 where the fallback reflection is lit by the light, 0 where it shows as it is.
 uniform float clearcoat_lit_fallback = 1.0;
+// Poiyomi's ambient occlusion maps: the least of each channel weighed by its strength, which darkens the coat's
+// reflection and highlight.
+uniform sampler2D occlusion_map : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform vec4 occlusion_map_st = vec4(1.0, 1.0, 0.0, 0.0);
+// The UV set the maps read, 0 or 1.
+uniform int occlusion_uv = 0;
+uniform vec4 occlusion_strengths = vec4(1.0, 0.0, 0.0, 0.0);
+uniform int occlusion_global = 0;
+uniform int occlusion_global_blend = 2;
 uniform float outline_width = 0.0;
 uniform float outline_fixed_share = 0.0;
 uniform float outline_max_distance = 1.0;
@@ -540,8 +549,14 @@ void fragment() {
 	vec3 environment = textureLod(clearcoat_fallback, vec3(-mirrored.x, mirrored.yz), rough * 6.0).rgb;
 	float f90 = CLEARCOAT_F0 + mix(CLEARCOAT_F0, 1.0, clearcoat_fresnel) * clearcoat_fresnel;
 	float grazing = pow(1.0 - facing, 5.0);
-	coat_reflection = environment * mix(CLEARCOAT_F0, f90, grazing) / (brdf * brdf + 1.0) * clearcoat_reflection_tint * strength.z;
-	coat = vec4(strength.x, strength.w, brdf, facing);
+	float occlusion = 1.0;
+#ifdef OCCLUSION
+	vec4 ao = mix(vec4(1.0), texture(occlusion_map, unity_space(occlusion_uv == 1 ? UV2 : UV, occlusion_map_st)), occlusion_strengths);
+	occlusion = min(min(ao.r, ao.g), min(ao.b, ao.a));
+	occlusion = occlusion_global > 0 ? mask_blend(occlusion, global_mask(occlusion_global, UV), occlusion_global_blend) : occlusion;
+#endif
+	coat_reflection = environment * mix(CLEARCOAT_F0, f90, grazing) / (brdf * brdf + 1.0) * clearcoat_reflection_tint * strength.z * occlusion;
+	coat = vec4(strength.x, strength.w * occlusion, brdf, facing);
 	EMISSION += clamp(coat_reflection * coat_visibility(brdf, vec3(1.0), facing) * strength.x, 0.0, 1.0) * (1.0 - clearcoat_lit_fallback);
 #endif
 #ifdef SHADOW

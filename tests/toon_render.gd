@@ -212,6 +212,16 @@ func run() -> void:
 	# Smoothness 0.8 makes that highlight about 11; Poiyomi masks it by the coat's strength before saturating it.
 	var masked_shine := await draw({"_ClearCoatSmoothness": f(0.8), "_ClearCoatStrength": f(0.5), "_ClearCoatGSAAEnabled": f(0)}, false, [], null, Basis(), ["POI_CLEARCOAT"], [])
 	check(close(centre(masked_shine), Color(1, 1, 1)), "a highlight past one is masked by the coat's strength, then saturated: %s" % centre(masked_shine))
+	# Poiyomi's ambient occlusion maps darken the reflection and the highlight by the least of their channels, each weighed
+	# by its strength.
+	var shaded := [solid(Color(0.5, 0.25, 1, 1))]
+	var ao := {"_LightingAOMaps": {"texture": {"texture": 0, "tiling": [1, 1], "offset": [0, 0]}}}
+	var bright := cube([Color.BLACK, Color.BLACK, Color.BLACK, Color.BLACK, Color(0, 0, 2), Color.BLACK])
+	var occluded := coat.merged(ao, true).merged({"_ClearCoatStrength": f(1)}, true)
+	check(close(centre(await draw(occluded, false, shaded, null, aside, ["POI_CLEARCOAT"], [bright])), plus(base, Color(0, 0, 2), f0 * 0.5)), "the red channel at strength 1 halves the reflection")
+	check(close(centre(await draw(occluded.merged({"_LightDataAOStrengthG": f(1)}, true), false, shaded, null, aside, ["POI_CLEARCOAT"], [bright])), plus(base, Color(0, 0, 2), f0 * 0.25)), "with the green channel weighed in, the darker channel sets it")
+	var occluded_shine := await draw({"_ClearCoatSmoothness": f(0.5), "_ClearCoatGSAAEnabled": f(0)}.merged(ao), false, shaded, null, Basis(), ["POI_CLEARCOAT"], [])
+	check(close(centre(occluded_shine), plus(base, Color(1, 1, 1), spec * 0.5)), "and halves the highlight: %s" % centre(occluded_shine))
 
 	var ball := SphereMesh.new()
 	ball.radius = 0.25

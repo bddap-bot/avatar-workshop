@@ -39,6 +39,14 @@ namespace AvatarWorkshop.Reference
             catch (Exception e) { Fail(e); }
         }
 
+        internal static int Count(string name)
+        {
+            var v = Env(name);
+            if (v == null) return 0;
+            if (!int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n < 1) throw new Exception($"{name} counts from 1, not '{v}'");
+            return n;
+        }
+
         internal static string Env(string name)
         {
             var v = Environment.GetEnvironmentVariable(name);
@@ -52,7 +60,7 @@ namespace AvatarWorkshop.Reference
             var avatarName = Env("AW_AVATAR");
             if (scenePath == "curves")
             {
-                if (avatarName != null || Env("AW_STEPS") != null) throw new Exception("the curve probe plays no avatar and no steps");
+                if (avatarName != null || Env("AW_STEPS") != null || Env("AW_UNTIL") != null || Env("AW_TERMS") != null) throw new Exception("the curve probe plays no avatar, no steps and no renders");
                 CurveProbe.Record(output);
                 Finish(0);
                 return;
@@ -102,7 +110,7 @@ namespace AvatarWorkshop.Reference
             var clips = Env("AW_CLIPS");
             if (clips != null)
             {
-                if (kind.HasValue || Env("AW_STEPS") != null) throw new Exception("AW_CLIPS samples a recording of a scene's avatar, not a generated probe's or a scripted one");
+                if (kind.HasValue || Env("AW_STEPS") != null || Env("AW_UNTIL") != null || Env("AW_TERMS") != null) throw new Exception("AW_CLIPS samples a recording of a scene's avatar, not a generated probe's or a scripted one, and renders nothing");
                 sampler = new ClipSampler(output, clips);
             }
             else recorder = new Recorder(output, avatar.name, kind, migrated);
@@ -397,6 +405,7 @@ namespace AvatarWorkshop.Reference
         int renderCount;
         Camera camera;
         RenderTexture target;
+        readonly int terms = Harness.Count("AW_TERMS");
 
         public Recorder(string output, string avatarName, Fixture.Kind? kind, bool migratedDynamicBones)
         {
@@ -839,11 +848,21 @@ namespace AvatarWorkshop.Reference
             }
             SetupCamera();
             Schedule(descriptor);
+            var until = Harness.Env("AW_UNTIL");
+            if (until != null)
+            {
+                int last = steps.FindIndex(st => st.Label == until);
+                if (last < 0) throw new Exception($"AW_UNTIL names no step of the schedule: {until}");
+                if (steps.FindLastIndex(st => st.Label == until) != last) throw new Exception($"AW_UNTIL names several steps of the schedule: {until}");
+                steps.RemoveRange(last + 1, steps.Count - last - 1);
+            }
             File.WriteAllText(Path.Combine(output, "menu.tsv"), menuRows.ToString());
             File.WriteAllText(Path.Combine(output, "meta.json"), Json(new Dictionary<string, object>
             {
                 ["avatar"] = avatarName,
                 ["harness"] = Harness.Env("AW_HARNESS"),
+                ["until"] = Harness.Env("AW_UNTIL"),
+                ["terms"] = terms,
                 ["fixture"] = fixture,
                 ["human"] = human,
                 ["blend"] = blend,
@@ -1696,6 +1715,37 @@ namespace AvatarWorkshop.Reference
             File.WriteAllBytes(Path.Combine(output, name), tex.EncodeToPNG());
             UnityEngine.Object.DestroyImmediate(tex);
             rendersOut.Write($"{name}\t{frame}\t{stepIndex}\t{s.Control ?? "-"}\t{s.Label}\n");
+            for (int k = 1; k <= terms; k++) Term(k, Path.ChangeExtension(name, $"term{k}.exr"));
+        }
+
+        // A project whose shaders are instrumented to return a value of their own for _AwTerm records it per pixel: the
+        // camera draws again without MSAA into linear floats cleared to 0, each pixel holding what the passes there left.
+        void Term(int k, string name)
+        {
+            int w = target.width, h = target.height;
+            var rt = RenderTexture.GetTemporary(w, h, 24, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear, 1);
+            var background = camera.backgroundColor;
+            var tex = new Texture2D(w, h, TextureFormat.RGBAFloat, false, true);
+            var prev = RenderTexture.active;
+            try
+            {
+                camera.targetTexture = rt;
+                camera.backgroundColor = Color.clear;
+                Shader.SetGlobalFloat("_AwTerm", k);
+                camera.Render();
+                RenderTexture.active = rt;
+                tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+                File.WriteAllBytes(Path.Combine(output, name), tex.EncodeToEXR(Texture2D.EXRFlags.OutputAsFloat));
+            }
+            finally
+            {
+                Shader.SetGlobalFloat("_AwTerm", 0);
+                camera.targetTexture = target;
+                camera.backgroundColor = background;
+                RenderTexture.active = prev;
+                RenderTexture.ReleaseTemporary(rt);
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
         }
 
         void Complete()
