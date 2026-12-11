@@ -258,6 +258,15 @@ specular convolution, and `fixtures/reference/cubemap/levels.tsv` that texture's
 them; `reference/Editor/CubemapLevels.cs` writes both (run it with
 `-executeMethod AvatarWorkshop.Reference.CubemapLevels.Run` and `AW_OUT` in a project with the VRChat SDK), and
 `cargo test --test contract` requires the export to equal them.
+Each glTF texture's sampler holds its filter mode (Point magnifies `NEAREST`; Point and Bilinear minify
+`*_MIPMAP_NEAREST`, reading one mip level, and Trilinear `LINEAR_MIPMAP_LINEAR`), `textureAnisoLevels` its import's
+anisotropy level, and `anisotropicTextures` the project's Anisotropic Textures quality setting, which under Forced On
+lifts levels 1 to 9 to 9 and leaves level 0 unfiltered. `AvatarScene` samples each texture by them
+(`AvatarModel.texture_sampling`): nearest or blended texels, anisotropic at the project's
+`rendering/textures/default_filters/anisotropic_filtering_level` (16x here; Godot offers no 9x), and a texture that
+reads one mip level is read with a level-of-detail bias that lands Godot's blending sampler on the level llvmpipe's
+nearest-level sampler takes at the texture's own anisotropy, or at that level outright under explicit gradients.
+A material drawn by the glTF fallback takes its base colour texture's filter without that bias.
 Each glTF image has an `imageMipmaps` record of its texture's mip import settings (filter, border, fade, coverage);
 the runtime builds its levels from it (`avatar_core::mipmaps::chain`), and an export without it takes box-filtered
 levels. `avatar-core/fixtures/unity-mip-levels` holds the levels Unity builds for two square images under seven
@@ -447,6 +456,11 @@ particle shader billboard variants and an unlit particle record's emission, and 
 RGBA, an sRGB RGB and a linear box-filtered texture must hold the averages Unity's levels hold, in linear light for
 an image the model lists in `srgbImages` and as stored for any other; Kaiser-filtered, bordered and faded ones must
 hold Unity's own levels (`avatar-core/fixtures/unity-mip-levels`); and one whose import has no mip levels has none.
+`tests/render.sh sampling_render.gd` packs the Unity fixture with a Bilinear and a Point texture under a forced
+anisotropic setting, requires each texture's sampling and a toon material's filter and level defines to follow them,
+and, drawing a texture whose every mip level is one colour in 3D, requires a one-level read to land on exactly the
+level llvmpipe's nearest-level sampler takes under isotropic and anisotropic gradients, a blend to mix two, and an
+anisotropic sampler to read a sharper level than an isotropic one.
 `tests/render.sh sample_positions.gd` draws a thin strip with four samples per pixel as the replay draws its colour
 pass and requires it to face the camera and each edge pixel to cover the strip's share of OpenGL's sample positions,
 and a dithered Poiyomi surface drawn that way to keep its Bayer cells counted from the image's bottom; it checks the

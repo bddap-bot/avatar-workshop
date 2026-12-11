@@ -1,6 +1,6 @@
 // Follows square_root_blend.gdshaderinc, sps.gdshaderinc, particle_billboard.gdshaderinc and unity_space.gdshaderinc in each shader toon.gd makes (RenderState.shader_material).
 uniform vec4 base_color = vec4(1.0);
-uniform sampler2D base_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D base_texture : source_color, hint_default_white, FILTER_base_texture, repeat_enable;
 // Unity's tiling (xy) and offset (zw) of the base texture.
 uniform vec4 uv_transform = vec4(1.0, 1.0, 0.0, 0.0);
 uniform float alpha_offset = 0.0;
@@ -8,7 +8,7 @@ uniform float alpha_cutoff = 0.5;
 uniform float dither_gradient = 0.1;
 uniform float dither_bias = 0.0;
 uniform vec3 emission = vec3(0.0);
-uniform sampler2D emission_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D emission_texture : source_color, hint_default_white, FILTER_emission_texture, repeat_enable;
 // Godot's UV scale (xy) and offset (zw) of the emission texture.
 uniform vec4 emission_uv = vec4(1.0, 1.0, 0.0, 0.0);
 // The light colour each light gives, clamped to [floor, cap], greyed by monochrome and raised toward white by unlit.
@@ -22,7 +22,7 @@ uniform float unlit = 0.0;
 global uniform vec3 avatar_ambient;
 #endif
 uniform vec3 shadow_color = vec3(1.0);
-uniform sampler2D shadow_texture : source_color, hint_default_transparent, filter_linear_mipmap, repeat_enable;
+uniform sampler2D shadow_texture : source_color, hint_default_transparent, FILTER_shadow_texture, repeat_enable;
 uniform vec4 shadow_st = vec4(1.0, 1.0, 0.0, 0.0);
 // 0: the shadow colour texture replaces the base colour by its alpha, as lilToon's does; 1: it tints it, as Poiyomi's.
 uniform float shadow_texture_tints = 0.0;
@@ -45,7 +45,7 @@ uniform float hue_space = 0.0;
 uniform float gamma = 1.0;
 uniform float saturation = 0.0;
 uniform float brightness = 0.0;
-uniform sampler2D adjust_mask : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D adjust_mask : hint_default_white, FILTER_adjust_mask, repeat_enable;
 uniform vec4 adjust_mask_st = vec4(1.0, 1.0, 0.0, 0.0);
 uniform int rim_invert[2];
 uniform float rim_power[2];
@@ -66,20 +66,20 @@ uniform int rim_mask_invert[2];
 uniform float rim_bias[2];
 // How far each rim light turns from the mesh's normal to the normal map's.
 uniform float rim_normal[2];
-uniform sampler2D rim0_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
-uniform sampler2D rim1_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
-uniform sampler2D rim0_mask : hint_default_white, filter_linear_mipmap, repeat_enable;
-uniform sampler2D rim1_mask : hint_default_white, filter_linear_mipmap, repeat_enable;
-uniform sampler2D matcap0_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
-uniform sampler2D matcap1_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
-uniform sampler2D matcap0_mask : hint_default_white, filter_linear_mipmap, repeat_enable;
-uniform sampler2D matcap1_mask : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D rim0_texture : source_color, hint_default_white, FILTER_rim0_texture, repeat_enable;
+uniform sampler2D rim1_texture : source_color, hint_default_white, FILTER_rim1_texture, repeat_enable;
+uniform sampler2D rim0_mask : hint_default_white, FILTER_rim0_mask, repeat_enable;
+uniform sampler2D rim1_mask : hint_default_white, FILTER_rim1_mask, repeat_enable;
+uniform sampler2D matcap0_texture : source_color, hint_default_white, FILTER_matcap0_texture, repeat_enable;
+uniform sampler2D matcap1_texture : source_color, hint_default_white, FILTER_matcap1_texture, repeat_enable;
+uniform sampler2D matcap0_mask : hint_default_white, FILTER_matcap0_mask, repeat_enable;
+uniform sampler2D matcap1_mask : hint_default_white, FILTER_matcap1_mask, repeat_enable;
 // 0 normal, 1 top pinch, 2 reflection.
 uniform int matcap_uv_mode[2];
 // How far each matcap turns from the mesh's normal to the normal map's.
 uniform float matcap_normal[2];
 // Poiyomi's normal map, which only its matcaps and rim lights read here.
-uniform sampler2D normal_map : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D normal_map : hint_normal, FILTER_normal_map, repeat_enable;
 uniform vec4 normal_map_st = vec4(1.0, 1.0, 0.0, 0.0);
 uniform float normal_scale = 1.0;
 uniform vec4 matcap_st[2];
@@ -102,11 +102,11 @@ uniform vec3 matcap_circle[2];
 uniform int matcap_global[2];
 uniform int matcap_global_blend[2];
 // An unbound decal texture samples white, so its slot draws its colour alone.
-uniform sampler2D decal0_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
-uniform sampler2D decal1_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
-uniform sampler2D decal2_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
-uniform sampler2D decal3_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
-uniform sampler2D decal_mask : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D decal0_texture : source_color, hint_default_white, FILTER_decal0_texture, repeat_enable;
+uniform sampler2D decal1_texture : source_color, hint_default_white, FILTER_decal1_texture, repeat_enable;
+uniform sampler2D decal2_texture : source_color, hint_default_white, FILTER_decal2_texture, repeat_enable;
+uniform sampler2D decal3_texture : source_color, hint_default_white, FILTER_decal3_texture, repeat_enable;
+uniform sampler2D decal_mask : hint_default_white, FILTER_decal_mask, repeat_enable;
 uniform vec4 decal_mask_st = vec4(1.0, 1.0, 0.0, 0.0);
 uniform vec4 decal_color[4];
 uniform vec4 decal_st[4];
@@ -132,13 +132,13 @@ uniform int decal_override[4];
 uniform int decal_override_bounds[4];
 uniform int decal_global[4];
 uniform int decal_global_blend[4];
-uniform sampler2D global_mask0 : hint_default_white, filter_linear_mipmap, repeat_enable;
-uniform sampler2D global_mask1 : hint_default_white, filter_linear_mipmap, repeat_enable;
-uniform sampler2D global_mask2 : hint_default_white, filter_linear_mipmap, repeat_enable;
-uniform sampler2D global_mask3 : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D global_mask0 : hint_default_white, FILTER_global_mask0, repeat_enable;
+uniform sampler2D global_mask1 : hint_default_white, FILTER_global_mask1, repeat_enable;
+uniform sampler2D global_mask2 : hint_default_white, FILTER_global_mask2, repeat_enable;
+uniform sampler2D global_mask3 : hint_default_white, FILTER_global_mask3, repeat_enable;
 uniform vec4 global_mask_st[4];
 uniform samplerCube clearcoat_fallback : hint_default_black, filter_linear_mipmap;
-uniform sampler2D clearcoat_maps : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D clearcoat_maps : hint_default_white, FILTER_clearcoat_maps, repeat_enable;
 uniform vec4 clearcoat_maps_st = vec4(1.0, 1.0, 0.0, 0.0);
 // The coat's strength, smoothness, reflection and specular strengths, each scaled by its channel of the maps.
 uniform vec4 clearcoat_strengths = vec4(1.0);
@@ -157,7 +157,7 @@ uniform vec2 clearcoat_gsaa = vec2(0.15, 0.1);
 uniform float clearcoat_lit_fallback = 1.0;
 // Poiyomi's ambient occlusion maps: the least of each channel weighed by its strength, which darkens the coat's
 // reflection and highlight.
-uniform sampler2D occlusion_map : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D occlusion_map : hint_default_white, FILTER_occlusion_map, repeat_enable;
 uniform vec4 occlusion_map_st = vec4(1.0, 1.0, 0.0, 0.0);
 // The UV set the maps read, 0 or 1.
 uniform int occlusion_uv = 0;
@@ -167,7 +167,7 @@ uniform int occlusion_global_blend = 2;
 uniform float outline_width = 0.0;
 uniform float outline_fixed_share = 0.0;
 uniform float outline_max_distance = 1.0;
-uniform sampler2D outline_mask : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D outline_mask : hint_default_white, FILTER_outline_mask, repeat_enable;
 uniform vec4 outline_mask_st = vec4(1.0, 1.0, 0.0, 0.0);
 uniform vec4 outline_mask_channel = vec4(1.0, 0.0, 0.0, 0.0);
 uniform vec3 outline_color = vec3(1.0);
@@ -243,13 +243,13 @@ float global_mask(int index, vec2 uv) {
 	int i = clamp(index - 1, 0, 15);
 	vec4 m = vec4(1.0);
 	if (i < 4) {
-		m = texture(global_mask0, unity_space(uv, global_mask_st[0]));
+		m = aw_sample(global_mask0, ONE_LEVEL_global_mask0, unity_space(uv, global_mask_st[0]));
 	} else if (i < 8) {
-		m = texture(global_mask1, unity_space(uv, global_mask_st[1]));
+		m = aw_sample(global_mask1, ONE_LEVEL_global_mask1, unity_space(uv, global_mask_st[1]));
 	} else if (i < 12) {
-		m = texture(global_mask2, unity_space(uv, global_mask_st[2]));
+		m = aw_sample(global_mask2, ONE_LEVEL_global_mask2, unity_space(uv, global_mask_st[2]));
 	} else {
-		m = texture(global_mask3, unity_space(uv, global_mask_st[3]));
+		m = aw_sample(global_mask3, ONE_LEVEL_global_mask3, unity_space(uv, global_mask_st[3]));
 	}
 	return m[i % 4];
 }
@@ -342,12 +342,12 @@ void decal(int i, vec4 colour, vec2 uv, vec4 masks, vec2 mesh_uv, bool front, in
 }
 
 // One decal slot, its texture sampled with its UVs' gradients, a tiny one across a UV seam as Poiyomi's does.
-#define DECAL(I, TEX) { \
+#define DECAL(I, TEX, TEX_LEVEL) { \
 	vec2 duv = decal_space(I, decal_uvs[clamp(decal_uv[I], 0, 1)], CLOCK); \
 	vec2 tuv = duv * decal_st[I].xy + decal_st[I].zw; \
 	tuv.y = 1.0 - tuv.y; \
 	bool seam = any(greaterThan(fwidth(duv), vec2(0.5))); \
-	decal(I, textureGrad(TEX, tuv, seam ? vec2(0.001) : dFdx(tuv), seam ? vec2(0.001) : dFdy(tuv)), duv, decal_masks, UV, FRONT_FACING, base, EMISSION); \
+	decal(I, aw_sample_grad(TEX, TEX_LEVEL, tuv, seam ? vec2(0.001) : dFdx(tuv), seam ? vec2(0.001) : dFdy(tuv)), duv, decal_masks, UV, FRONT_FACING, base, EMISSION); \
 }
 #endif
 
@@ -399,12 +399,12 @@ void matcap(int i, vec4 colour, vec4 masks, vec2 st, vec2 mesh_uv, inout vec4 ba
 }
 
 // One matcap slot, its texture sampled at the mip level its smoothness picks among the texture's.
-#define MATCAP(I, TEX, MASK) { \
+#define MATCAP(I, TEX, MASK, MASK_LEVEL) { \
 	vec3 n = normalize(mix(NORMAL, mapped, matcap_normal[I])); \
 	vec2 st = matcap_uv(I, n, VIEW, normalize((INV_VIEW_MATRIX * vec4(n, 0.0)).xyz), world_view, mat3(VIEW_MATRIX)); \
 	ivec2 size = textureSize(TEX, 0); \
 	float lod = (1.0 - matcap_smoothness[I]) * floor(log2(float(max(size.x, size.y)))); \
-	matcap(I, textureLod(TEX, vec2(st.x, 1.0 - st.y), lod), texture(MASK, unity_space(UV, matcap_mask_st[I])), st, UV, base, EMISSION); \
+	matcap(I, textureLod(TEX, vec2(st.x, 1.0 - st.y), lod), aw_sample(MASK, MASK_LEVEL, unity_space(UV, matcap_mask_st[I])), st, UV, base, EMISSION); \
 }
 #endif
 
@@ -455,9 +455,9 @@ void rim(int i, vec4 tex, vec4 mask, float facing, inout vec3 base, inout vec3 g
 #endif
 
 void fragment() {
-	vec4 base = base_color * texture(base_texture, unity_space(UV, uv_transform));
+	vec4 base = base_color * aw_sample(base_texture, ONE_LEVEL_base_texture, unity_space(UV, uv_transform));
 #ifdef COLOR_ADJUST
-	vec4 adjust = texture(adjust_mask, unity_space(UV, adjust_mask_st));
+	vec4 adjust = aw_sample(adjust_mask, ONE_LEVEL_adjust_mask, unity_space(UV, adjust_mask_st));
 #ifdef HUE_SHIFT
 	// Unity's _Time.x is seconds over 20.
 	float turn = hue_shift + hue_shift_speed * CLOCK / 20.0;
@@ -484,28 +484,28 @@ void fragment() {
 	ivec2 cell = ivec2(int(FRAGCOORD.x), int(up)) % 8;
 	base.a = clamp(base.a - (BAYER[cell.y * 8 + cell.x] - dither_bias) * (1.0 - base.a) * dither_gradient, 0.0, 1.0);
 #endif
-	EMISSION = emission * texture(emission_texture, UV * emission_uv.xy + emission_uv.zw).rgb;
+	EMISSION = emission * aw_sample(emission_texture, ONE_LEVEL_emission_texture, UV * emission_uv.xy + emission_uv.zw).rgb;
 #if defined(DECAL0) || defined(DECAL1) || defined(DECAL2) || defined(DECAL3)
-	vec4 decal_masks = texture(decal_mask, unity_space(UV, decal_mask_st));
+	vec4 decal_masks = aw_sample(decal_mask, ONE_LEVEL_decal_mask, unity_space(UV, decal_mask_st));
 	vec2 decal_uvs[2] = vec2[](vec2(UV.x, 1.0 - UV.y), vec2(UV2.x, 1.0 - UV2.y));
 #endif
 #ifdef DECAL0
-	DECAL(0, decal0_texture)
+	DECAL(0, decal0_texture, ONE_LEVEL_decal0_texture)
 #endif
 #ifdef DECAL1
-	DECAL(1, decal1_texture)
+	DECAL(1, decal1_texture, ONE_LEVEL_decal1_texture)
 #endif
 #ifdef DECAL2
-	DECAL(2, decal2_texture)
+	DECAL(2, decal2_texture, ONE_LEVEL_decal2_texture)
 #endif
 #ifdef DECAL3
-	DECAL(3, decal3_texture)
+	DECAL(3, decal3_texture, ONE_LEVEL_decal3_texture)
 #endif
 #if defined(MATCAP0) || defined(MATCAP1) || defined(RIM0) || defined(RIM1)
 	vec3 mapped = NORMAL;
 #ifdef NORMAL_MAPPED
 	// Unity's UnpackScaleNormal: x and y scaled, z rebuilt.
-	vec2 bump = (texture(normal_map, unity_space(UV, normal_map_st)).xy * 2.0 - 1.0) * normal_scale;
+	vec2 bump = (aw_sample(normal_map, ONE_LEVEL_normal_map, unity_space(UV, normal_map_st)).xy * 2.0 - 1.0) * normal_scale;
 	vec3 bent = TANGENT * bump.x + BINORMAL * bump.y + NORMAL * sqrt(clamp(1.0 - dot(bump, bump), 0.0, 1.0));
 	mapped = dot(TANGENT, TANGENT) > 0.0 ? normalize(bent) : NORMAL;
 #endif
@@ -514,20 +514,20 @@ void fragment() {
 	vec3 world_view = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz);
 #endif
 #ifdef MATCAP0
-	MATCAP(0, matcap0_texture, matcap0_mask)
+	MATCAP(0, matcap0_texture, matcap0_mask, ONE_LEVEL_matcap0_mask)
 #endif
 #ifdef MATCAP1
-	MATCAP(1, matcap1_texture, matcap1_mask)
+	MATCAP(1, matcap1_texture, matcap1_mask, ONE_LEVEL_matcap1_mask)
 #endif
 #ifdef RIM0
-	rim(0, texture(rim0_texture, unity_space(UV, rim_texture_st[0])), texture(rim0_mask, unity_space(UV, rim_mask_st[0])), abs(dot(VIEW, mix(NORMAL, mapped, rim_normal[0]))), base.rgb, EMISSION);
+	rim(0, aw_sample(rim0_texture, ONE_LEVEL_rim0_texture, unity_space(UV, rim_texture_st[0])), aw_sample(rim0_mask, ONE_LEVEL_rim0_mask, unity_space(UV, rim_mask_st[0])), abs(dot(VIEW, mix(NORMAL, mapped, rim_normal[0]))), base.rgb, EMISSION);
 #endif
 #ifdef RIM1
-	rim(1, texture(rim1_texture, unity_space(UV, rim_texture_st[1])), texture(rim1_mask, unity_space(UV, rim_mask_st[1])), abs(dot(VIEW, mix(NORMAL, mapped, rim_normal[1]))), base.rgb, EMISSION);
+	rim(1, aw_sample(rim1_texture, ONE_LEVEL_rim1_texture, unity_space(UV, rim_texture_st[1])), aw_sample(rim1_mask, ONE_LEVEL_rim1_mask, unity_space(UV, rim_mask_st[1])), abs(dot(VIEW, mix(NORMAL, mapped, rim_normal[1]))), base.rgb, EMISSION);
 #endif
 	ALBEDO = base.rgb;
 #ifdef CLEARCOAT
-	vec4 maps = texture(clearcoat_maps, unity_space(UV, clearcoat_maps_st));
+	vec4 maps = aw_sample(clearcoat_maps, ONE_LEVEL_clearcoat_maps, unity_space(UV, clearcoat_maps_st));
 	vec4 strength = clearcoat_strengths;
 	for (int k = 0; k < 4; k++) {
 		strength[k] *= clearcoat_channels[k] < 4 ? maps[clamp(clearcoat_channels[k], 0, 3)] : 1.0;
@@ -551,7 +551,7 @@ void fragment() {
 	float grazing = pow(1.0 - facing, 5.0);
 	float occlusion = 1.0;
 #ifdef OCCLUSION
-	vec4 ao = mix(vec4(1.0), texture(occlusion_map, unity_space(occlusion_uv == 1 ? UV2 : UV, occlusion_map_st)), occlusion_strengths);
+	vec4 ao = mix(vec4(1.0), aw_sample(occlusion_map, ONE_LEVEL_occlusion_map, unity_space(occlusion_uv == 1 ? UV2 : UV, occlusion_map_st)), occlusion_strengths);
 	occlusion = min(min(ao.r, ao.g), min(ao.b, ao.a));
 	occlusion = occlusion_global > 0 ? mask_blend(occlusion, global_mask(occlusion_global, UV), occlusion_global_blend) : occlusion;
 #endif
@@ -561,9 +561,9 @@ void fragment() {
 #endif
 #ifdef SHADOW
 #ifdef SHADOW_OWN_ST
-	vec4 tex = texture(shadow_texture, unity_space(UV, shadow_st));
+	vec4 tex = aw_sample(shadow_texture, ONE_LEVEL_shadow_texture, unity_space(UV, shadow_st));
 #else
-	vec4 tex = texture(shadow_texture, unity_space(UV, uv_transform));
+	vec4 tex = aw_sample(shadow_texture, ONE_LEVEL_shadow_texture, unity_space(UV, uv_transform));
 #endif
 	shade = mix(mix(base.rgb, tex.rgb, tex.a), base.rgb * mix(vec3(1.0), tex.rgb, tex.a), shadow_texture_tints) * shadow_color;
 	shade = mix(shade, shade * base.rgb, shadow_main);

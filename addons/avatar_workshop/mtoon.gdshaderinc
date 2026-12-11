@@ -1,26 +1,26 @@
 // Follows square_root_blend.gdshaderinc, sps.gdshaderinc, particle_billboard.gdshaderinc and unity_space.gdshaderinc in each shader mtoon.gd makes (RenderState.shader_material).
 uniform vec4 base_color = vec4(1.0);
-uniform sampler2D base_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D base_texture : source_color, hint_default_white, FILTER_base_texture, repeat_enable;
 // Unity's tiling (xy) and offset (zw) of the base texture.
 uniform vec4 uv_transform = vec4(1.0, 1.0, 0.0, 0.0);
 uniform float alpha_cutoff = 0.5;
 uniform vec3 shade_color = vec3(0.0);
-uniform sampler2D shade_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D shade_texture : source_color, hint_default_white, FILTER_shade_texture, repeat_enable;
 uniform float shading_shift = 0.0;
 uniform float shading_toony = 0.9;
-uniform sampler2D shift_texture : hint_default_black, filter_linear_mipmap, repeat_enable;
+uniform sampler2D shift_texture : hint_default_black, FILTER_shift_texture, repeat_enable;
 uniform float shift_texture_scale = 1.0;
-uniform sampler2D normal_texture : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D normal_texture : hint_normal, FILTER_normal_texture, repeat_enable;
 uniform float normal_scale = 1.0;
 uniform vec3 emissive = vec3(0.0);
-uniform sampler2D emissive_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D emissive_texture : source_color, hint_default_white, FILTER_emissive_texture, repeat_enable;
 uniform vec3 rim_color = vec3(0.0);
 uniform float rim_lighting_mix = 1.0;
 uniform float rim_fresnel_power = 5.0;
 uniform float rim_lift = 0.0;
-uniform sampler2D rim_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D rim_texture : source_color, hint_default_white, FILTER_rim_texture, repeat_enable;
 uniform vec3 matcap_color = vec3(1.0);
-uniform sampler2D matcap_texture : source_color, hint_default_black, filter_linear_mipmap, repeat_disable;
+uniform sampler2D matcap_texture : source_color, hint_default_black, FILTER_matcap_texture, repeat_disable;
 uniform vec3 outline_color = vec3(0.0);
 uniform float outline_width = 0.0;
 uniform float outline_lighting_mix = 1.0;
@@ -28,7 +28,7 @@ uniform float outline_screen_scale = 2.0;
 uniform float outline_screen_max_distance = 0.0;
 uniform float outline_screen_fade = 2.0;
 uniform sampler2D outline_width_texture : hint_default_white, filter_linear, repeat_enable;
-uniform sampler2D uv_animation_mask : hint_default_white, filter_linear, repeat_enable;
+uniform sampler2D uv_animation_mask : hint_default_white, FILTER_uv_animation_mask, repeat_enable;
 // Scroll x and y in Unity's UV space per second, rotation in turns per second.
 uniform vec3 uv_animation_speed = vec3(0.0);
 
@@ -78,7 +78,7 @@ void vertex() {
 void fragment() {
 	vec2 st = vec2(UV.x, 1.0 - UV.y) * uv_transform.xy + uv_transform.zw;
 #ifdef UV_ANIMATION
-	float time = CLOCK * texture(uv_animation_mask, vec2(st.x, 1.0 - st.y)).MASK_CHANNEL;
+	float time = CLOCK * aw_sample(uv_animation_mask, ONE_LEVEL_uv_animation_mask, vec2(st.x, 1.0 - st.y)).MASK_CHANNEL;
 	st += uv_animation_speed.xy * time;
 	float turn = 6.28318530718 * fract(uv_animation_speed.z * time);
 	st = mat2(vec2(cos(turn), sin(turn)), vec2(-sin(turn), cos(turn))) * (st - 0.5) + 0.5;
@@ -89,15 +89,15 @@ void fragment() {
 #else
 	vec3 tint = vec3(1.0);
 #endif
-	vec4 base = base_color * texture(base_texture, uv);
-	shade = shade_color * texture(shade_texture, uv).rgb * tint;
+	vec4 base = base_color * aw_sample(base_texture, ONE_LEVEL_base_texture, uv);
+	shade = shade_color * aw_sample(shade_texture, ONE_LEVEL_shade_texture, uv).rgb * tint;
 	shift = shading_shift;
 #ifdef SHIFT_TEXTURE
-	shift += texture(shift_texture, uv).r * shift_texture_scale;
+	shift += aw_sample(shift_texture, ONE_LEVEL_shift_texture, uv).r * shift_texture_scale;
 #endif
 	normal = NORMAL;
 #ifdef NORMAL_TEXTURE
-	vec3 m = texture(normal_texture, uv).xyz * 2.0 - 1.0;
+	vec3 m = aw_sample(normal_texture, ONE_LEVEL_normal_texture, uv).xyz * 2.0 - 1.0;
 	m.xy *= normal_scale;
 	normal = normalize(TANGENT * m.x + BINORMAL * m.y + NORMAL * m.z);
 #endif
@@ -108,14 +108,14 @@ void fragment() {
 #ifdef MATCAP
 	vec3 x = normalize(vec3(VIEW.z, 0.0, -VIEW.x));
 	vec3 y = cross(VIEW, x);
-	rim += matcap_color * texture(matcap_texture, 0.5 + 0.5 * vec2(dot(x, normal), -dot(y, normal))).rgb;
+	rim += matcap_color * aw_sample(matcap_texture, ONE_LEVEL_matcap_texture, 0.5 + 0.5 * vec2(dot(x, normal), -dot(y, normal))).rgb;
 #endif
 #ifdef RIM_TEXTURE
-	rim *= texture(rim_texture, uv).rgb;
+	rim *= aw_sample(rim_texture, ONE_LEVEL_rim_texture, uv).rgb;
 #endif
 	lit_rim = rim * rim_lighting_mix * tint;
 	ALBEDO = base.rgb * tint;
-	EMISSION = (emissive * texture(emissive_texture, uv).rgb + rim * (1.0 - rim_lighting_mix)) * tint;
+	EMISSION = (emissive * aw_sample(emissive_texture, ONE_LEVEL_emissive_texture, uv).rgb + rim * (1.0 - rim_lighting_mix)) * tint;
 #ifdef OUTLINE
 	EMISSION += outline_color * (1.0 - outline_lighting_mix);
 #endif

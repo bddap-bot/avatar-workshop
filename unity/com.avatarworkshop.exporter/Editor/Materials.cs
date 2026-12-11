@@ -18,6 +18,7 @@ namespace AvatarWorkshop.Exporter
         readonly Dictionary<Texture2D, int> textureIndex = new Dictionary<Texture2D, int>();
         readonly List<object> srgbImages = new List<object>();
         readonly Dictionary<int, Obj> imageMipmaps = new Dictionary<int, Obj>();
+        readonly List<object> textureAnisoLevels = new List<object>();
 
         int Material(Material m)
         {
@@ -288,16 +289,24 @@ namespace AvatarWorkshop.Exporter
             gltf.Samplers.Add(new Obj
             {
                 { "magFilter", t.filterMode == FilterMode.Point ? 9728 : 9729 },
-                { "minFilter", t.filterMode == FilterMode.Point ? (t.mipmapCount > 1 ? 9984 : 9728) : (t.mipmapCount > 1 ? 9987 : 9729) },
+                { "minFilter", t.mipmapCount < 2 ? (t.filterMode == FilterMode.Point ? 9728 : 9729) : t.filterMode switch { FilterMode.Point => 9984, FilterMode.Bilinear => 9985, _ => 9987 } },
                 { "wrapS", Wrap(t.wrapModeU) }, { "wrapT", Wrap(t.wrapModeV) },
             });
             gltf.Textures.Add(new Obj { { "source", image }, { "sampler", gltf.Samplers.Count - 1 }, { "name", t.name } });
+            textureAnisoLevels.Add(Math.Clamp(t.anisoLevel, 0, 16));
             i = gltf.Textures.Count - 1;
             textureIndex[t] = i;
             if (!linear) srgbImages.Add(image);
             imageMipmaps[image] = Mipmaps(importer, t);
             return i;
         }
+
+        static string AnisotropicTextures() => QualitySettings.anisotropicFiltering switch
+        {
+            AnisotropicFiltering.Enable => "enable",
+            AnisotropicFiltering.ForceEnable => "forceEnable",
+            _ => "disable",
+        };
 
         // One entry per glTF image; an image no texture names (a cube texture's face) holds no levels of its own.
         List<object> ImageMipmaps() => Enumerable.Range(0, gltf.Images.Count)

@@ -13,7 +13,44 @@ const SQUARE_ROOT_SCENE_BUFFER := "avatar_workshop/rendering/square_root_scene_b
 const AMBIENT_UNIFORM := &"avatar_ambient"
 ## The global uniform materials built after the first `set_clock` read in place of `TIME`.
 const CLOCK_UNIFORM := &"avatar_clock"
+## The meta a texture holds how it samples in (`AvatarModel.texture_sampling`): `Vector2i(filter, one_level)`, its
+## `BaseMaterial3D.TextureFilter`, and the anisotropy it picks one mip level with, or 0 where it blends two. A shader
+## samples it so where an include declares its uniform's filter as `FILTER_<uniform>` and reads it through
+## `aw_sample(<uniform>, ONE_LEVEL_<uniform>, uv)`, under the anisotropy the project gives its viewports.
+const SAMPLING := &"avatar_workshop_sampling"
+const _HINTS := {
+	BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS: "filter_nearest_mipmap",
+	BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS: "filter_linear_mipmap",
+	BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS_ANISOTROPIC: "filter_nearest_mipmap_anisotropic",
+	BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC: "filter_linear_mipmap_anisotropic",
+}
+## Godot's samplers blend two mip levels, so a texture that reads one (`ONE_LEVEL_<uniform>`, its anisotropy, or 0
+## for a blend) is read with a level-of-detail bias that lands the sampler on the level a `*_MIPMAP_NEAREST` sampler
+## takes. Both are computed as llvmpipe computes a level of detail it clamps or biases: half the piecewise linear log2
+## of the squared step, an anisotropic step the major axis over the ratio clamped to the anisotropy, an isotropic one
+## the largest gradient component; the one level is that rounded. Under explicit gradients the level is set outright.
+## Macros, since Godot takes no two samplers of different filters as one function's argument.
+const _SAMPLE_FUNCTIONS := """float aw_lod(vec2 dx, vec2 dy, float anisotropy) {
+	float x2 = dot(dx, dx);
+	float y2 = dot(dy, dy);
+	float major2 = max(max(x2, y2), 1e-12);
+	float iso = max(max(abs(dx.x), abs(dx.y)), max(abs(dy.x), abs(dy.y)));
+	float step2 = anisotropy > 1.0 ? major2 / clamp(major2 / max(min(x2, y2), 1e-12), 1.0, anisotropy * anisotropy) : max(iso * iso, 1e-12);
+	float e = floor(log2(step2));
+	return 0.5 * (e + step2 / exp2(e) - 1.0);
+}
+float aw_level(vec2 dx, vec2 dy, float anisotropy) {
+	return max(floor(aw_lod(dx, dy, anisotropy) + 0.5), 0.0);
+}
+float aw_level_bias(vec2 dx, vec2 dy, float anisotropy) {
+	return aw_level(dx, dy, anisotropy) - aw_lod(dx, dy, anisotropy > 1.0 ? AW_SAMPLER_ANISOTROPY : 1.0);
+}
+#define aw_sample(T, ONE_LEVEL, UV) ((ONE_LEVEL) == 0.0 ? texture(T, UV) : texture(T, UV, aw_level_bias(dFdx(UV) * vec2(textureSize(T, 0)), dFdy(UV) * vec2(textureSize(T, 0)), ONE_LEVEL)))
+#define aw_sample_grad(T, ONE_LEVEL, UV, DX, DY) ((ONE_LEVEL) == 0.0 ? textureGrad(T, UV, DX, DY) : textureLod(T, UV, aw_level((DX) * vec2(textureSize(T, 0)), (DY) * vec2(textureSize(T, 0)), ONE_LEVEL)))
+"""
 static var _shaders := {}
+static var _sampled := {}
+static var _sampled_token := RegEx.create_from_string("\\b(?:FILTER|ONE_LEVEL)_(\\w+)")
 static var _lock := Mutex.new()
 static var _ambient_declared := false
 static var _clock_set := false
@@ -318,7 +355,19 @@ static func shader_material(includes: Array[String], modes: Array, defines: Arra
 	_lock.lock()
 	var clock := "global uniform float %s;\n#define CLOCK %s\n" % [CLOCK_UNIFORM, CLOCK_UNIFORM] if _clock_set else "#define CLOCK TIME\n"
 	_built_on_time = _built_on_time or not _clock_set
-	var code := "shader_type spatial;\nrender_mode %s;\n%s%s%s" % [", ".join(modes), clock, "".join(defines.map(func(d: String) -> String: return "#define %s\n" % d)), "".join(includes.map(func(i: String) -> String: return "#include \"%s\"\n" % i))]
+	var anisotropy := 1 << int(ProjectSettings.get_setting("rendering/textures/default_filters/anisotropic_filtering_level", 2))
+	var sampling := "#define AW_SAMPLER_ANISOTROPY %d.0\n%s" % [anisotropy, _SAMPLE_FUNCTIONS]
+	for i in includes:
+		if not _sampled.has(i):
+			var names := {}
+			for m in _sampled_token.search_all((load(i) as ShaderInclude).code):
+				names[m.get_string(1)] = true
+			_sampled[i] = names.keys()
+		for u: String in _sampled[i]:
+			var t: Variant = params.get(u)
+			var how: Vector2i = t.get_meta(SAMPLING) if t is Texture2D and t.has_meta(SAMPLING) else Vector2i(BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, 0)
+			sampling += "#define FILTER_%s %s\n#define ONE_LEVEL_%s %.1f\n" % [u, _HINTS[how.x], u, how.y]
+	var code := "shader_type spatial;\nrender_mode %s;\n%s%s%s%s" % [", ".join(modes), clock, "".join(defines.map(func(d: String) -> String: return "#define %s\n" % d)), sampling, "".join(includes.map(func(i: String) -> String: return "#include \"%s\"\n" % i))]
 	if not _shaders.has(code):
 		var s := Shader.new()
 		s.code = code

@@ -74,8 +74,19 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 		if (m is float or m is int) and int(m) >= 0 and int(m) < gltf_meshes_built.size() and not particle_meshes.has(int(m)):
 			particle_meshes[int(m)] = (gltf_meshes_built[int(m)] as GLTFMesh).mesh.get_mesh()
 	var textures: Array[Texture2D] = []
-	for t: GLTFTexture in state.get_textures():
-		textures.append(images[t.src_image] if t.src_image >= 0 and t.src_image < images.size() else null)
+	var gltf_textures := state.get_textures()
+	for i in gltf_textures.size():
+		var src := gltf_textures[i].src_image
+		var texture: Texture2D = images[src] if src >= 0 and src < images.size() else null
+		if texture != null:
+			var sampling := model.texture_sampling(i)
+			if texture.get_meta(RenderState.SAMPLING, sampling) != sampling:
+				texture = texture.duplicate()
+			texture.set_meta(RenderState.SAMPLING, sampling)
+		textures.append(texture)
+	for m in state.get_materials():
+		if m is BaseMaterial3D and m.albedo_texture != null:
+			m.texture_filter = (m.albedo_texture.get_meta(RenderState.SAMPLING, Vector2i(m.texture_filter, 0)) as Vector2i).x
 	var cubemaps: Array[Cubemap] = []
 	for i in (json.get("cubemaps", []) as Array).size():
 		var faces := model.cubemap(i)

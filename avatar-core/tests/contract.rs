@@ -76,11 +76,12 @@ fn fixture_fills_every_section() {
 }
 
 /// The synthetic fixture as the Unity exporter writes it from its Unity build of the fixture, which holds no particle
-/// system or cubemap: the writer leaves out those two sections when empty. It lists its sRGB image, which the
-/// synthetic fixture does not.
+/// system or cubemap: the writer leaves out those two sections when empty. It lists its sRGB image, its image's mip
+/// settings, its texture's anisotropy level and the project's anisotropic setting, which the synthetic fixture does
+/// not.
 #[test]
 fn unity_export_fills_every_section() {
-    assert_every_section_filled("fixtures/unity-synthetic.glb", 17);
+    assert_every_section_filled("fixtures/unity-synthetic.glb", 20);
 }
 
 /// The reference fixture's hat texture has a source twice the size its importer holds (`Fixture.OversizedMaxSize`).
@@ -710,4 +711,58 @@ fn an_exported_convolved_cubemap_holds_unitys_own_levels() {
     edited.model.cubemaps[at].levels[0][2] = avatar_core::model::ImageIndex(image as u32);
     assert_eq!(edited.image_size(image), Some([16, 16]));
     assert_eq!(edited.cube_texture(at), None, "an 8-bit face");
+}
+
+/// Unity's `anisoLevel` under each Anisotropic Textures setting: forced lifts 1 to 9 to 9 and leaves 0 unfiltered.
+#[test]
+fn texture_sampling_follows_the_sampler_and_the_quality_setting() {
+    use avatar_core::model::AnisotropicTextures::{Disable, Enable, ForceEnable};
+    use avatar_core::Sampling;
+    let mut avatar = fixture::avatar();
+    assert_eq!(avatar.texture_sampling(0), Sampling { nearest: false, one_level: false, anisotropy: 1 });
+    for (setting, level, anisotropy) in [
+        (Disable, 16, 1),
+        (Enable, 0, 1),
+        (Enable, 1, 1),
+        (Enable, 4, 4),
+        (ForceEnable, 0, 1),
+        (ForceEnable, 1, 9),
+        (ForceEnable, 9, 9),
+        (ForceEnable, 12, 12),
+        (ForceEnable, 16, 16),
+    ] {
+        avatar.model.anisotropic_textures = setting;
+        avatar.model.texture_aniso_levels = vec![level];
+        assert_eq!(avatar.texture_sampling(0).anisotropy, anisotropy, "{setting:?} at level {level}");
+    }
+    avatar.model.anisotropic_textures = Disable;
+    let mut sampled = |mag: u64, min: u64| {
+        avatar.gltf.get_mut("samplers").unwrap()[0] = json!({ "magFilter": mag, "minFilter": min });
+        let s = avatar.texture_sampling(0);
+        (s.nearest, s.one_level)
+    };
+    assert_eq!(sampled(9728, 9984), (true, true), "Point");
+    assert_eq!(sampled(9729, 9985), (false, true), "Bilinear");
+    assert_eq!(sampled(9729, 9987), (false, false), "Trilinear");
+    assert_eq!(sampled(9729, 9729), (false, false), "Bilinear without mip levels");
+    assert_eq!(avatar.texture_sampling(1), Sampling { nearest: false, one_level: false, anisotropy: 1 }, "a texture the model does not hold");
+}
+
+/// The Unity fixture's one texture is Bilinear at anisotropy level 1, in a project forcing anisotropic textures.
+#[test]
+fn unity_export_records_each_textures_sampling() {
+    let avatar = read(&std::fs::read(path("fixtures/unity-synthetic.glb")).unwrap()).unwrap();
+    assert_eq!(avatar.gltf["samplers"][0]["minFilter"], 9985);
+    assert_eq!(avatar.texture_sampling(0), avatar_core::Sampling { nearest: false, one_level: true, anisotropy: 9 });
+}
+
+#[test]
+fn texture_aniso_levels_are_one_per_texture_up_to_16() {
+    let mut avatar = fixture::avatar();
+    avatar.model.texture_aniso_levels = vec![1, 1];
+    assert!(write(&avatar).unwrap_err().to_string().contains("/textureAnisoLevels"));
+    avatar.model.texture_aniso_levels = vec![17];
+    assert!(write(&avatar).unwrap_err().to_string().contains("/textureAnisoLevels/0"));
+    avatar.model.texture_aniso_levels = vec![16];
+    assert_eq!(read(&write(&avatar).unwrap()).unwrap(), avatar);
 }

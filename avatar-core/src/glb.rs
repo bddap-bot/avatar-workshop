@@ -34,7 +34,34 @@ pub struct Avatar {
     pub model: AwAvatar,
 }
 
+/// How a runtime samples a glTF texture, as Unity samples it under its filter mode: nearest texels (Point) or a blend of
+/// four, one mip level (Point, Bilinear) or a blend of two (Trilinear), at an anisotropy, 1 for none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sampling {
+    pub nearest: bool,
+    pub one_level: bool,
+    pub anisotropy: u8,
+}
+
+const NEAREST: u64 = 9728;
+const NEAREST_MIPMAP_NEAREST: u64 = 9984;
+const LINEAR_MIPMAP_NEAREST: u64 = 9985;
+
 impl Avatar {
+    /// Texture `texture`'s sampling: its glTF sampler's filters (the exporter writes Unity's filter mode there), at
+    /// the anisotropy its `anisoLevel` takes under the project's setting. A texture without a sampler blends.
+    pub fn texture_sampling(&self, texture: usize) -> Sampling {
+        let sampler = (|| self.gltf.get("textures")?.get(texture)?.get("sampler")?.as_u64())()
+            .and_then(|s| self.gltf.get("samplers")?.get(s as usize));
+        let filter = |name: &str| sampler.and_then(|s| s.get(name)?.as_u64());
+        let level = self.model.texture_aniso_levels.get(texture).copied().unwrap_or(0);
+        Sampling {
+            nearest: filter("magFilter") == Some(NEAREST),
+            one_level: matches!(filter("minFilter"), Some(NEAREST_MIPMAP_NEAREST | LINEAR_MIPMAP_NEAREST)),
+            anisotropy: self.model.anisotropic_textures.anisotropy(level),
+        }
+    }
+
     /// A glTF image's encoded bytes, from its buffer view in the binary chunk.
     pub fn image(&self, image: usize) -> Option<&[u8]> {
         let view = self.gltf.get("images")?.get(image)?.get("bufferView")?;

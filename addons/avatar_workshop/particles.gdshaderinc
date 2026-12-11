@@ -2,15 +2,15 @@
 // RenderState.particles makes: Unity's built-in particle shaders, which tint the main texture by the material's colour
 // and each particle's, then add the emission colour times the emission map, both at the main texture's UVs.
 uniform vec4 base_color = vec4(1.0);
-uniform sampler2D base_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D base_texture : source_color, hint_default_white, FILTER_base_texture, repeat_enable;
 // Unity's tiling (xy) and offset (zw) of the base texture.
 uniform vec4 uv_transform = vec4(1.0, 1.0, 0.0, 0.0);
 uniform float alpha_cutoff = 0.5;
 uniform vec3 emission = vec3(0.0);
-uniform sampler2D emission_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D emission_texture : source_color, hint_default_white, FILTER_emission_texture, repeat_enable;
 uniform float metallic = 0.0;
 uniform float smoothness = 0.5;
-uniform sampler2D normal_texture : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D normal_texture : hint_normal, FILTER_normal_texture, repeat_enable;
 uniform float normal_scale = 1.0;
 
 void vertex() {
@@ -21,7 +21,7 @@ void vertex() {
 
 void fragment() {
 	vec2 uv = unity_space(UV, uv_transform);
-	vec4 texel = texture(base_texture, uv);
+	vec4 texel = aw_sample(base_texture, ONE_LEVEL_base_texture, uv);
 #ifdef LEGACY_PREMULTIPLY
 	// Its fixed-function combine: the texture times the particle's alpha alone.
 	vec4 c = texel * COLOR.a;
@@ -33,14 +33,14 @@ void fragment() {
 #ifdef PREMULTIPLY
 	c.rgb *= c.a;
 #endif
-	vec3 glow = emission * texture(emission_texture, uv).rgb;
+	vec3 glow = emission * aw_sample(emission_texture, ONE_LEVEL_emission_texture, uv).rgb;
 #ifdef LIT
 	ALBEDO = c.rgb;
 	EMISSION = glow;
 	METALLIC = metallic;
 	ROUGHNESS = 1.0 - smoothness;
 #ifdef NORMAL_TEXTURE
-	NORMAL_MAP = texture(normal_texture, uv).rgb;
+	NORMAL_MAP = aw_sample(normal_texture, ONE_LEVEL_normal_texture, uv).rgb;
 	NORMAL_MAP_DEPTH = normal_scale;
 #endif
 #else

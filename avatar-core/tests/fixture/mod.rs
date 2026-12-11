@@ -811,6 +811,8 @@ fn model() -> AwAvatar {
         }],
         srgb_images: vec![],
         image_mipmaps: vec![],
+        texture_aniso_levels: vec![],
+        anisotropic_textures: Default::default(),
         physbones: vec![
             PhysBone {
                 node: n(HAIR),

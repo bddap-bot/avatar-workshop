@@ -127,6 +127,12 @@ pub fn validate(gltf: &Map<String, Value>, model: &AwAvatar) -> Result<(), Inval
         Ok(())
     })?;
 
+    if !model.texture_aniso_levels.is_empty() && model.texture_aniso_levels.len() != textures {
+        return Err(invalid("/textureAnisoLevels", format!("{} entries for {textures} glTF textures", model.texture_aniso_levels.len())));
+    }
+    if let Some(i) = model.texture_aniso_levels.iter().position(|&l| l > 16) {
+        return Err(invalid(format!("/textureAnisoLevels/{i}"), "a level above 16"));
+    }
     if !model.image_mipmaps.is_empty() && model.image_mipmaps.len() != images {
         return Err(invalid("/imageMipmaps", format!("{} entries for {images} glTF images", model.image_mipmaps.len())));
     }

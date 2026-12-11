@@ -15,7 +15,7 @@ use avatar_core::replay::Replay;
 use avatar_core::sps::{Socket, SAMPLES};
 use avatar_core::Avatar;
 use godot::classes::image::Format;
-use godot::classes::base_material_3d::{BillboardMode, Flags};
+use godot::classes::base_material_3d::{BillboardMode, Flags, TextureFilter};
 use godot::classes::{BaseMaterial3D, Image, ImageTexture, Json, Material, MeshInstance3D, MultiMeshInstance3D, Node3D, RenderingServer, ResourceLoader, Shader, ShaderInclude, ShaderMaterial, Skeleton3D};
 use godot::prelude::*;
 
@@ -67,6 +67,22 @@ impl AvatarModel {
     #[func]
     fn model(&self) -> GString {
         GString::from(serde_json::to_string(&self.avatar.model).expect("a model serializes").as_str())
+    }
+
+    /// How glTF texture `texture` samples (`Avatar::texture_sampling`): `Vector2i(filter, one_level)`, its
+    /// `BaseMaterial3D.TextureFilter`, texels nearest or blended, anisotropic or not, from mip levels, and, where it
+    /// reads one mip level rather than a blend of two, the anisotropy Unity picks that level with (1 for none), else
+    /// 0. Godot samples every anisotropic texture at one anisotropy, its viewport's.
+    #[func]
+    fn texture_sampling(&self, texture: u32) -> Vector2i {
+        let s = self.avatar.texture_sampling(texture as usize);
+        let filter = match (s.nearest, s.anisotropy > 1) {
+            (true, false) => TextureFilter::NEAREST_WITH_MIPMAPS,
+            (true, true) => TextureFilter::NEAREST_WITH_MIPMAPS_ANISOTROPIC,
+            (false, false) => TextureFilter::LINEAR_WITH_MIPMAPS,
+            (false, true) => TextureFilter::LINEAR_WITH_MIPMAPS_ANISOTROPIC,
+        };
+        Vector2i::new(filter.ord(), if s.one_level { s.anisotropy.into() } else { 0 })
     }
 
     /// Cubemap `cubemap` as six `FORMAT_RGBAH` images in Godot's layer order, which is Unity's, rows as the GPU reads a
