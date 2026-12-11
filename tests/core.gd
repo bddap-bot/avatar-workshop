@@ -345,7 +345,7 @@ func host_shrunk_images() -> void:
 	widened.convert(Image.FORMAT_RGB8)
 	var image := drawn.get_image()
 	var level := image.get_mipmap_offset(1)
-	check(image.has_mipmaps() and image.get_data() == AvatarModel.srgb_mipmapped(widened).get_data() and image.get_data()[level] == 188, "the host's image has its levels averaged in linear light: %d" % image.get_data()[level])
+	check(image.has_mipmaps() and image.get_data() == (model as AvatarModel).mipmapped(0, widened).get_data() and image.get_data()[level] == 188, "the host's image has its levels averaged in linear light: %d" % image.get_data()[level])
 	check(not state.has_meta(AvatarScene.KEPT), "the state keeps no images for pack")
 
 

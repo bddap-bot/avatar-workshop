@@ -82,11 +82,15 @@ pub struct AwAvatar {
     pub materials: Vec<Material>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cubemaps: Vec<Cubemap>,
-    /// The glTF images Unity holds sRGB-encoded, whose mip levels it averages in linear light. Every other image
-    /// (a normal map, a linear import, any image of an export made before this list) has its levels averaged as
+    /// The glTF images Unity holds sRGB-encoded, whose mip levels it builds in linear light. Every other image
+    /// (a normal map, a linear import, any image of an export made before this list) has its levels built as
     /// stored.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub srgb_images: Vec<ImageIndex>,
+    /// One entry per glTF image, in image order: how Unity builds its mip levels from its texture's import. Empty
+    /// in an export made before this list, whose images each take box-filtered levels.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub image_mipmaps: Vec<ImageMipmaps>,
     pub physbones: Vec<PhysBone>,
     pub colliders: Vec<Collider>,
     pub contacts: Contacts,
@@ -681,6 +685,35 @@ pub struct Cubemap {
     /// float. A convolved cube texture's levels are Unity's blurred ones, which no runtime derives.
     pub levels: Vec<[ImageIndex; 6]>,
     pub filter: Filter,
+}
+
+/// A texture import's mip settings, as Unity's `TextureImporter` holds them: the filter each level is built from the
+/// one before with.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "filter", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ImageMipmaps {
+    /// The base level alone.
+    None {},
+    Box(MipSettings),
+    /// A Kaiser-windowed sinc.
+    Kaiser(MipSettings),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MipSettings {
+    /// Unity's `borderMipmap`: each level's outermost rows and columns are box-averaged from the level before's
+    /// alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub border: bool,
+    /// Unity's `fadeout` with its `mipmapFadeDistanceStart` and `End`: level `l`'s colour fades to mid grey by
+    /// `(l - start) / (end - start)`, clamped to 0..1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fade: Option<[u32; 2]>,
+    /// Unity's `mipMapsPreserveCoverage` with its `alphaTestReferenceValue`: Unity scales each level's alpha to keep
+    /// the share of texels past this reference. No runtime draws it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preserve_coverage: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

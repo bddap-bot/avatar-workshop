@@ -81,10 +81,13 @@ impl AvatarModel {
         faces.map_or_else(Array::new, |f| f.into_iter().collect())
     }
 
-    /// `image`, holding sRGB-encoded colour, with mip levels averaged in linear light (`avatar_core::srgb::mip_chain`):
-    /// 8-bit RGB stays RGB; any other format becomes 8-bit RGBA.
+    /// `image`, the decoded glTF image `index`, with the mip levels Unity builds for it
+    /// (`avatar_core::mipmaps::chain`) from the model's `srgbImages` and `imageMipmaps`: 8-bit RGB stays RGB; any other
+    /// format becomes 8-bit RGBA.
     #[func]
-    fn srgb_mipmapped(mut image: Gd<Image>) -> Gd<Image> {
+    fn mipmapped(&self, index: u32, mut image: Gd<Image>) -> Gd<Image> {
+        let model = &self.avatar.model;
+        let at = avatar_core::model::ImageIndex(index);
         image.clear_mipmaps();
         if !matches!(image.get_format(), Format::RGB8 | Format::RGBA8) {
             image.convert(Format::RGBA8);
@@ -92,8 +95,10 @@ impl AvatarModel {
         let format = image.get_format();
         let channels = if format == Format::RGB8 { 3 } else { 4 };
         let (w, h) = (image.get_width(), image.get_height());
-        let chain = avatar_core::srgb::mip_chain(w as usize, h as usize, channels, image.get_data().as_slice());
-        Image::create_from_data(w, h, true, format, &PackedByteArray::from(chain.as_slice())).expect("a chain of the image's own size and format")
+        let mipmaps = model.image_mipmaps.get(index as usize);
+        let chain = avatar_core::mipmaps::chain(w as usize, h as usize, channels, image.get_data().as_slice(), model.srgb_images.contains(&at), mipmaps);
+        let levels = !matches!(mipmaps, Some(avatar_core::model::ImageMipmaps::None {}));
+        Image::create_from_data(w, h, levels, format, &PackedByteArray::from(chain.as_slice())).expect("a chain of the image's own size and format")
     }
 
     /// Material `material`'s Poiyomi AudioLink terms as a dictionary of `avatar_core::audio_link::poiyomi::Terms`'

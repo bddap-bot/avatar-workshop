@@ -190,6 +190,7 @@ pub fn import(bytes: &[u8]) -> Result<Avatar, Error> {
         particle_systems: Vec::new(),
         nodes: vec![Node { active: true }; node_count],
         srgb_images,
+        image_mipmaps: Vec::new(),
         materials,
         cubemaps: Vec::new(),
         physbones,

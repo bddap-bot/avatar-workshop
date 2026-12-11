@@ -810,6 +810,7 @@ fn model() -> AwAvatar {
             filter: Filter::Trilinear,
         }],
         srgb_images: vec![],
+        image_mipmaps: vec![],
         physbones: vec![
             PhysBone {
                 node: n(HAIR),

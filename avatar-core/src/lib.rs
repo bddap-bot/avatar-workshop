@@ -6,6 +6,7 @@ pub mod curve;
 pub mod evaluate;
 pub mod glb;
 pub mod humanoid;
+pub mod mipmaps;
 pub mod model;
 pub mod particles;
 pub mod physbones;

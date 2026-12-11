@@ -66,7 +66,7 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 			mesh.set_blend_shape_value(k, float(weights[k]))
 	for n in root.find_children("*", "", true, false):
 		n.owner = root
-	var images := _unity_textures(state, json, decoded)
+	var images := _unity_textures(state, model, decoded)
 	var particle_meshes := {}
 	var gltf_meshes_built := state.get_meshes()
 	for ps: Dictionary in json.get("particleSystems", []):
@@ -187,16 +187,12 @@ class Keeper extends GLTFDocumentExtension:
 		return OK
 
 
-## `state`'s images, as its import decoded them (`decoded`, from `_kept`), each copied with mipmaps, which Godot's runtime glTF import
-## leaves out, and a greyscale one widened to RGB, which Godot would sample as linear rather than sRGB. An image
-## `model` lists in `srgbImages` has its levels averaged in linear light, any other as stored, as Unity builds them.
-## The document's `BaseMaterial3D`s take the new textures and `state` drops the old. Reads no texture back from the
-## renderer, so a worker may call it while the main thread waits.
-static func _unity_textures(state: GLTFState, model: Dictionary, decoded: Dictionary) -> Array[Texture2D]:
+## `state`'s images, as its import decoded them (`decoded`, from `_kept`), each copied with the mip levels Unity builds
+## for it (`AvatarModel.mipmapped`), which Godot's runtime glTF import leaves out, and a greyscale one widened to RGB,
+## which Godot would sample as linear rather than sRGB. The document's `BaseMaterial3D`s take the new textures and
+## `state` drops the old. Reads no texture back from the renderer, so a worker may call it while the main thread waits.
+static func _unity_textures(state: GLTFState, model: AvatarModel, decoded: Dictionary) -> Array[Texture2D]:
 	var images := state.get_images()
-	var srgb := {}
-	for i: Variant in model.get("srgbImages", []):
-		srgb[int(i)] = true
 	var swapped := {}
 	var out: Array[Texture2D] = []
 	for i in images.size():
@@ -211,11 +207,7 @@ static func _unity_textures(state: GLTFState, model: Dictionary, decoded: Dictio
 			image.convert(Image.FORMAT_RGB8)
 		elif image.get_format() == Image.FORMAT_LA8:
 			image.convert(Image.FORMAT_RGBA8)
-		if srgb.has(i):
-			image = AvatarModel.srgb_mipmapped(image)
-		else:
-			image.generate_mipmaps()
-		var made := ImageTexture.create_from_image(image)
+		var made := ImageTexture.create_from_image(model.mipmapped(i, image))
 		made.resource_name = images[i].resource_name
 		swapped[images[i]] = made
 		out.append(made)

@@ -5,7 +5,7 @@ use serde::ser::{self, Serialize};
 use serde_json::{Map, Value};
 
 use crate::model::{
-    AwAvatar, Behaviour, Binding, ControlledLayer, Destination, LayerContent, MaterialProperty,
+    AwAvatar, Behaviour, ImageMipmaps, Binding, ControlledLayer, Destination, LayerContent, MaterialProperty,
     PlayableLayerType, StateId, StateMachine,
 };
 
@@ -126,6 +126,19 @@ pub fn validate(gltf: &Map<String, Value>, model: &AwAvatar) -> Result<(), Inval
         }
         Ok(())
     })?;
+
+    if !model.image_mipmaps.is_empty() && model.image_mipmaps.len() != images {
+        return Err(invalid("/imageMipmaps", format!("{} entries for {images} glTF images", model.image_mipmaps.len())));
+    }
+    for (i, m) in model.image_mipmaps.iter().enumerate() {
+        let (ImageMipmaps::Box(s) | ImageMipmaps::Kaiser(s)) = m else { continue };
+        if s.fade.is_some_and(|[start, end]| start >= end) {
+            return Err(invalid(format!("/imageMipmaps/{i}/fade"), "a fade that ends where it starts or before"));
+        }
+        if s.preserve_coverage.is_some_and(|r| !(0.0..=1.0).contains(&r)) {
+            return Err(invalid(format!("/imageMipmaps/{i}/preserveCoverage"), "an alpha reference outside 0 to 1"));
+        }
+    }
 
     if let Some(i) = model.cubemaps.iter().position(|c| c.levels.is_empty()) {
         return Err(invalid(format!("/cubemaps/{i}/levels"), "a cubemap with no levels"));

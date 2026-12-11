@@ -258,6 +258,15 @@ specular convolution, and `fixtures/reference/cubemap/levels.tsv` that texture's
 them; `reference/Editor/CubemapLevels.cs` writes both (run it with
 `-executeMethod AvatarWorkshop.Reference.CubemapLevels.Run` and `AW_OUT` in a project with the VRChat SDK), and
 `cargo test --test contract` requires the export to equal them.
+Each glTF image has an `imageMipmaps` record of its texture's mip import settings (filter, border, fade, coverage);
+the runtime builds its levels from it (`avatar_core::mipmaps::chain`), and an export without it takes box-filtered
+levels. `avatar-core/fixtures/unity-mip-levels` holds the levels Unity builds for two square images under seven
+settings, each filter in each colour space with and without a border or a fade; `reference/Editor/MipLevels.cs` writes them (run it with
+`-executeMethod AvatarWorkshop.Reference.MipLevels.Run` and `AW_OUT` in a project with the VRChat SDK), and
+`cargo test --test mipmaps` requires every level within one 8-bit step of them. Unity's coverage preservation is
+recorded and reported unsupported. A level whose width or height is odd is built from texel pairs, the odd texel
+dropped, where Unity spreads all of them over the new level; borders and fades are measured on square colour
+textures only.
 `avatar-core/fixtures/unity-synthetic.glb` is the `avatar.glb` of a [reference harness](#reference-harness)
 recording of the fixture, and `cargo test` reads it. `cargo run --example read -- <file.glb>...`, run in `avatar-core/`, reads exports and prints
 their sections and their `unsupported` report. Like every tool here that reads an avatar or its recording, it
@@ -434,9 +443,10 @@ particle shader billboard variants and an unlit particle record's emission, and 
 (`VK_ICD_FILENAMES` naming lavapipe draws them on any host; without a `DISPLAY` it starts a private Xvfb).
 `tests/render.sh cubemap_render.gd` samples the cube texture `AvatarScene.pack` builds from
 `avatar-core/fixtures/unity-cubemap.glb` at every texel of every mip level and requires Unity's own texels there.
-`tests/render.sh mip_render.gd` samples the far mip levels of an sRGB RGBA, an sRGB RGB and a linear texture built
-as `AvatarScene.pack` builds them and requires the averages Unity's levels hold: in linear light for an image the
-model lists in `srgbImages`, as stored for any other.
+`tests/render.sh mip_render.gd` samples the mip levels of textures built as `AvatarScene.pack` builds them: an sRGB
+RGBA, an sRGB RGB and a linear box-filtered texture must hold the averages Unity's levels hold, in linear light for
+an image the model lists in `srgbImages` and as stored for any other; Kaiser-filtered, bordered and faded ones must
+hold Unity's own levels (`avatar-core/fixtures/unity-mip-levels`); and one whose import has no mip levels has none.
 `tests/render.sh sample_positions.gd` draws a thin strip with four samples per pixel as the replay draws its colour
 pass and requires it to face the camera and each edge pixel to cover the strip's share of OpenGL's sample positions,
 and a dithered Poiyomi surface drawn that way to keep its Bayer cells counted from the image's bottom; it checks the

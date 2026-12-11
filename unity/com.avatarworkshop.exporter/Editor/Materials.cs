@@ -17,6 +17,7 @@ namespace AvatarWorkshop.Exporter
         int? missingMaterial;
         readonly Dictionary<Texture2D, int> textureIndex = new Dictionary<Texture2D, int>();
         readonly List<object> srgbImages = new List<object>();
+        readonly Dictionary<int, Obj> imageMipmaps = new Dictionary<int, Obj>();
 
         int Material(Material m)
         {
@@ -294,7 +295,29 @@ namespace AvatarWorkshop.Exporter
             i = gltf.Textures.Count - 1;
             textureIndex[t] = i;
             if (!linear) srgbImages.Add(image);
+            imageMipmaps[image] = Mipmaps(importer, t);
             return i;
+        }
+
+        // One entry per glTF image; an image no texture names (a cube texture's face) holds no levels of its own.
+        List<object> ImageMipmaps() => Enumerable.Range(0, gltf.Images.Count)
+            .Select(i => (object)(imageMipmaps.TryGetValue(i, out var m) ? m : new Obj { { "filter", "none" } })).ToList();
+
+        Obj Mipmaps(TextureImporter importer, Texture2D t)
+        {
+            if (importer == null || !importer.mipmapEnabled || t.mipmapCount < 2)
+                return new Obj { { "filter", t.mipmapCount > 1 ? "box" : "none" } };
+            var o = new Obj { { "filter", importer.mipmapFilter == TextureImporterMipFilter.KaiserFilter ? "kaiser" : "box" } };
+            if (importer.borderMipmap) o.Add("border", true);
+            if (importer.fadeout && importer.mipmapFadeDistanceEnd > importer.mipmapFadeDistanceStart)
+                o.Add("fade", new[] { importer.mipmapFadeDistanceStart, importer.mipmapFadeDistanceEnd });
+            else if (importer.fadeout) Drop("mipmap fade-out ending where it starts");
+            if (importer.mipMapsPreserveCoverage)
+            {
+                o.Add("preserveCoverage", importer.alphaTestReferenceValue);
+                Drop("mipmap coverage preservation");
+            }
+            return o;
         }
 
         // Unity samples a normal map as stored whatever its sRGB setting says.

@@ -46,10 +46,17 @@
       }
     },
     "srgbImages": {
-      "description": "The glTF images Unity holds sRGB-encoded, whose mip levels it averages in linear light. Every other image\n(a normal map, a linear import, any image of an export made before this list) has its levels averaged as\nstored.",
+      "description": "The glTF images Unity holds sRGB-encoded, whose mip levels it builds in linear light. Every other image\n(a normal map, a linear import, any image of an export made before this list) has its levels built as\nstored.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/ImageIndex"
+      }
+    },
+    "imageMipmaps": {
+      "description": "One entry per glTF image, in image order: how Unity builds its mip levels from its texture's import. Empty\nin an export made before this list, whose images each take box-filtered levels.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ImageMipmaps"
       }
     },
     "physbones": {
@@ -2295,6 +2302,104 @@
         "point",
         "bilinear",
         "trilinear"
+      ]
+    },
+    "ImageMipmaps": {
+      "description": "A texture import's mip settings, as Unity's `TextureImporter` holds them: the filter each level is built from the\none before with.",
+      "oneOf": [
+        {
+          "description": "The base level alone.",
+          "type": "object",
+          "properties": {
+            "filter": {
+              "type": "string",
+              "const": "none"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "filter"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "filter": {
+              "type": "string",
+              "const": "box"
+            },
+            "border": {
+              "description": "Unity's `borderMipmap`: each level's outermost rows and columns are box-averaged from the level before's\nalone.",
+              "type": "boolean"
+            },
+            "fade": {
+              "description": "Unity's `fadeout` with its `mipmapFadeDistanceStart` and `End`: level `l`'s colour fades to mid grey by\n`(l - start) / (end - start)`, clamped to 0..1.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "preserveCoverage": {
+              "description": "Unity's `mipMapsPreserveCoverage` with its `alphaTestReferenceValue`: Unity scales each level's alpha to keep\nthe share of texels past this reference. No runtime draws it.",
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "float"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "filter"
+          ]
+        },
+        {
+          "description": "A Kaiser-windowed sinc.",
+          "type": "object",
+          "properties": {
+            "filter": {
+              "type": "string",
+              "const": "kaiser"
+            },
+            "border": {
+              "description": "Unity's `borderMipmap`: each level's outermost rows and columns are box-averaged from the level before's\nalone.",
+              "type": "boolean"
+            },
+            "fade": {
+              "description": "Unity's `fadeout` with its `mipmapFadeDistanceStart` and `End`: level `l`'s colour fades to mid grey by\n`(l - start) / (end - start)`, clamped to 0..1.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "preserveCoverage": {
+              "description": "Unity's `mipMapsPreserveCoverage` with its `alphaTestReferenceValue`: Unity scales each level's alpha to keep\nthe share of texels past this reference. No runtime draws it.",
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "float"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "filter"
+          ]
+        }
       ]
     },
     "PhysBone": {

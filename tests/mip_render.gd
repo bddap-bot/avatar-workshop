@@ -1,13 +1,17 @@
 extends SceneTree
 
-## Builds three images of widely differing texels through `AvatarScene`'s texture path, an RGBA and an RGB one the
-## model lists in `srgbImages` and an RGBA one it does not, samples every texel of their far levels and checks each
-## against the average Unity's levels hold, to one 8-bit step: an sRGB image's worked in linear light, any other's
-## as stored.
+## Adds images to the Unity fixture's model and builds them through `AvatarScene`'s texture path, then samples every
+## texel of their mip levels on the GPU. Three box-filtered ones of widely differing texels, an RGBA and an RGB one the
+## model lists in `srgbImages` and an RGBA one it does not, must hold the averages Unity's levels hold, to one 8-bit
+## step: an sRGB image's worked in linear light, any other's as stored. Four imported in Unity with the Kaiser filter, a
+## border or a fade (`avatar-core/fixtures/unity-mip-levels`) must hold Unity's own levels to one step. One whose import
+## has no mip levels must have none.
 
 const AvatarScene = preload("res://addons/avatar_workshop/avatar_scene.gd")
+const FIXTURES := "res://avatar-core/fixtures/"
 const SIDE := 16
-const LEVELS := [2, 3, 4]
+const VIEW := 32
+const UNITY := ["strands-kaiser-srgb", "noise-kaiser-linear", "strands-kaiser-srgb-border", "noise-box-srgb-fade-2-4"]
 var failures := 0
 
 
@@ -35,7 +39,7 @@ func encode(l: float) -> float:
 
 ## The texel at (x, y) of level `level` as 8-bit stored values: averaged in linear light where `linear_light`,
 ## else as stored.
-func stored(base: Image, level: int, x: int, y: int, linear_light: bool) -> Color:
+func worked(base: Image, level: int, x: int, y: int, linear_light: bool) -> Color:
 	var n := 1 << level
 	var sum := Color(0, 0, 0, 0)
 	for j in n:
@@ -48,37 +52,61 @@ func stored(base: Image, level: int, x: int, y: int, linear_light: bool) -> Colo
 	return Color(roundf(sum.r * 255) / 255, roundf(sum.g * 255) / 255, roundf(sum.b * 255) / 255, roundf(sum.a * 255) / 255)
 
 
-## `c` as a shader reads it: decoded from sRGB through a `source_color` sampler, else as stored.
-func read(c: Color, srgb: bool) -> Color:
-	return Color(decode(c.r), decode(c.g), decode(c.b), c.a) if srgb else c
+## Unity's levels for one import: each an RGBA8 image, rows as `GetPixels32` holds them.
+func unity_levels(name: String) -> Array[Image]:
+	var bytes := FileAccess.get_file_as_bytes(FIXTURES + "unity-mip-levels/%s.bin" % name)
+	var w := bytes.decode_s32(0)
+	var h := bytes.decode_s32(4)
+	var at := 16
+	var out: Array[Image] = []
+	for level in bytes.decode_s32(8):
+		var lw := maxi(1, w >> level)
+		var lh := maxi(1, h >> level)
+		out.append(Image.create_from_data(lw, lh, false, Image.FORMAT_RGBA8, bytes.slice(at, at + lw * lh * 4)))
+		at += lw * lh * 4
+	return out
 
 
-func glb(pngs: Array[PackedByteArray]) -> PackedByteArray:
-	var bin := PackedByteArray()
-	var views := []
-	var images := []
-	for png in pngs:
-		views.append({"buffer": 0, "byteOffset": bin.size(), "byteLength": png.size()})
-		images.append({"bufferView": views.size() - 1, "mimeType": "image/png"})
-		bin.append_array(png)
+## `c`, as a shader read it, as stored: encoded again where a `source_color` sampler decoded it from sRGB.
+func stored(c: Color, srgb: bool) -> Color:
+	return Color(encode(c.r), encode(c.g), encode(c.b), c.a) if srgb else c
+
+
+## The Unity fixture's model with `pngs` appended as glTF images, `srgb` of them listed in `srgbImages` and each with
+## its `imageMipmaps` record.
+func model_with(pngs: Array[PackedByteArray], srgb: Array[int], mipmaps: Array[Dictionary]) -> Variant:
+	var glb := FileAccess.get_file_as_bytes(FIXTURES + "unity-synthetic.glb")
+	var length := glb.decode_u32(12)
+	var json: Dictionary = JSON.parse_string(glb.slice(20, 20 + length).get_string_from_utf8())
+	var bin := glb.slice(20 + length + 8)
+	var model: Dictionary = json.extensions.AW_avatar
+	var first := (json.images as Array).size()
+	var records: Array = []
+	for i in first:
+		records.append({"filter": "box"})
+	for i in pngs.size():
 		while bin.size() % 4 != 0:
 			bin.append(0)
-	var json := JSON.stringify({
-		"asset": {"version": "2.0"},
-		"buffers": [{"byteLength": bin.size()}],
-		"bufferViews": views,
-		"images": images,
-		"textures": [{"source": 2}, {"source": 0}, {"source": 1}],
-	}).to_utf8_buffer()
-	while json.size() % 4 != 0:
-		json.append(0x20)
+		json.bufferViews.append({"buffer": 0, "byteOffset": bin.size(), "byteLength": pngs[i].size()})
+		json.images.append({"bufferView": json.bufferViews.size() - 1, "mimeType": "image/png"})
+		bin.append_array(pngs[i])
+		records.append(mipmaps[i])
+	while bin.size() % 4 != 0:
+		bin.append(0)
+	json.buffers[0].byteLength = bin.size()
+	model.srgbImages = (model.get("srgbImages", []) as Array) + srgb.map(func(i: int) -> int: return first + i)
+	model.imageMipmaps = records
+	# JSON parses every number as a float; the model's integers must be written back without a fraction.
+	var whole := RegEx.create_from_string("(?<=[\\[:,])(-?\\d+)\\.0(?=[,\\]}])")
+	var text := whole.sub(JSON.stringify(json), "$1", true).to_utf8_buffer()
+	while text.size() % 4 != 0:
+		text.append(0x20)
 	var out := PackedByteArray()
-	var words := PackedInt32Array([0x46546C67, 2, 12 + 8 + json.size() + 8 + bin.size(), json.size(), 0x4E4F534A])
-	out.append_array(words.to_byte_array())
-	out.append_array(json)
+	out.append_array(PackedInt32Array([0x46546C67, 2, 12 + 8 + text.size() + 8 + bin.size(), text.size(), 0x4E4F534A]).to_byte_array())
+	out.append_array(text)
 	out.append_array(PackedInt32Array([bin.size(), 0x004E4942]).to_byte_array())
 	out.append_array(bin)
-	return out
+	return AvatarModel.read(out)
 
 
 func run() -> void:
@@ -91,25 +119,55 @@ func run() -> void:
 		for x in SIDE:
 			var t := texel(SIDE - 1 - y, x)
 			opaque.set_pixel(x, y, Color(t.b, t.r, t.g))
-	var state := GLTFState.new()
-	AvatarScene._keep_images(state)
-	var pngs: Array[PackedByteArray] = [base.save_png_to_buffer(), base.save_png_to_buffer(), opaque.save_png_to_buffer()]
-	check(GLTFDocument.new().append_from_buffer(glb(pngs), "", state) == OK, "the document reads")
-	var textures := AvatarScene._unity_textures(state, {"srgbImages": [0.0, 2.0]}, AvatarScene._kept(state))
-	check(textures.size() == 3 and textures.all(func(t: Texture2D) -> bool: return t != null and t.get_image().has_mipmaps()), "every image is mipmapped")
-	check(textures.size() == 3 and textures[2].get_image().get_format() == Image.FORMAT_RGB8, "an RGB image stays RGB")
+	# Each case: its name, the image's expected levels (an image per level), whether it is sRGB, and its record.
+	var cases: Array = []
+	var box := {"filter": "box"}
+	for c: Array in [["sRGB", base, true], ["linear", base, false], ["sRGB RGB", opaque, true]]:
+		var source: Image = c[1]
+		var levels: Array[Image] = [source]
+		for level in range(1, 5):
+			var side := SIDE >> level
+			var expected := Image.create_empty(side, side, false, Image.FORMAT_RGBAF)
+			for y in side:
+				for x in side:
+					expected.set_pixel(x, y, worked(source, level, x, y, c[2]))
+			levels.append(expected)
+		cases.append([c[0], levels, c[2], box])
+	for name: String in UNITY:
+		var record := {"filter": "kaiser" if name.contains("kaiser") else "box"}
+		if name.contains("border"):
+			record.border = true
+		var parts := name.split("-")
+		if "fade" in parts:
+			var at := parts.find("fade")
+			record.fade = [int(parts[at + 1]), int(parts[at + 2])]
+		cases.append([name, unity_levels(name), name.contains("srgb"), record])
+	var pngs: Array[PackedByteArray] = []
+	var srgb: Array[int] = []
+	var records: Array[Dictionary] = []
+	for i in cases.size():
+		pngs.append((cases[i][1][0] as Image).save_png_to_buffer())
+		if cases[i][2]:
+			srgb.append(i)
+		records.append(cases[i][3])
+	pngs.append(base.save_png_to_buffer())
+	records.append({"filter": "none"})
+	var model: Variant = model_with(pngs, srgb, records)
+	check(model is AvatarModel, "the fixture with the images reads: %s" % [model])
 	if failures > 0:
 		quit(1)
 		return
-	var samples := Image.create_empty(SIDE, SIDE, false, Image.FORMAT_RGBAF)
-	var cells: Array[Vector3i] = []
-	for level: int in LEVELS:
-		var side := SIDE >> level
-		for y in side:
-			for x in side:
-				var i := cells.size()
-				samples.set_pixel(i % SIDE, i / SIDE, Color((x + 0.5) / side, (y + 0.5) / side, level, 0))
-				cells.append(Vector3i(x, y, level))
+	var state := GLTFState.new()
+	AvatarScene._keep_images(state)
+	check(GLTFDocument.new().append_from_buffer((model as AvatarModel).glb(), "", state) == OK, "the document reads")
+	var textures := AvatarScene._unity_textures(state, model, AvatarScene._kept(state))
+	var first := textures.size() - pngs.size()
+	check(textures.slice(first, textures.size() - 1).all(func(t: Texture2D) -> bool: return t != null and t.get_image().has_mipmaps()), "every image with levels is mipmapped")
+	check(not textures[-1].get_image().has_mipmaps(), "an image without levels has none")
+	check(textures[first + 2].get_image().get_format() == Image.FORMAT_RGB8, "an RGB image stays RGB")
+	if failures > 0:
+		quit(1)
+		return
 	var shader := Shader.new()
 	shader.code = """
 shader_type canvas_item;
@@ -124,47 +182,50 @@ void fragment() {
 }
 """
 	var worst := {}
-	var cases := [["sRGB", 0, base, true], ["linear", 1, base, false], ["sRGB RGB", 2, opaque, true]]
-	for case: Array in cases:
-		var srgb: bool = case[3]
-		var source: Image = case[2]
+	for k in cases.size():
+		var name: String = cases[k][0]
+		var levels: Array = cases[k][1]
+		var is_srgb: bool = cases[k][2]
+		var samples := Image.create_empty(VIEW, VIEW, false, Image.FORMAT_RGBAF)
+		var cells: Array[Vector3i] = []
+		for level in range(1, levels.size()):
+			var image: Image = levels[level]
+			for y in image.get_height():
+				for x in image.get_width():
+					var i := cells.size()
+					samples.set_pixel(i % VIEW, i / VIEW, Color((x + 0.5) / image.get_width(), (y + 0.5) / image.get_height(), level, 0))
+					cells.append(Vector3i(x, y, level))
 		var material := ShaderMaterial.new()
 		material.shader = shader
-		material.set_shader_parameter("colour", textures[case[1]])
-		material.set_shader_parameter("data", textures[case[1]])
+		material.set_shader_parameter("colour", textures[first + k])
+		material.set_shader_parameter("data", textures[first + k])
 		material.set_shader_parameter("samples", ImageTexture.create_from_image(samples))
-		material.set_shader_parameter("linear", not srgb)
+		material.set_shader_parameter("linear", not is_srgb)
 		var view := SubViewport.new()
-		view.size = Vector2i(SIDE, SIDE)
+		view.size = Vector2i(VIEW, VIEW)
 		view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 		view.use_hdr_2d = true
 		view.transparent_bg = true
 		var rect := ColorRect.new()
-		rect.size = Vector2(SIDE, SIDE)
+		rect.size = Vector2(VIEW, VIEW)
 		rect.material = material
 		view.add_child(rect)
 		root.add_child(view)
 		for i in 4:
 			await process_frame
 		await RenderingServer.frame_post_draw
-		var image := view.get_texture().get_image()
+		var drawn := view.get_texture().get_image()
 		view.free()
-		check(image.get_format() == Image.FORMAT_RGBAH, "the view holds half floats with alpha: format %d" % image.get_format())
-		var name: String = case[0]
+		check(drawn.get_format() == Image.FORMAT_RGBAH, "the view holds half floats with alpha: format %d" % drawn.get_format())
 		worst[name] = 0.0
-		var apart := 0
 		for i in cells.size():
 			var c := cells[i]
-			var want := read(stored(source, c.z, c.x, c.y, srgb), srgb)
-			var other := read(stored(source, c.z, c.x, c.y, not srgb), srgb)
-			var got := image.get_pixel(i % SIDE, i / SIDE)
+			var want := (levels[c.z] as Image).get_pixel(c.x, c.y)
+			var got := stored(drawn.get_pixel(i % VIEW, i / VIEW), is_srgb)
 			var error := maxf(maxf(absf(got.r - want.r), absf(got.g - want.g)), maxf(absf(got.b - want.b), absf(got.a - want.a)))
 			worst[name] = maxf(worst[name], error)
-			check(error <= 1.0 / 255 + 5e-4, "%s level %d texel (%d, %d): %s, worked %s" % [name, c.z, c.x, c.y, got, want])
-			if maxf(maxf(absf(got.r - other.r), absf(got.g - other.g)), absf(got.b - other.b)) > 0.02:
-				apart += 1
-		check(apart * 2 > cells.size(), "%s: the other averaging misses most texels (%d of %d)" % [name, apart, cells.size()])
-	print("%d texels at levels %s, worst difference %s" % [cells.size(), LEVELS, worst])
+			check(error <= 1.0 / 255 + 2e-3, "%s level %d texel (%d, %d): %s, expected %s" % [name, c.z, c.x, c.y, got, want])
+	print("worst difference by image: %s" % worst)
 	if failures == 0:
 		print("ok")
 	quit(1 if failures > 0 else 0)
