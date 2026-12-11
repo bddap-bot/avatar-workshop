@@ -1714,7 +1714,7 @@ namespace AvatarWorkshop.Reference
             var name = $"render/{renderCount++:0000}.png";
             File.WriteAllBytes(Path.Combine(output, name), tex.EncodeToPNG());
             UnityEngine.Object.DestroyImmediate(tex);
-            rendersOut.Write($"{name}\t{frame}\t{stepIndex}\t{s.Control ?? "-"}\t{s.Label}\n");
+            rendersOut.Write($"{name}\t{frame}\t{stepIndex}\t{s.Control ?? "-"}\t{Clean(s.Label)}\t{ShaderTime.Read().ToString("R", inv)}\n");
             for (int k = 1; k <= terms; k++) Term(k, Path.ChangeExtension(name, $"term{k}.exr"));
         }
 

@@ -454,8 +454,9 @@ turned meshes' 16- and 32-bit, unindexed and level-of-detail indices, blend shap
 `tests/render.sh replay_lighting.gd` lights a scene as the replay (below) lights a recording from its `lighting` record,
 refuses an ambient probe that varies with direction, and looks along six directions at the sky built from an
 environment map laid out as the harness writes it.
-`tests/render.sh replay_clock.gd` draws a hue shift turning with time through the replay's frame drawing at two frames,
-and requires each to match the hue it has turned to by its frame's time.
+`tests/render.sh replay_clock.gd` draws a hue shift turning with time through the replay's render drawing at the shader
+times a synthetic `renders.tsv` records for two frames, apart from each frame over the rate, requires each to match the
+hue it has turned to by its recorded time, and requires a `renders.tsv` without the time to be refused.
 No asset downloads are needed.
 
 ## Reference harness
@@ -528,7 +529,7 @@ each muscle sample with the core's sampling of the same clip alone.
 | `moved.tsv` | the poses the SDK's dynamics left on what its constraints and contacts read from PhysBones: each transform at or under a PhysBone bone that is a constraint's source, world-up object or target's parent, or a contact sender or receiver, taken at `constrained.tsv`'s stage as a `root` row in `poses.tsv`'s layout, each written when it changes. A recording fails if one is gone, or a frame has no constrained poses |
 | `clocks.tsv` | each layer's current state's normalized time as its animator holds it, every frame from the one the graph is created on, one column per `<playable>:<layer>`, with `>` and the next state's during a transition; a recording fails if a layer holds no state time on a frame, and the replay fails if a frame has no row |
 | `grabs.tsv` | empty but for the fixture, which after the built-in steps has its tail, antenna and left ear grabbed through the SDK's own grab call (a ray at the bone, as its editor grab helper casts), the held point moved and let go, the tail once posed; each row is `frame, event, bone, x,y,z`, the event `grab` (at the point the SDK grabbed), `miss`, `hold` (the held point that frame), `release` or `pose` |
-| `render/`, `renders.tsv`, `camera.json` | a render at the end of every swept step from a fixed camera and light, multisampled as the project's active quality level samples (`camera.json`'s `msaa`), lit by one white directional light and a flat ambient light of 0.35, whose effect `camera.json`'s `lighting` records as Unity hands it to a shader drawn at the avatar's centre (`reference/Editor/Lighting.cs`): the light's colour (`light_color`, linear), the ambient probe's coefficients (`ambient_sh`, `unity_SHAr` to `unity_SHC`) and the reflection cubemap, decoded, as the equirectangular `environment.exr` (linear light; top row up, centre column +Z, longitude turning toward +X), and of each control's `base` step, which comes before the control's first swept step and holds what its sweep holds with the swept parameters at rest |
+| `render/`, `renders.tsv`, `camera.json` | a render at the end of every swept step (`renders.tsv`: its image, frame, step, control, label and the shader time, `_Time.y`, Unity drew it at, read back from a shader drawn in that frame by `reference/Editor/ShaderTime.cs`) from a fixed camera and light, multisampled as the project's active quality level samples (`camera.json`'s `msaa`), lit by one white directional light and a flat ambient light of 0.35, whose effect `camera.json`'s `lighting` records as Unity hands it to a shader drawn at the avatar's centre (`reference/Editor/Lighting.cs`): the light's colour (`light_color`, linear), the ambient probe's coefficients (`ambient_sh`, `unity_SHAr` to `unity_SHC`) and the reflection cubemap, decoded, as the equirectangular `environment.exr` (linear light; top row up, centre column +Z, longitude turning toward +X), and of each control's `base` step, which comes before the control's first swept step and holds what its sweep holds with the swept parameters at rest |
 | `menu.tsv` | every menu control: indexed path, name path (control names joined by `/`), type, parameter |
 | `time.tsv` | the time of the emulator's playable graph after each frame's evaluation, every frame from the one the graph is created on, so the first evaluation's delta shows; a recording fails if the graph is gone on a frame |
 | `avatar.glb`, `census.json`, `export.txt` | the exporter's model and census of the build this recording runs, written as the last step of its build preprocess, with the build tools' generated names and ids (and, as the emulator skips the SDK's material locking, unlocked shaders); `cargo run --release --example census -- avatar.glb census.json` in `avatar-core/` checks one; `export.txt` lists what the model does not represent |
@@ -941,9 +942,9 @@ authored, and the image turned upright; a node drawing geometry other than meshe
 blended layers, as `vrm-reference/mtoon/godot.gd` does. A render waits until Godot has compiled every pipeline it draws: on an engine that counts the draws
 it skipped until there are none, on another until the image has held still for two seconds. The engine's clock is
 held at 0, so the image holds still, and a material that changes with time (a hue shift's speed, a decal's spin, MToon's
-UV animation) draws each render as at its frame over `meta.json`'s `rate`, reading the time `RenderState.set_clock` gives
-in place of `TIME` when built after its first call (a later first call reports an error). The recording holds no shader
-time: the harness steps its clock by 1/rate a frame and counts frames from its first. It needs the extension
+UV animation) draws each render at the shader time `renders.tsv` records for it, reading the time `RenderState.set_clock`
+gives in place of `TIME` when built after its first call (a later first call reports an error); a recording without
+that time is refused. It needs the extension
 built (`avatar-godot/install.sh`), Godot 4.6 (`GODOT`, default `godot4`) and Vulkan; a software driver
 (`VK_ICD_FILENAMES` naming lavapipe) draws the same images on any host. Without a `DISPLAY` it starts a private Xvfb.
 Then `reference/compare.py RECORDING OUT` scores it. The renderer writes no `tips.tsv` or `menu.tsv`, so its tip and menu

@@ -47,23 +47,16 @@ func _run(args: Array) -> void:
 	if not spec is Dictionary:
 		_fail("the recording has no camera.json")
 		return
-	var renders := {}
-	for line in FileAccess.get_file_as_string(recording.path_join("renders.tsv")).split("\n", false):
-		var r := line.split("\t")
-		renders[int(r[1])] = r[0]
-	if renders.is_empty():
-		_fail("the recording's renders.tsv names no render")
+	var renders: Variant = read_renders(recording)
+	if renders is String:
+		_fail(renders)
 		return
 	var model: Variant = AvatarModel.read(FileAccess.get_file_as_bytes(recording.path_join("avatar.glb")))
 	if model is String:
 		_fail("refused: %s" % model)
 		return
-	var meta: Variant = JSON.parse_string(FileAccess.get_file_as_string(recording.path_join("meta.json")))
-	if not (meta is Dictionary and meta.get("rate") is float and meta.rate > 0):
-		_fail("the recording's meta.json records no frame rate")
-		return
-	var rate: float = meta.rate
-	clock(0, rate)
+	# A material reads the clock only when built after its first setting.
+	RenderState.set_clock(0.0)
 	var packed := AvatarScene.pack(model)
 	if packed.has("error"):
 		_fail(packed.error)
@@ -123,9 +116,9 @@ func _run(args: Array) -> void:
 		if not renders.has(f):
 			continue
 		ev.apply()
-		var image: Image = await draw(self, f, rate)
+		var image: Image = await draw(self, renders[f])
 		image.convert(Image.FORMAT_RGB8)
-		image.save_png(out.path_join(renders[f]))
+		image.save_png(out.path_join(renders[f].name))
 		drawn += 1
 	if drawn != renders.size():
 		_fail("drew %d of the %d renders renders.tsv names" % [drawn, renders.size()])
@@ -135,15 +128,24 @@ func _run(args: Array) -> void:
 	quit()
 
 
-## Draws the materials built after the first call as at `frame` of a recording made at `rate` frames a second. The
-## recording holds no shader time; the harness steps its clock 1/rate a frame and counts frames from its first.
-static func clock(frame: int, rate: float) -> void:
-	RenderState.set_clock(frame / rate)
+## Each render `renders.tsv` names, by frame: its image's name and the shader time the harness drew it at. A string
+## names what is missing.
+static func read_renders(recording: String) -> Variant:
+	var renders := {}
+	for line in FileAccess.get_file_as_string(recording.path_join("renders.tsv")).split("\n", false):
+		var r := line.split("\t")
+		if r.size() != 6 or not r[5].is_valid_float():
+			return "the recording's renders.tsv records no shader time for %s: record it again" % r[0]
+		renders[int(r[1])] = {"name": r[0], "time": float(r[5])}
+	if renders.is_empty():
+		return "the recording's renders.tsv names no render"
+	return renders
 
 
-## The root viewport's image of `frame` once every surface it draws has compiled.
-static func draw(tree: SceneTree, frame: int, rate: float) -> Image:
-	clock(frame, rate)
+## The root viewport's image of `render`, one of `read_renders`', drawn with the materials built after the clock's first
+## setting at its shader time, once every surface it draws has compiled.
+static func draw(tree: SceneTree, render: Dictionary) -> Image:
+	RenderState.set_clock(render.time)
 	await Draw.settled(tree)
 	return Draw.upright(tree)
 
