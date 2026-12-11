@@ -27,7 +27,8 @@ static func slot(index: int, two_sided: bool, tex: Texture2D = null, st := Vecto
 
 
 ## Godot compiles a surface's pipeline on its first draw and leaves the surface out until it is ready: an engine that
-## counts the draws it skipped is waited on until there are none, another until the image holds still for STILL_MS.
+## counts the draws it skipped is waited on until there are none, another until the image holds still for STILL_MS,
+## which a shader turning with TIME never does unless the engine's clock stands still.
 static func settled(tree: SceneTree) -> void:
 	for _i in 3:
 		await tree.process_frame

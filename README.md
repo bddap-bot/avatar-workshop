@@ -927,7 +927,8 @@ one-view XR interface whose projection negates its rows, so the view and every l
 camera's while screen positions turn with the rows, with every triangle's corners reversed so it faces and culls as
 authored, and the image turned upright; a node drawing geometry other than meshes and multimeshes is refused. It sets `avatar_workshop/rendering/square_root_scene_buffer` from a probe of how its engine mixes
 blended layers, as `vrm-reference/mtoon/godot.gd` does. A render waits until Godot has compiled every pipeline it draws: on an engine that counts the draws
-it skipped until there are none, on another until the image has held still for two seconds. It needs the extension
+it skipped until there are none, on another until the image has held still for two seconds; the engine's clock
+is held at 0, so a shader that turns with `TIME` draws every render as at time 0 and holds still. It needs the extension
 built (`avatar-godot/install.sh`), Godot 4.6 (`GODOT`, default `godot4`) and Vulkan; a software driver
 (`VK_ICD_FILENAMES` naming lavapipe) draws the same images on any host. Without a `DISPLAY` it starts a private Xvfb.
 Then `reference/compare.py RECORDING OUT` scores it. The renderer writes no `tips.tsv` or `menu.tsv`, so its tip and menu
