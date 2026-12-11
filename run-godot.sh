@@ -32,7 +32,7 @@ godot=$!
 failed=
 while IFS= read -r line; do
   printf '%s\n' "$line" >&2
-  if [ -z "$failed" ] && [[ $line == "SCRIPT ERROR:"* ]]; then
+  if [ -z "$failed" ] && [[ $line == *"SCRIPT ERROR:"* ]]; then
     failed=1
     kill "$godot" 2>/dev/null || true
   fi
