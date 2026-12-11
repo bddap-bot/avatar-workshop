@@ -12,6 +12,7 @@ const Draw = preload("res://replay/draw.gd")
 
 
 func _init() -> void:
+	Engine.time_scale = 0.0
 	_run.call_deferred(Array(OS.get_cmdline_user_args()))
 
 

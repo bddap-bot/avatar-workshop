@@ -27,6 +27,7 @@ func check(ok: bool, label: String) -> void:
 
 
 func _initialize() -> void:
+	Engine.time_scale = 0.0
 	run.call_deferred()
 
 

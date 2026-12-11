@@ -27,8 +27,6 @@ const MSAA := {1: Viewport.MSAA_DISABLED, 2: Viewport.MSAA_2X, 4: Viewport.MSAA_
 
 
 func _init() -> void:
-	# A shader turning with TIME changes every frame, so its image would never hold still for Draw.settled and would
-	# show how fast the host draws; held at 0 from the first frame, each render depends on the recording alone.
 	Engine.time_scale = 0.0
 	_run.call_deferred(Array(OS.get_cmdline_user_args()))
 
