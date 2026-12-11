@@ -454,6 +454,8 @@ turned meshes' 16- and 32-bit, unindexed and level-of-detail indices, blend shap
 `tests/render.sh replay_lighting.gd` lights a scene as the replay (below) lights a recording from its `lighting` record,
 refuses an ambient probe that varies with direction, and looks along six directions at the sky built from an
 environment map laid out as the harness writes it.
+`tests/render.sh replay_clock.gd` draws a hue shift turning with time through the replay's frame drawing at two frames,
+and requires each to match the hue it has turned to by its frame's time.
 No asset downloads are needed.
 
 ## Reference harness
@@ -938,7 +940,10 @@ camera's while screen positions turn with the rows, with every triangle's corner
 authored, and the image turned upright; a node drawing geometry other than meshes and multimeshes is refused. It sets `avatar_workshop/rendering/square_root_scene_buffer` from a probe of how its engine mixes
 blended layers, as `vrm-reference/mtoon/godot.gd` does. A render waits until Godot has compiled every pipeline it draws: on an engine that counts the draws
 it skipped until there are none, on another until the image has held still for two seconds. The engine's clock is
-held at 0, so a shader that turns with `TIME` draws every render as at time 0, where the harness's clock runs with its frames. It needs the extension
+held at 0, so the image holds still, and a material that changes with time (a hue shift's speed, a decal's spin, MToon's
+UV animation) draws each render as at its frame over `meta.json`'s `rate`, reading the time `RenderState.set_clock` gives
+in place of `TIME` when built after its first call (a later first call reports an error). The recording holds no shader
+time: the harness steps its clock by 1/rate a frame and counts frames from its first. It needs the extension
 built (`avatar-godot/install.sh`), Godot 4.6 (`GODOT`, default `godot4`) and Vulkan; a software driver
 (`VK_ICD_FILENAMES` naming lavapipe) draws the same images on any host. Without a `DISPLAY` it starts a private Xvfb.
 Then `reference/compare.py RECORDING OUT` scores it. The renderer writes no `tips.tsv` or `menu.tsv`, so its tip and menu

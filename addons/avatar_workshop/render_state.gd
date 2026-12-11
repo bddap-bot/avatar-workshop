@@ -11,9 +11,13 @@ const UNITY_SPACE := "res://addons/avatar_workshop/unity_space.gdshaderinc"
 const SQUARE_ROOT_SCENE_BUFFER := "avatar_workshop/rendering/square_root_scene_buffer"
 ## The global uniform Poiyomi's flat light reads the scene's ambient light from (`set_ambient`).
 const AMBIENT_UNIFORM := &"avatar_ambient"
+## The global uniform materials built after the first `set_clock` read in place of `TIME`.
+const CLOCK_UNIFORM := &"avatar_clock"
 static var _shaders := {}
 static var _lock := Mutex.new()
 static var _ambient_declared := false
+static var _clock_set := false
+static var _built_on_time := false
 
 const _FACTORS := ["zero", "one", "dstColor", "srcColor", "oneMinusDstColor", "srcAlpha", "oneMinusSrcColor", "dstAlpha", "oneMinusDstAlpha", "srcAlphaSaturate", "oneMinusSrcAlpha"]
 
@@ -311,8 +315,10 @@ static func _numbers(v: Variant, n: int) -> bool:
 ## waits for it: Godot 4.6 finishes an include that itself includes another only on a later main-thread frame, so no
 ## include here includes another and a shader names every one it needs.
 static func shader_material(includes: Array[String], modes: Array, defines: Array, params: Dictionary) -> ShaderMaterial:
-	var code := "shader_type spatial;\nrender_mode %s;\n%s%s" % [", ".join(modes), "".join(defines.map(func(d: String) -> String: return "#define %s\n" % d)), "".join(includes.map(func(i: String) -> String: return "#include \"%s\"\n" % i))]
 	_lock.lock()
+	var clock := "global uniform float %s;\n#define CLOCK %s\n" % [CLOCK_UNIFORM, CLOCK_UNIFORM] if _clock_set else "#define CLOCK TIME\n"
+	_built_on_time = _built_on_time or not _clock_set
+	var code := "shader_type spatial;\nrender_mode %s;\n%s%s%s" % [", ".join(modes), clock, "".join(defines.map(func(d: String) -> String: return "#define %s\n" % d)), "".join(includes.map(func(i: String) -> String: return "#include \"%s\"\n" % i))]
 	if not _shaders.has(code):
 		var s := Shader.new()
 		s.code = code
@@ -337,6 +343,19 @@ static func set_ambient(env: Environment) -> void:
 	else:
 		push_error("RenderState.set_ambient: only an ambient light of a colour is taken under Poiyomi's cap")
 	RenderingServer.global_shader_parameter_set(AMBIENT_UNIFORM, Vector3(c.r, c.g, c.b))
+
+
+## Draws the materials built after the first call as at `seconds`, in place of the engine's `TIME`, until called
+## again: a host that draws a recorded frame gives it the time it was recorded at.
+static func set_clock(seconds: float) -> void:
+	_lock.lock()
+	if not _clock_set:
+		if _built_on_time:
+			push_error("RenderState.set_clock: the materials built before its first call keep the engine's TIME")
+		RenderingServer.global_shader_parameter_add(CLOCK_UNIFORM, RenderingServer.GLOBAL_VAR_TYPE_FLOAT, 0.0)
+		_clock_set = true
+	_lock.unlock()
+	RenderingServer.global_shader_parameter_set(CLOCK_UNIFORM, seconds)
 
 
 ## Declares `AMBIENT_UNIFORM`, which a shader reading it needs before it compiles. Godot lists global uniforms only in

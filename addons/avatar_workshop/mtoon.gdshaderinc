@@ -78,7 +78,7 @@ void vertex() {
 void fragment() {
 	vec2 st = vec2(UV.x, 1.0 - UV.y) * uv_transform.xy + uv_transform.zw;
 #ifdef UV_ANIMATION
-	float time = TIME * texture(uv_animation_mask, vec2(st.x, 1.0 - st.y)).MASK_CHANNEL;
+	float time = CLOCK * texture(uv_animation_mask, vec2(st.x, 1.0 - st.y)).MASK_CHANNEL;
 	st += uv_animation_speed.xy * time;
 	float turn = 6.28318530718 * fract(uv_animation_speed.z * time);
 	st = mat2(vec2(cos(turn), sin(turn)), vec2(-sin(turn), cos(turn))) * (st - 0.5) + 0.5;

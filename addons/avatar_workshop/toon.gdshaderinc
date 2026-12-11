@@ -343,7 +343,7 @@ void decal(int i, vec4 colour, vec2 uv, vec4 masks, vec2 mesh_uv, bool front, in
 
 // One decal slot, its texture sampled with its UVs' gradients, a tiny one across a UV seam as Poiyomi's does.
 #define DECAL(I, TEX) { \
-	vec2 duv = decal_space(I, decal_uvs[clamp(decal_uv[I], 0, 1)], TIME); \
+	vec2 duv = decal_space(I, decal_uvs[clamp(decal_uv[I], 0, 1)], CLOCK); \
 	vec2 tuv = duv * decal_st[I].xy + decal_st[I].zw; \
 	tuv.y = 1.0 - tuv.y; \
 	bool seam = any(greaterThan(fwidth(duv), vec2(0.5))); \
@@ -460,7 +460,7 @@ void fragment() {
 	vec4 adjust = texture(adjust_mask, unity_space(UV, adjust_mask_st));
 #ifdef HUE_SHIFT
 	// Unity's _Time.x is seconds over 20.
-	float turn = hue_shift + hue_shift_speed * TIME / 20.0;
+	float turn = hue_shift + hue_shift_speed * CLOCK / 20.0;
 #ifdef HUE_OFFSET
 	base.rgb = hue_shifted(base.rgb, fract(turn - (1.0 - adjust.r)));
 #else

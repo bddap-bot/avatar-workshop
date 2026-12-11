@@ -58,6 +58,12 @@ func _run(args: Array) -> void:
 	if model is String:
 		_fail("refused: %s" % model)
 		return
+	var meta: Variant = JSON.parse_string(FileAccess.get_file_as_string(recording.path_join("meta.json")))
+	if not (meta is Dictionary and meta.get("rate") is float and meta.rate > 0):
+		_fail("the recording's meta.json records no frame rate")
+		return
+	var rate: float = meta.rate
+	clock(0, rate)
 	var packed := AvatarScene.pack(model)
 	if packed.has("error"):
 		_fail(packed.error)
@@ -117,8 +123,7 @@ func _run(args: Array) -> void:
 		if not renders.has(f):
 			continue
 		ev.apply()
-		await Draw.settled(self)
-		var image := Draw.upright(self)
+		var image: Image = await draw(self, f, rate)
 		image.convert(Image.FORMAT_RGB8)
 		image.save_png(out.path_join(renders[f]))
 		drawn += 1
@@ -128,6 +133,19 @@ func _run(args: Array) -> void:
 	print("drew %d renders" % drawn)
 	Draw.rows_down(self)
 	quit()
+
+
+## Draws the materials built after the first call as at `frame` of a recording made at `rate` frames a second. The
+## recording holds no shader time; the harness steps its clock 1/rate a frame and counts frames from its first.
+static func clock(frame: int, rate: float) -> void:
+	RenderState.set_clock(frame / rate)
+
+
+## The root viewport's image of `frame` once every surface it draws has compiled.
+static func draw(tree: SceneTree, frame: int, rate: float) -> Image:
+	clock(frame, rate)
+	await Draw.settled(tree)
+	return Draw.upright(tree)
 
 
 ## The harness's camera and light, placed once from the avatar root's pose on the first frame, as Unity's stay, the
