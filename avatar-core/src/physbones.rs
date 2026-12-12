@@ -675,6 +675,10 @@ impl PhysBones {
         }
         while self.stepped < t1 - 1e-9 {
             let time = self.stepped + STEP as f64;
+            if self.chains.is_empty() {
+                self.stepped = time;
+                continue;
+            }
             let s = if t1 > t0 { 1.0 + ((time - t1) / (t1 - t0).max(STEP as f64 / 2.0)) as f32 } else { 1.0 };
             let mut input = blend(&last, &frame, s);
             self.before.clone_from(&self.after);

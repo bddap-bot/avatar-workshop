@@ -230,15 +230,7 @@ impl Human {
         let hips = self.hips;
         let above = parent[hips].map_or(Transform::IDENTITY, |p| root_space(parent, locals, p));
         let at_hips = Transform { scale: above.scale * locals[hips].scale, ..Transform::IDENTITY };
-        let from_hips = |n: usize| -> Vec3 {
-            let mut chain = vec![];
-            let mut x = n;
-            while x != hips {
-                chain.push(x);
-                x = parent[x].expect("a humanoid bone under the hips");
-            }
-            unity_point(chain.iter().rev().fold(at_hips, |t, &c| t.mul(&locals[c])).translation)
-        };
+        let from_hips = |n: usize| -> Vec3 { unity_point(hips_space(parent, locals, hips, &at_hips, n).translation) };
         let p = self.frame.map(from_hips);
         let up = ((p[2] + p[3]) - (p[0] + p[1])).normalize();
         let right = (p[1] - p[0]) + (p[3] - p[2]);
@@ -252,6 +244,14 @@ impl Human {
         locals[hips].translation = local.translation;
         locals[hips].rotation = local.rotation;
     }
+}
+
+/// A node's pose in the hips' space, the hips at `at_hips`.
+fn hips_space(parent: &[Option<usize>], locals: &[Transform], hips: usize, at_hips: &Transform, n: usize) -> Transform {
+    if n == hips {
+        return *at_hips;
+    }
+    hips_space(parent, locals, hips, at_hips, parent[n].expect("a humanoid bone under the hips")).mul(&locals[n])
 }
 
 /// A node's pose in the root node's space without the root's own transform.

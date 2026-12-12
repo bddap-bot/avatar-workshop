@@ -8,7 +8,7 @@ pub mod human;
 pub mod motion;
 mod random;
 
-use hash::{HashMap, HashSet};
+use hash::{Digest, HashMap, HashSet};
 use std::rc::Rc;
 
 /// A motion's value for each target it writes, and whether only an animated transform's undriven components put it
@@ -93,6 +93,37 @@ pub const BUILT_INS: &[(&str, Kind, f32)] = &[
     ("AvatarVersion", Kind::Int, 3.0),
 ];
 
+const BUILT_IN_COUNT: usize = BUILT_INS.len();
+
+/// Where a built-in stands in [`BUILT_INS`].
+const fn built_in(name: &str) -> usize {
+    let mut i = 0;
+    loop {
+        let (a, b) = (BUILT_INS[i].0.as_bytes(), name.as_bytes());
+        let mut same = a.len() == b.len();
+        let mut k = 0;
+        while same && k < a.len() {
+            same = a[k] == b[k];
+            k += 1;
+        }
+        if same {
+            return i;
+        }
+        i += 1;
+    }
+}
+
+const VISEME: usize = built_in("Viseme");
+const GESTURES: [(usize, usize); 2] = [(built_in("GestureLeft"), built_in("GestureLeftWeight")), (built_in("GestureRight"), built_in("GestureRightWeight"))];
+const VELOCITY: [usize; 3] = [built_in("VelocityX"), built_in("VelocityY"), built_in("VelocityZ")];
+const VELOCITY_MAGNITUDE: usize = built_in("VelocityMagnitude");
+const SEATED: usize = built_in("Seated");
+const TRACKING_TYPE: usize = built_in("TrackingType");
+const IS_LOCAL: usize = built_in("IsLocal");
+const IS_ON_FRIENDS_LIST: usize = built_in("IsOnFriendsList");
+const AVATAR_VERSION: usize = built_in("AvatarVersion");
+const EYE_HEIGHT: [usize; 2] = [built_in("EyeHeightAsMeters"), built_in("EyeHeightAsPercent")];
+
 /// The playable layers in the order VRChat stacks them.
 pub const PLAYABLE_ORDER: [PlayableLayerType; 8] = [
     PlayableLayerType::Base,
@@ -120,10 +151,10 @@ pub struct Parameter {
 enum Settled {
     Off,
     /// How many steps to blend before comparing signatures again: a frame that changed what it read rarely settles on
-    /// the next, and the comparison costs as much as a light blend.
+    /// the next, and the comparison reads all a blend reads.
     Cold(u8),
     /// The signature of a blend that left everything it reads as it found it, and what it gave.
-    Warm(Vec<u32>, Vec<f32>),
+    Warm(Digest, Vec<f32>),
 }
 
 /// Steps a blend that did not settle waits before trying again.
@@ -159,6 +190,10 @@ struct Playable {
     said: Vec<Said>,
     kind: PlayableLayerType,
     rt: ControllerRt,
+    /// Per built-in, the controller parameter it sets.
+    built_ins: [Option<usize>; BUILT_IN_COUNT],
+    /// Per avatar parameter, the controller parameter of its name.
+    parameters: Vec<Option<usize>>,
     weight: f32,
     blend: Option<Blend>,
     layer_blends: HashMap<usize, Blend>,
@@ -229,12 +264,23 @@ struct Mask {
 }
 
 impl Accum {
-    fn at_defaults(cov: &[f32], defaults: &[f32]) -> Accum {
+    /// Every target at its default, as far as `cov` covers it, and nothing written.
+    fn reset(&mut self, cov: &[f32], defaults: &[f32]) {
         let n = cov.len();
-        Accum { sum: cov.iter().zip(defaults).map(|(c, d)| c * d).collect(), cov: cov.to_vec(), touched: vec![false; n], wrote: vec![false; n], overridden: vec![None; n] }
+        self.sum.clear();
+        self.sum.extend(cov.iter().zip(defaults).map(|(c, d)| c * d));
+        self.cov.clear();
+        self.cov.extend_from_slice(cov);
+        for v in [&mut self.touched, &mut self.wrote] {
+            v.clear();
+            v.resize(n, false);
+        }
+        self.overridden.clear();
+        self.overridden.resize(n, None);
     }
 }
 
+#[derive(Default)]
 struct Accum {
     sum: Vec<f32>,
     cov: Vec<f32>,
@@ -280,6 +326,10 @@ pub struct Animator {
     kept: Vec<f32>,
     /// Whether some clip writes the target other than at its rest value beside an animated component.
     curved: Vec<bool>,
+    /// Per target, 1 where the layers' blend starts from its default, 0 where it rests there unwritten.
+    covered: Vec<f32>,
+    /// The body's, root motion's and IK goals' targets.
+    quads: Vec<[u32; 7]>,
     /// Each target's mask body part: a muscle's, Body for the rest.
     parts: Vec<BodyPart>,
     /// What tracking-control behaviours last set for each of [`TRACKED_PARTS`]; NoChange until one does.
@@ -322,9 +372,11 @@ pub struct Animator {
     parameters: Vec<Parameter>,
     index: HashMap<String, usize>,
     behaviours: Vec<Behaviour>,
-    /// The built-ins as the host last set them, and as normalized last frame.
-    builtins: HashMap<String, f32>,
-    normalized: HashMap<String, f32>,
+    /// The built-ins in [`BUILT_INS`] order as the host last set them, and as normalized last frame.
+    builtins: [f32; BUILT_IN_COUNT],
+    normalized: [f32; BUILT_IN_COUNT],
+    /// Per built-in, the avatar parameter of its name and kind that it sets.
+    built_in_parameters: [Option<usize>; BUILT_IN_COUNT],
     old_weights: [f32; 2],
     prev_seated: bool,
     time: f64,
@@ -340,6 +392,17 @@ pub struct Animator {
     reused: bool,
     /// Reused by `evaluate` so a frame allocates no per-target flags: the Frame's musl malloc is slow.
     marks: std::cell::RefCell<Marks>,
+    /// Reused by `mix`, so a frame writes the memory the last one did instead of new.
+    mixing: Mixing,
+}
+
+#[derive(Default)]
+struct Mixing {
+    acc: Accum,
+    /// A controller's own stream without a humanoid rig, beside the stack's.
+    stream: Accum,
+    /// The stack beneath a playable at each of its human targets.
+    below: Vec<(f32, f32, bool)>,
 }
 
 #[derive(Default)]
@@ -622,6 +685,8 @@ impl Animator {
             let mut human_at = vec![u32::MAX; targets.len()];
             human.iter().enumerate().rev().for_each(|(k, &t)| human_at[t as usize] = k as u32);
             playables.push(Playable {
+                built_ins: std::array::from_fn(|k| rt.index.get(BUILT_INS[k].0).copied()),
+                parameters: Vec::new(),
                 kind,
                 human,
                 human_at,
@@ -679,7 +744,14 @@ impl Animator {
                 });
             }
         }
-        let builtins: HashMap<String, f32> = BUILT_INS.iter().map(|(n, _, v)| (n.to_string(), *v)).collect();
+        for pl in &mut playables {
+            pl.parameters = parameters.iter().map(|q| pl.rt.index.get(&q.name).copied()).collect();
+        }
+        let builtins: [f32; BUILT_IN_COUNT] = std::array::from_fn(|k| BUILT_INS[k].2);
+        let built_in_parameters = std::array::from_fn(|k| {
+            let (n, kind, _) = BUILT_INS[k];
+            index.get(n).copied().filter(|&i| parameters[i].kind == kind && k != AVATAR_VERSION)
+        });
         let view = m.descriptor.view_position;
         let view = glam::Vec3::new(view[0], view[1], view[2]);
         let head_view = m.humanoid.bones.get(&crate::model::HumanBodyBone::Head).and_then(|b| {
@@ -756,6 +828,8 @@ impl Animator {
             human_rotations,
             quad_of,
             kept: defaults.clone(),
+            covered: (0..targets.len()).map(|i| (!targets.list[i].rests_at_default() || curved[i]) as u8 as f32).collect(),
+            quads: Vec::new(),
             curved,
             parts,
             tracking: [TrackingType::NoChange; 10],
@@ -773,8 +847,9 @@ impl Animator {
             parameters,
             index,
             behaviours: m.behaviours.clone(),
-            normalized: builtins.clone(),
+            normalized: builtins,
             builtins,
+            built_in_parameters,
             old_weights: [0.0; 2],
             prev_seated: false,
             time: 0.0,
@@ -786,7 +861,9 @@ impl Animator {
             settled: Settled::Cold(0),
             reused: false,
             marks: Default::default(),
+            mixing: Mixing::default(),
         };
+        a.quads = a.body.into_iter().chain(a.motion).chain(a.goals.iter().map(|g| g.0)).collect();
         a.set_eye_height(avatar);
         a.place_goals();
         a
@@ -794,10 +871,10 @@ impl Animator {
 
     fn set_eye_height(&mut self, avatar: &Avatar) {
         let y = avatar.model.descriptor.view_position[1];
-        self.builtins.insert("EyeHeightAsMeters".into(), y);
+        self.builtins[EYE_HEIGHT[0]] = y;
         let percent = (y as f64 - 0.2f32 as f64) / (5.0f32 - 0.2f32) as f64;
-        self.builtins.insert("EyeHeightAsPercent".into(), (percent as f32).clamp(0.0, 1.0));
-        self.normalized = self.builtins.clone();
+        self.builtins[EYE_HEIGHT[1]] = (percent as f32).clamp(0.0, 1.0);
+        self.normalized = self.builtins;
     }
 
     /// What a state without write defaults in playable `pi` holds a target at.
@@ -880,17 +957,16 @@ impl Animator {
 
     /// A built-in parameter as the host last set it, or its default.
     pub fn builtin(&self, name: &str) -> Option<f32> {
-        self.builtins.get(name).copied()
+        BUILT_INS.iter().position(|b| b.0 == name).map(|k| self.builtins[k])
     }
 
     /// Sets a built-in parameter from the host's input; false for a name that is not one of [`BUILT_INS`].
     pub fn set_builtin(&mut self, name: &str, value: f32) -> bool {
-        let Some(v) = self.builtins.get_mut(name) else { return false };
-        *v = value;
-        if matches!(name, "VelocityX" | "VelocityY" | "VelocityZ") {
+        let Some(k) = BUILT_INS.iter().position(|b| b.0 == name) else { return false };
+        self.builtins[k] = value;
+        if VELOCITY.contains(&k) {
             let b = &self.builtins;
-            let m = (b["VelocityX"].powi(2) + b["VelocityY"].powi(2) + b["VelocityZ"].powi(2)).sqrt();
-            self.builtins.insert("VelocityMagnitude".into(), m);
+            self.builtins[VELOCITY_MAGNITUDE] = (b[VELOCITY[0]].powi(2) + b[VELOCITY[1]].powi(2) + b[VELOCITY[2]].powi(2)).sqrt();
         }
         true
     }
@@ -959,10 +1035,8 @@ impl Animator {
 
     fn normalize_builtins(&mut self) {
         let b = &mut self.builtins;
-        for (i, side) in ["GestureLeft", "GestureRight"].iter().enumerate() {
-            let wk = format!("{side}Weight");
-            let mut w = b[&wk];
-            let mut g = b[*side];
+        for (i, (side, weight)) in GESTURES.into_iter().enumerate() {
+            let (mut w, mut g) = (b[weight], b[side]);
             if w != self.old_weights[i] {
                 self.old_weights[i] = w;
                 if w > 0.01 && (g == 0.0 || w < 0.99) {
@@ -974,14 +1048,12 @@ impl Animator {
             } else if g != 1.0 {
                 w = 1.0;
             }
-            b.insert(side.to_string(), g);
-            b.insert(wk, w);
+            (b[side], b[weight]) = (g, w);
         }
         if self.tracking[MOUTH] == TrackingType::Animation {
-            let v = self.normalized["Viseme"];
-            b.insert("Viseme".into(), v);
+            b[VISEME] = self.normalized[VISEME];
         }
-        b.insert("IsOnFriendsList".into(), 0.0);
+        b[IS_ON_FRIENDS_LIST] = 0.0;
     }
 
     fn convert(kind: Kind, value: f32) -> f32 {
@@ -993,9 +1065,10 @@ impl Animator {
         }
     }
 
-    fn push(&mut self, name: &str, value: f32) {
+    /// Sets avatar parameter `parameter`'s value on each controller declaring it.
+    fn push(&mut self, parameter: usize, value: f32) {
         for p in &mut self.playables {
-            if let Some(&i) = p.rt.index.get(name) {
+            if let Some(i) = p.parameters[parameter] {
                 if p.rt.curve_controlled[i] {
                     continue;
                 }
@@ -1007,13 +1080,10 @@ impl Animator {
 
     /// Advances the animator by `dt` seconds and evaluates it.
     pub fn step(&mut self, dt: f32) {
-        for (n, k, _) in BUILT_INS {
-            let Some(&i) = self.index.get(*n) else { continue };
-            if self.parameters[i].kind != *k || *n == "AvatarVersion" {
-                continue;
-            }
-            let lagging = *n == "Viseme" || *n == "TrackingType";
-            self.parameters[i].value = if lagging { self.normalized[*n] } else { self.builtins[*n] };
+        for (k, i) in self.built_in_parameters.iter().enumerate() {
+            let Some(&i) = i.as_ref() else { continue };
+            let lagging = k == VISEME || k == TRACKING_TYPE;
+            self.parameters[i].value = if lagging { self.normalized[k] } else { self.builtins[k] };
         }
         for p in &mut self.parameters {
             if p.expression && p.synced {
@@ -1024,7 +1094,7 @@ impl Animator {
                 }
             }
         }
-        let seated = self.builtins["Seated"] != 0.0;
+        let seated = self.builtins[SEATED] != 0.0;
         if seated != self.prev_seated {
             if let Some(p) = self.playables.iter_mut().find(|p| p.kind == PlayableLayerType::Sitting) {
                 p.blend = Some(Blend { start: p.weight, goal: if seated { 1.0 } else { 0.0 }, duration: 0.25, began: self.time + dt as f64 });
@@ -1032,35 +1102,29 @@ impl Animator {
             }
         }
         self.normalize_builtins();
-        self.normalized = self.builtins.clone();
-        let pushes: Vec<(String, f32)> = self
-            .parameters
-            .iter()
-            .filter(|p| p.last != Some(p.value))
-            .map(|p| (p.name.clone(), p.value))
-            .collect();
-        let mut order: Vec<(usize, String, f32)> = pushes
-            .into_iter()
-            .map(|(n, v)| {
-                let k = self.parameters[self.index[&n]].kind;
-                let rank = match k {
-                    Kind::Float => 0,
-                    Kind::Int => 1,
-                    _ => 2,
-                };
-                (rank, n, v)
-            })
-            .collect();
+        self.normalized = self.builtins;
+        let rank = |k: Kind| match k {
+            Kind::Float => 0,
+            Kind::Int => 1,
+            _ => 2,
+        };
+        let mut order: Vec<(u8, usize, f32)> =
+            self.parameters.iter().enumerate().filter(|(_, p)| p.last != Some(p.value)).map(|(i, p)| (rank(p.kind), i, p.value)).collect();
         order.sort_by_key(|x| x.0);
-        for (_, n, v) in order {
-            self.push(&n, v);
+        for (_, i, v) in order {
+            self.push(i, v);
         }
         for p in &mut self.parameters {
             p.last = Some(p.value);
         }
-        for (n, _, _) in BUILT_INS {
-            let v = self.builtins[*n];
-            self.push(n, v);
+        for p in &mut self.playables {
+            for (k, i) in p.built_ins.iter().enumerate() {
+                let Some(&i) = i.as_ref() else { continue };
+                if !p.rt.curve_controlled[i] {
+                    let kind = p.rt.params[i].kind;
+                    p.rt.params[i].value = Self::convert(kind, self.builtins[k]);
+                }
+            }
         }
         self.time += dt as f64;
         self.advance_pose_spaces(dt);
@@ -1107,9 +1171,7 @@ impl Animator {
                 let body = self.body;
                 let frozen = |rt: &ControllerRt, li: usize| {
                     if rt.layer_defs[li].blending == LayerBlending::Additive {
-                        let mut v: Vec<(u32, f32, f32)> = additive_offsets(rt, li, clips_ref, defaults, body, quats).iter().map(|(&t, &(v, c))| (t, v, c)).collect();
-                        v.sort_by_key(|x| x.0);
-                        return v;
+                        return additive_offsets(rt, li, clips_ref, defaults, body, quats).to_vec();
                     }
                     layer_pose(rt, li, clips_ref, defaults, bound, &slots[li], targets, quats, false, &beneath, &kept, &beneath, &beneath).0
                 };
@@ -1142,7 +1204,7 @@ impl Animator {
             self.run_behaviours(pi, e, &clips);
         }
         if self.tracking[MOUTH] != TrackingType::Animation {
-            self.face.speak(self.builtins["Viseme"].max(0.0) as usize, &mut out);
+            self.face.speak(self.builtins[VISEME].max(0.0) as usize, &mut out);
         } else {
             self.unbound_face.0.iter().for_each(|&t| out[t as usize] = prev[t as usize]);
         }
@@ -1171,88 +1233,87 @@ impl Animator {
         self.playables.iter().all(|p| p.rt.layers.iter().all(|l| l.active.is_none()))
     }
 
-    /// The bits of everything a steady blend reads or writes besides the model: the last frame's values, the held
-    /// values, the defaults, and each playable's weights, states, parameters, the time each clip it plays is sampled
-    /// at unless its samples never change, and what its layers last wrote.
-    fn signature(&self, clips: &[CompiledClip], prev: &[f32]) -> Vec<u32> {
-        let mut s = Vec::with_capacity(4 * prev.len());
-        let floats = |s: &mut Vec<u32>, v: &[f32]| {
-            s.push(v.len() as u32);
-            s.extend(v.iter().map(|x| x.to_bits()));
+    /// A digest of the bits of everything a steady blend reads or writes besides the model: the last frame's values,
+    /// the held values, the defaults, and each playable's weights, states, parameters, the time each clip it plays is
+    /// sampled at unless its samples never change, and what its layers last wrote.
+    fn signature(&self, clips: &[CompiledClip], prev: &[f32]) -> Digest {
+        let mut s = Digest::default();
+        let floats = |s: &mut Digest, v: &[f32]| {
+            s.word(v.len() as u32);
+            s.words(v.iter().map(|x| x.to_bits()));
         };
         floats(&mut s, prev);
         floats(&mut s, &self.kept);
         floats(&mut s, &self.defaults);
         let state = |p: Option<&machine::Playing>| p.map_or(u32::MAX, |p| p.state.0);
         for p in &self.playables {
-            s.extend([p.weight.to_bits(), p.sounded as u32, p.rt.layers.len() as u32]);
+            s.words([p.weight.to_bits(), p.sounded as u32, p.rt.layers.len() as u32]);
             for (li, l) in p.rt.layers.iter().enumerate() {
-                s.extend([l.weight.to_bits(), l.started as u32, state(l.current.as_ref()), state(l.snapped.as_ref())]);
+                s.words([l.weight.to_bits(), l.started as u32, state(l.current.as_ref()), state(l.snapped.as_ref())]);
                 for playing in l.current.iter().chain(&l.snapped) {
                     for (leaf, at) in leaf_samples(&p.rt, li, playing.state, playing.time, &playing.direct_starts, clips) {
                         let c = clips[leaf.clip as usize].variant(leaf.mirror);
-                        s.extend([leaf.clip, leaf.mirror as u32, if c.still { u32::MAX } else { c.time(at).to_bits() }]);
+                        s.words([leaf.clip, leaf.mirror as u32, if c.still { u32::MAX } else { c.time(at).to_bits() }]);
                     }
                 }
             }
-            s.extend(p.rt.params.iter().map(|q| q.value.to_bits()));
+            s.words(p.rt.params.iter().map(|q| q.value.to_bits()));
             floats(&mut s, &p.held);
-            s.extend(p.played.iter().map(|&b| b as u32));
+            s.words(p.played.iter().map(|&b| b as u32));
             // Each held repeats list once, by where it first appears: layers share them.
             let mut shared: Vec<&Rc<Vec<(u32, f32)>>> = Vec::new();
             for said in &p.said {
-                s.push(said.own.len() as u32);
-                s.extend(said.own.iter().flat_map(|&(t, v, c)| [t, v.to_bits(), c.to_bits()]));
+                s.word(said.own.len() as u32);
+                s.words(said.own.iter().flat_map(|&(t, v, c)| [t, v.to_bits(), c.to_bits()]));
                 let Some(held) = &said.repeats else {
-                    s.push(u32::MAX);
+                    s.word(u32::MAX);
                     continue;
                 };
                 match shared.iter().position(|h| Rc::ptr_eq(h, held)) {
-                    Some(k) => s.push(k as u32),
+                    Some(k) => s.word(k as u32),
                     None => {
-                        s.push(shared.len() as u32);
+                        s.word(shared.len() as u32);
                         shared.push(held);
-                        s.push(held.len() as u32);
-                        s.extend(held.iter().flat_map(|&(t, v)| [t, v.to_bits()]));
+                        s.word(held.len() as u32);
+                        s.words(held.iter().flat_map(|&(t, v)| [t, v.to_bits()]));
                     }
                 }
             }
             for human in &p.layer_human {
-                let mut h: Vec<(u32, u32)> = human.iter().map(|(&t, v)| (t, v.to_bits())).collect();
-                h.sort_unstable();
-                s.push(h.len() as u32);
-                s.extend(h.into_iter().flat_map(|(t, v)| [t, v]));
+                s.unordered(human.iter().map(|(&t, v)| (t, v.to_bits())));
             }
         }
-        s
+        s.finish()
     }
 
     /// Blends every playable's layers into the frame's values, before the face.
     fn mix(&mut self, clips: &[CompiledClip], prev: &[f32]) -> Vec<f32> {
         let n = self.targets.len();
-        let cov: Vec<f32> = (0..n).map(|i| (!self.targets.list[i].rests_at_default() || self.curved[i]) as u8 as f32).collect();
-        let mut acc = Accum::at_defaults(&cov, &self.defaults);
+        let cov = &self.covered;
+        let Mixing { mut acc, mut stream, mut below } = std::mem::take(&mut self.mixing);
+        acc.reset(cov, &self.defaults);
         for pi in 0..self.playables.len() {
             let pw = self.playables[pi].weight;
-            let below: Vec<(f32, f32, bool)> = self.playables[pi]
-                .human
-                .iter()
-                .map(|&t| {
-                    let i = t as usize;
-                    let b = (acc.sum[i], acc.cov[i], acc.touched[i]);
-                    (acc.sum[i], acc.cov[i], acc.touched[i]) = (0.0, 0.0, false);
-                    b
-                })
-                .collect();
+            below.clear();
+            below.extend(self.playables[pi].human.iter().map(|&t| {
+                let i = t as usize;
+                let b = (acc.sum[i], acc.cov[i], acc.touched[i]);
+                (acc.sum[i], acc.cov[i], acc.touched[i]) = (0.0, 0.0, false);
+                b
+            }));
             let mut layer_human = std::mem::take(&mut self.playables[pi].layer_human);
             let mut said = std::mem::take(&mut self.playables[pi].said);
             let mut played = std::mem::take(&mut self.playables[pi].played);
             // Without a humanoid rig, once a controller has played a motion every generic property reads its stream,
             // which starts from the defaults: Unity resets them all the frame it first does.
-            let stack = (!self.humanoid).then(|| std::mem::replace(&mut acc, Accum::at_defaults(&cov, &self.defaults)));
+            if !self.humanoid {
+                stream.reset(cov, &self.defaults);
+                std::mem::swap(&mut acc, &mut stream);
+            }
             let params = self.evaluate(pi, &clips, &prev, &mut acc, &mut layer_human, &mut said, &mut played);
-            if let Some(stack) = stack {
-                let stream = std::mem::replace(&mut acc, stack);
+            if !self.humanoid {
+                std::mem::swap(&mut acc, &mut stream);
+                let stream = &stream;
                 let p = &mut self.playables[pi];
                 p.sounded |= p.rt.layers.iter().enumerate().any(|(li, l)| {
                     let w = if li == 0 { 1.0 } else { l.weight } * pw;
@@ -1318,7 +1379,7 @@ impl Animator {
                     acc.sum[t as usize] += (1.0 - acc.cov[t as usize]) * self.defaults[t as usize];
                 }
             }
-            let quads: Vec<[u32; 7]> = self.body.into_iter().chain(self.motion).chain(self.goals.iter().map(|g| g.0)).collect();
+            let quads = &self.quads;
             let p = &mut self.playables[pi];
             // The Additive playable appends its body and goals to the stack's as transforms, each scaled by its
             // weight, and adds its muscles.
@@ -1354,7 +1415,7 @@ impl Animator {
                     }
                 }
             }
-            for (&t, (s0, c0, t0)) in p.human.iter().zip(below) {
+            for (&t, &(s0, c0, t0)) in p.human.iter().zip(&below) {
                 let i = t as usize;
                 let (own, c) = (acc.sum[i], acc.cov[i]);
                 (acc.sum[i], acc.cov[i], acc.touched[i]) = if p.kind == PlayableLayerType::Additive {
@@ -1382,6 +1443,7 @@ impl Animator {
         for i in (0..n).filter(|&i| acc.wrote[i]) {
             self.kept[i] = out[i];
         }
+        self.mixing = Mixing { acc, stream, below };
         out
     }
 
@@ -1512,7 +1574,7 @@ impl Animator {
                     _ => None,
                 };
                 let now: Rc<Offsets> = match idle {
-                    Some(false) => Rc::new(said[li].iter().map(|(t, v, c)| (t, (v, c))).collect()),
+                    Some(false) => Rc::new(offsets(said[li].iter())),
                     Some(true) => {
                         said[li].clear();
                         Rc::default()
@@ -1521,7 +1583,7 @@ impl Animator {
                         played[li] = true;
                         let now = additive_offsets(&p.rt, li, clips, &self.defaults, self.body, &self.rotations);
                         if !stacked {
-                            said[li] = Said { own: now.iter().map(|(&t, &(v, c))| (t, v, c)).collect(), ..Said::default() };
+                            said[li] = Said { own: now.to_vec(), ..Said::default() };
                         }
                         now
                     }
@@ -1534,7 +1596,7 @@ impl Animator {
                     if !passes(i) || self.targets.list[i].discrete() || self.goals.iter().any(|g| g.0.contains(&t)) || (p.kind == PlayableLayerType::Additive && p.whole[i]) {
                         continue;
                     }
-                    let (v, c) = now.get(&t).copied().unwrap_or((0.0, 0.0));
+                    let (v, c) = offset_of(&now, t).unwrap_or((0.0, 0.0));
                     let generic = self.targets.list[i].generic();
                     if c == 0.0 && generic && !adds_defaults {
                         continue;
@@ -1553,7 +1615,7 @@ impl Animator {
                     for &t in p.bound.iter().filter(|&&t| parameter(t as usize)) {
                         let Target::AnimatorParameter(name) = &self.targets.list[t as usize] else { continue };
                         let Some(&j) = p.rt.index.get(name) else { continue };
-                        let (v, c) = now.get(&t).copied().unwrap_or((0.0, 0.0));
+                        let (v, c) = offset_of(&now, t).unwrap_or((0.0, 0.0));
                         let d = p.rt.params[j].default;
                         let e = own.entry(t).or_insert((0.0, 0.0));
                         *e = (e.0 + (1.0 - e.1) * d + (v + (1.0 - c) * d) * wl, 1.0);
@@ -1713,7 +1775,7 @@ impl Animator {
             let Some(beh) = self.behaviours.get(b.0 as usize).cloned() else { continue };
             match beh {
                 Behaviour::ParameterDriver { local_only, parameters } => {
-                    if local_only && self.builtins["IsLocal"] == 0.0 {
+                    if local_only && self.builtins[IS_LOCAL] == 0.0 {
                         continue;
                     }
                     for entry in parameters {
@@ -1926,25 +1988,26 @@ fn pulled(rt: &ControllerRt, li: usize, clips: &[CompiledClip], defaults: &[f32]
 /// the layer added when interrupted, as corpus 3's emote pack and the crossfade probe show.
 fn additive_offsets(rt: &ControllerRt, li: usize, clips: &[CompiledClip], defaults: &[f32], body: Option<[u32; 7]>, rotations: &[[u32; 4]]) -> Rc<Offsets> {
     let sampled = |c: &machine::Playing| (motion_pose(rt, li, c.state, Sample::Reference, &[], clips, defaults, true), playing_pose(rt, li, c, clips, defaults, true));
-    let offset = |(reference, pose): (Rc<Pose>, Rc<Pose>)| -> HashMap<u32, f32> {
+    let offset = |(reference, pose): (Rc<Pose>, Rc<Pose>)| -> Vec<(u32, f32)> {
         let r = |t: u32| reference.get(t).map_or(defaults[t as usize], |r| r.0);
-        let mut d: HashMap<u32, f32> = pose.iter().map(|(t, v, _)| (t, v - r(t))).collect();
+        let mut d: Vec<(u32, f32)> = pose.iter().map(|(t, v, _)| (t, v - r(t))).collect();
         if let Some(b) = body.filter(|b| b.iter().all(|&t| pose.contains(t))) {
             let read = |f: &dyn Fn(u32) -> f32| (glam::Vec3::new(f(b[0]), f(b[1]), f(b[2])), glam::Quat::from_xyzw(f(b[3]), f(b[4]), f(b[5]), f(b[6])));
             let ((clip_t, clip_q), (ref_t, ref_q)) = (read(&|t| pose.get(t).unwrap().0), read(&r));
             let back = motion::unit(ref_q).conjugate();
             let (dt, dq) = (back * (clip_t - ref_t), back * motion::unit(clip_q));
             for (&id, v) in b.iter().zip([dt.x, dt.y, dt.z, dq.x, dq.y, dq.z, dq.w - 1.0]) {
-                d.insert(id, v);
+                let k = d.binary_search_by_key(&id, |x| x.0).unwrap();
+                d[k].1 = v;
             }
         }
         d
     };
-    let whole = |d: HashMap<u32, f32>| -> HashMap<u32, (f32, f32)> { d.into_iter().map(|(t, v)| (t, (v, 1.0))).collect() };
+    let full = |d: Vec<(u32, f32)>| -> Offsets { d.into_iter().map(|(t, v)| (t, v, 1.0)).collect() };
     let l = &rt.layers[li];
     let (under, mut over, w) = match (&l.active, &l.current) {
-        (Some(a @ machine::Active { from: From::State(from), .. }), _) if a.progress() > 0.0 => (whole(offset(sampled(from))), offset(sampled(&a.to)), a.progress()),
-        (Some(a @ machine::Active { from: From::Frozen(held), .. }), _) if rt.layer_defs[li].blending == LayerBlending::Additive => (held.iter().map(|&(t, v, c)| (t, (v, c))).collect(), offset(sampled(&a.to)), a.progress()),
+        (Some(a @ machine::Active { from: From::State(from), .. }), _) if a.progress() > 0.0 => (full(offset(sampled(from))), offset(sampled(&a.to)), a.progress()),
+        (Some(a @ machine::Active { from: From::Frozen(held), .. }), _) if rt.layer_defs[li].blending == LayerBlending::Additive => (offsets(held.iter().copied()), offset(sampled(&a.to)), a.progress()),
         (_, Some(c)) => {
             // Outside a transition the offsets are the same while both samples are.
             let (reference, pose) = sampled(c);
@@ -1953,36 +2016,61 @@ fn additive_offsets(rt: &ControllerRt, li: usize, clips: &[CompiledClip], defaul
                     return o.clone();
                 }
             }
-            let o = Rc::new(whole(offset((reference.clone(), pose.clone()))));
+            let o = Rc::new(full(offset((reference.clone(), pose.clone()))));
             rt.additive_memo.borrow_mut()[li] = Some((reference, pose, o.clone()));
             return o;
         }
         _ => return Rc::default(),
     };
     const UNIT: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+    let over_at = |over: &[(u32, f32)], t: u32| over.binary_search_by_key(&t, |x| x.0).ok();
     for q in rotations {
-        let o = q.map(|t| over.get(&t).copied());
-        let u = q.map(|t| under.get(&t).map(|&(v, c)| if c > 0.0 { v / c } else { 0.0 }));
-        let (Some(o), Some(u)) = (o.iter().copied().collect::<Option<Vec<f32>>>(), u.iter().copied().collect::<Option<Vec<f32>>>()) else { continue };
+        let o = q.map(|t| over_at(&over, t).map(|k| over[k].1));
+        let u = q.map(|t| offset_of(&under, t).map(|(v, c)| if c > 0.0 { v / c } else { 0.0 }));
+        let (Some(o), Some(u)) = (whole(o), whole(u)) else { continue };
         let (o, u) = ([o[0], o[1], o[2], o[3] + 1.0], [u[0], u[1], u[2], u[3] + 1.0]);
         if motion::opposed(o, u) {
             for ((&t, v), unit) in q.iter().zip(o).zip(UNIT) {
-                over.insert(t, -v - unit);
+                let k = over_at(&over, t).unwrap();
+                over[k].1 = -v - unit;
             }
         }
     }
-    let mut now: HashMap<u32, (f32, f32)> = HashMap::default();
-    for (t, (v, c)) in under {
-        let e = now.entry(t).or_default();
-        e.0 += (1.0 - w) * v;
-        e.1 += (1.0 - w) * c;
-    }
-    for (t, v) in over {
-        let e = now.entry(t).or_default();
-        e.0 += w * v;
-        e.1 += w;
+    let mut now = Vec::with_capacity(under.len() + over.len());
+    let (mut under, mut over) = (under.into_iter().peekable(), over.into_iter().peekable());
+    loop {
+        let t = match (under.peek(), over.peek()) {
+            (Some(u), Some(o)) => u.0.min(o.0),
+            (Some(u), None) => u.0,
+            (None, Some(o)) => o.0,
+            (None, None) => break,
+        };
+        let mut e = (0.0f32, 0.0f32);
+        if let Some((_, v, c)) = under.next_if(|u| u.0 == t) {
+            e.0 += (1.0 - w) * v;
+            e.1 += (1.0 - w) * c;
+        }
+        if let Some((_, v)) = over.next_if(|o| o.0 == t) {
+            e.0 += w * v;
+            e.1 += w;
+        }
+        now.push((t, e.0, e.1));
     }
     Rc::new(now)
+}
+
+/// Offsets from entries in any order, a target's last entry winning.
+fn offsets(pairs: impl Iterator<Item = (u32, f32, f32)>) -> Offsets {
+    let mut o: Offsets = pairs.collect();
+    o.reverse();
+    o.sort_by_key(|x| x.0);
+    o.dedup_by_key(|x| x.0);
+    o
+}
+
+/// A target's offset and weight in `o`.
+fn offset_of(o: &Offsets, t: u32) -> Option<(f32, f32)> {
+    o.binary_search_by_key(&t, |x| x.0).ok().map(|k| (o[k].1, o[k].2))
 }
 
 /// A playing state's pose, its motion sampled where its time parameter puts it.
@@ -2535,8 +2623,8 @@ fn layer_pose(rt: &ControllerRt, li: usize, clips: &[CompiledClip], defaults: &[
     }
 }
 
-/// What an additive layer adds, by target: the offset and its weight.
-pub(crate) type Offsets = HashMap<u32, (f32, f32)>;
+/// What an additive layer adds: each target it adds to, in order, with the offset and its weight.
+pub(crate) type Offsets = Vec<(u32, f32, f32)>;
 
 /// A value for some targets, indexed by target.
 #[derive(Default)]

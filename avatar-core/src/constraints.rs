@@ -244,9 +244,12 @@ impl Constraints {
         self.after[index]
     }
 
-    /// Solves the constraints that run before PhysBones, in dependency order.
-    pub fn solve_before_physbones(&mut self, scene: &mut Scene) {
-        self.solve(scene, false)
+    /// Solves the constraints that run before PhysBones, in dependency order, returning the nodes whose local poses
+    /// it changed.
+    pub fn solve_before_physbones(&mut self, scene: &mut Scene) -> Vec<usize> {
+        let before: Vec<(usize, Transform)> = (0..self.model.len()).filter(|&i| !self.after[i]).map(|i| self.model[i].target.0 as usize).map(|n| (n, scene.locals[n])).collect();
+        self.solve(scene, false);
+        before.into_iter().filter(|&(n, t)| scene.locals[n] != t).map(|(n, _)| n).collect()
     }
 
     /// Solves the constraints that read where PhysBones put a bone, in dependency order, once the PhysBones'

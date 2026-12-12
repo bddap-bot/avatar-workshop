@@ -476,9 +476,10 @@ impl Evaluator {
         let parent = &self.nodes.parent;
         let posed = place(parent, &mut locals, input.poses);
         let rigid = Transform { scale: Vec3::ONE, ..input.root };
-        let before = locals.clone();
-        self.constraints.solve_before_physbones(&mut Scene { root: rigid, locals: &mut locals, active: &active });
-        let moved: Vec<bool> = before.iter().zip(&locals).map(|(a, b)| a != b).collect();
+        let mut moved = vec![false; locals.len()];
+        for n in self.constraints.solve_before_physbones(&mut Scene { root: rigid, locals: &mut locals, active: &active }) {
+            moved[n] = true;
+        }
         let nodes = space(parent, &self.order, &locals, &unmoved(parent, &posed, &moved));
         let frame = Frame { root: input.root, nodes, locals: locals.clone(), active: active.clone(), enabled: enabled.to_vec(), hands: input.hands.to_vec() };
         self.root = input.root;
