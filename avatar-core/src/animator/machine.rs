@@ -39,10 +39,43 @@ struct Flat {
     parent: HashMap<StateMachineId, StateMachineId>,
     root: StateMachineId,
     any: Vec<Transition>,
+    picked: HashMap<StateId, Vec<Candidate>>,
+    any_picked: Vec<Candidate>,
+}
+
+struct Candidate {
+    index: usize,
+    conditions: Vec<Held>,
+}
+
+/// A condition on the parameter at an index, or on none the controller has, which never holds.
+#[derive(Clone, Copy)]
+struct Held {
+    parameter: Option<usize>,
+    mode: ConditionMode,
+    threshold: f32,
+}
+
+fn test(mode: ConditionMode, threshold: f32, v: f32) -> bool {
+    match mode {
+        ConditionMode::If => v != 0.0,
+        ConditionMode::IfNot => v == 0.0,
+        ConditionMode::Greater => v > threshold,
+        ConditionMode::Less => v < threshold,
+        ConditionMode::Equals => v == threshold,
+        ConditionMode::NotEqual => v != threshold,
+    }
+}
+
+fn candidates(list: &[Transition], index: &HashMap<String, usize>) -> Vec<Candidate> {
+    pick(list)
+        .into_iter()
+        .map(|(i, t)| Candidate { index: i, conditions: t.conditions.iter().map(|c| Held { parameter: index.get(&c.parameter).copied(), mode: c.mode, threshold: c.threshold }).collect() })
+        .collect()
 }
 
 impl Flat {
-    fn new(root: &StateMachine) -> Flat {
+    fn new(root: &StateMachine, index: &HashMap<String, usize>) -> Flat {
         let mut f = Flat {
             states: HashMap::default(),
             paths: HashMap::default(),
@@ -50,6 +83,8 @@ impl Flat {
             parent: HashMap::default(),
             root: root.id,
             any: Vec::new(),
+            picked: HashMap::default(),
+            any_picked: Vec::new(),
         };
         fn walk(f: &mut Flat, m: &StateMachine, path: &mut Vec<StateMachineId>) {
             path.push(m.id);
@@ -69,6 +104,8 @@ impl Flat {
             path.pop();
         }
         walk(&mut f, root, &mut Vec::new());
+        f.picked = f.states.iter().map(|(id, s)| (*id, candidates(&s.transitions, index))).collect();
+        f.any_picked = candidates(&f.any, index);
         f
     }
 }
@@ -213,7 +250,7 @@ impl ControllerRt {
             .iter()
             .map(|l| match &l.content {
                 LayerContent::StateMachine { state_machine } => {
-                    let flat = Flat::new(state_machine);
+                    let flat = Flat::new(state_machine, &index);
                     for (id, s) in &flat.states {
                         let mut name = state_machine.name.clone();
                         for m in &flat.paths[id][1..] {
@@ -298,19 +335,18 @@ impl ControllerRt {
     fn holds(&self, c: &Condition) -> bool {
         let Some(&i) = self.index.get(&c.parameter) else { return false };
         let p = &self.params[i];
-        let v = p.value;
-        match c.mode {
-            ConditionMode::If => v != 0.0,
-            ConditionMode::IfNot => v == 0.0,
-            ConditionMode::Greater => v > c.threshold,
-            ConditionMode::Less => v < c.threshold,
-            ConditionMode::Equals => v == c.threshold,
-            ConditionMode::NotEqual => v != c.threshold,
-        }
+        test(c.mode, c.threshold, p.value)
     }
 
     fn all_hold(&self, conds: &[Condition]) -> bool {
         conds.iter().all(|c| self.holds(c))
+    }
+
+    fn all_held(&self, conds: &[Held]) -> bool {
+        conds.iter().all(|c| {
+            let Some(i) = c.parameter else { return false };
+            test(c.mode, c.threshold, self.params[i].value)
+        })
     }
 
     fn consume_triggers(&mut self, conds: &[Condition]) {
@@ -475,8 +511,8 @@ impl ControllerRt {
 
     /// A playing state's normalized time after `dt`, which runs on under a time parameter. Multiplying by speed before
     /// dividing by the duration rounds as Unity's clock does; a rate computed first drifts from it by an ulp.
-    fn advanced(&self, layer: usize, p: &Playing, dt: f32, clips: &[CompiledClip]) -> f32 {
-        p.time + dt * self.speed(layer, p.state) / self.duration(layer, p.state, clips)
+    fn advanced(&self, layer: usize, state: StateId, time: f32, dt: f32, clips: &[CompiledClip]) -> f32 {
+        time + dt * self.speed(layer, state) / self.duration(layer, state, clips)
     }
 
     /// The normalized time a state's motion is sampled at: its time parameter's value when it has one.
@@ -617,11 +653,10 @@ impl ControllerRt {
                 entered.push(Entered { layer: li, state: s, behaviours: self.behaviours_of(li, s) });
             }
         }
-        let Some(cur) = self.layers[li].current.clone() else { return };
-        let prev = cur.time;
+        let Some((state, prev)) = self.layers[li].current.as_ref().map(|p| (p.state, p.time)) else { return };
         if let Some(a) = &self.layers[li].active {
             if matches!(a.from, From::State(_)) {
-                let t = self.advanced(li, &cur, dt, clips);
+                let t = self.advanced(li, state, prev, dt, clips);
                 self.layers[li].current.as_mut().unwrap().time = t;
             }
             if self.interrupt(li, clips, entered, frozen) {
@@ -632,9 +667,9 @@ impl ControllerRt {
                 a.progress += dt / a.duration;
             }
             if let From::State(p) = &mut a.from {
-                p.time = self.advanced(li, p, dt, clips);
+                p.time = self.advanced(li, p.state, p.time, dt, clips);
             }
-            a.to.time = self.advanced(li, &a.to, dt, clips);
+            a.to.time = self.advanced(li, a.to.state, a.to.time, dt, clips);
             if a.duration <= 0.0 || a.progress >= 1.0 {
                 self.layers[li].current = Some(a.to.clone());
             } else {
@@ -645,32 +680,30 @@ impl ControllerRt {
             }
             return;
         } else {
-            let t = self.advanced(li, &cur, dt, clips);
+            let t = self.advanced(li, state, prev, dt, clips);
             self.layers[li].current.as_mut().unwrap().time = t;
         }
         self.try_start(li, prev, clips, entered);
     }
 
-    fn candidates_from(&self, li: usize, state: StateId) -> Vec<(Owner, &Transition)> {
+    fn candidates_from(&self, li: usize, state: StateId) -> impl Iterator<Item = (Owner, &Transition, &[Held])> {
         let f = self.layers[li].flat.as_ref().unwrap();
-        pick(&f.states[&state].transitions).into_iter().map(|(i, t)| (Owner::State(state, i), t)).collect()
+        let transitions = &f.states[&state].transitions;
+        f.picked[&state].iter().map(move |c| (Owner::State(state, c.index), &transitions[c.index], &c.conditions[..]))
     }
 
-    fn any_candidates(&self, li: usize) -> Vec<(Owner, &Transition)> {
+    fn any_candidates(&self, li: usize) -> impl Iterator<Item = (Owner, &Transition, &[Held])> {
         let f = self.layers[li].flat.as_ref().unwrap();
-        pick(&f.any).into_iter().map(|(i, t)| (Owner::Any(i), t)).collect()
+        f.any_picked.iter().map(|c| (Owner::Any(c.index), &f.any[c.index], &c.conditions[..]))
     }
 
     /// Whether a transition fires now, given the state's normalized time before and after this update; returns
     /// the seconds past its exit time already spent.
-    fn fires(&self, t: &Transition, prev: f32, now: f32, rate: f32) -> Option<f32> {
-        if t.mute {
+    fn fires(&self, t: &Transition, conditions: &[Held], prev: f32, now: f32, rate: f32) -> Option<f32> {
+        if t.exit_time.is_none() && conditions.is_empty() {
             return None;
         }
-        if t.exit_time.is_none() && t.conditions.is_empty() {
-            return None;
-        }
-        if !self.all_hold(&t.conditions) {
+        if !self.all_held(conditions) {
             return None;
         }
         match t.exit_time {
@@ -690,22 +723,21 @@ impl ControllerRt {
     }
 
     fn try_start(&mut self, li: usize, prev: f32, clips: &[CompiledClip], entered: &mut Vec<Entered>) {
-        let cur = self.layers[li].current.clone().unwrap();
-        let rate = self.rate(li, cur.state, clips);
-        let mut cands = self.any_candidates(li);
-        cands.extend(self.candidates_from(li, cur.state));
-        let fired = cands.into_iter().find_map(|(owner, t)| {
-            let spent = self.fires(t, prev, cur.time, rate)?;
+        let (state, now) = self.layers[li].current.as_ref().map(|p| (p.state, p.time)).unwrap();
+        let rate = self.rate(li, state, clips);
+        let fired = self.any_candidates(li).chain(self.candidates_from(li, state)).find_map(|(owner, t, conditions)| {
+            let spent = self.fires(t, conditions, prev, now, rate)?;
             let flat = self.layers[li].flat.as_ref().unwrap();
-            let machine = *flat.paths[&cur.state].last().unwrap();
+            let machine = *flat.paths[&state].last().unwrap();
             let dest = self.resolve(flat, &t.destination, machine)?;
-            if matches!(owner, Owner::Any(_)) && !t.can_transition_to_self && dest == cur.state {
+            if matches!(owner, Owner::Any(_)) && !t.can_transition_to_self && dest == state {
                 return None;
             }
             Some((owner, t.clone(), dest, spent))
         });
         if let Some((owner, t, dest, spent)) = fired {
-            self.start(li, owner, &t, From::State(cur.clone()), cur.state, dest, spent, clips, entered);
+            let cur = self.layers[li].current.clone().unwrap();
+            self.start(li, owner, &t, From::State(cur), state, dest, spent, clips, entered);
         }
     }
 
@@ -753,20 +785,20 @@ impl ControllerRt {
         let src = a.source_state;
         let dst = a.to.state;
         let any = || {
-            let mut c = self.any_candidates(li);
+            let mut c: Vec<_> = self.any_candidates(li).collect();
             if a.ordered {
                 if let Owner::Any(k) = a.owner {
-                    c.retain(|(o, _)| matches!(o, Owner::Any(i) if *i < k));
+                    c.retain(|(o, ..)| matches!(o, Owner::Any(i) if *i < k));
                 }
             }
             c
         };
         let source_list = || {
             let mut c = any();
-            let mut own = self.candidates_from(li, src);
+            let mut own: Vec<_> = self.candidates_from(li, src).collect();
             if a.ordered {
                 match a.owner {
-                    Owner::State(s, k) if s == src => own.retain(|(o, _)| matches!(o, Owner::State(_, i) if *i < k)),
+                    Owner::State(s, k) if s == src => own.retain(|(o, ..)| matches!(o, Owner::State(_, i) if *i < k)),
                     Owner::Any(_) => own.clear(),
                     _ => {}
                 }
@@ -789,8 +821,8 @@ impl ControllerRt {
                 cands.extend(source_list());
             }
         }
-        let fired = cands.into_iter().find_map(|(owner, t)| {
-            if t.mute || (t.exit_time.is_none() && t.conditions.is_empty()) || !self.all_hold(&t.conditions) || t.exit_time.is_some() {
+        let fired = cands.into_iter().find_map(|(owner, t, conditions)| {
+            if t.mute || (t.exit_time.is_none() && t.conditions.is_empty()) || !self.all_held(conditions) || t.exit_time.is_some() {
                 return None;
             }
             let flat = self.layers[li].flat.as_ref().unwrap();
