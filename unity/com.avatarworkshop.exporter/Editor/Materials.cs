@@ -263,11 +263,18 @@ namespace AvatarWorkshop.Exporter
             int sub = data != null ? data.ActiveSubshaderIndex : -1;
             var subshader = sub >= 0 ? data.ActiveSubshader : null;
             if (subshader == null || subshader.PassCount == 0) return null;
+            var parsed = new SerializedObject(shader).FindProperty($"m_ParsedForm.m_SubShaders.Array.data[{sub}].m_Passes");
+            if (parsed == null || !parsed.isArray) return null;
             string Mode(int i) => subshader.GetPass(i).FindTagValue(new ShaderTagId("LightMode")).name;
-            var passes = Enumerable.Range(0, subshader.PassCount);
-            int chosen = passes.Where(i => Mode(i) == "ForwardBase" || Mode(i) == "UniversalForward").DefaultIfEmpty(
-                passes.Where(i => string.IsNullOrEmpty(Mode(i)) || Mode(i) == "Always" || Mode(i) == "SRPDefaultUnlit").DefaultIfEmpty(0).First()).First();
-            var pass = new SerializedObject(shader).FindProperty($"m_ParsedForm.m_SubShaders.Array.data[{sub}].m_Passes.Array.data[{chosen}]");
+            // A grab pass draws nothing; its state is unset, so taking it reads depth test always and no blend.
+            bool Grab(int i) => i < parsed.arraySize && parsed.GetArrayElementAtIndex(i).FindPropertyRelative("m_Type")?.intValue == 2;
+            var passes = Enumerable.Range(0, subshader.PassCount).Where(i => !Grab(i));
+            bool Is(int i, params string[] modes) => modes.Any(m => string.Equals(Mode(i), m, System.StringComparison.OrdinalIgnoreCase));
+            int chosen = passes.Where(i => Is(i, "ForwardBase", "UniversalForward")).DefaultIfEmpty(
+                passes.Where(i => string.IsNullOrEmpty(Mode(i)) || Is(i, "Always", "SRPDefaultUnlit")).DefaultIfEmpty(
+                    passes.DefaultIfEmpty(-1).First()).First()).First();
+            if (chosen < 0 || chosen >= parsed.arraySize) return null;
+            var pass = parsed.GetArrayElementAtIndex(chosen);
             return pass?.FindPropertyRelative("m_State.culling") != null ? pass : null;
         }
 

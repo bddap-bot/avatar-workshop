@@ -746,6 +746,16 @@ impl AvatarEvaluator {
         self.evaluator.stand(frames.clamp(0, u32::MAX as i64) as u32);
     }
 
+    /// Before the first frame: draws the particle systems' random values from another seed (`Particles::reseed`).
+    #[func]
+    fn reseed_particles(&mut self, seed: i64) {
+        if self.evaluator.evaluated() {
+            godot_error!("avatar: the avatar has already been evaluated");
+            return;
+        }
+        self.evaluator.reseed_particles(seed as u32);
+    }
+
     /// Before the first frame: plays the script of the reference recording in the directory `dir` (`reference/run.sh`
     /// output) through the core's `Replay`, a frame each `step`, in place of `evaluate`. Why it cannot, or "".
     #[func]

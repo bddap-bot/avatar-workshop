@@ -947,8 +947,13 @@ gives in place of `TIME` when built after its first call (a later first call rep
 that time is refused. It needs the extension
 built (`avatar-godot/install.sh`), Godot 4.6 (`GODOT`, default `godot4`) and Vulkan; a software driver
 (`VK_ICD_FILENAMES` naming lavapipe) draws the same images on any host. Without a `DISPLAY` it starts a private Xvfb.
-Then `reference/compare.py RECORDING OUT` scores it. The renderer writes no `tips.tsv` or `menu.tsv`, so its tip and menu
-scores read as unmatched.
+`replay/render.sh RECORDING OUT SEED` draws the particle systems' random values from SEED mixed into each system's
+saved seed (0 keeps them). Then `reference/compare.py RECORDING OUT` scores it. The renderer writes no `tips.tsv` or `menu.tsv`, so its tip and menu
+scores read as unmatched. `--split FRACTION` adds `rest_overlap_split`, the rest overlap above and within the frame's bottom
+FRACTION of rows, each silhouette taken whole. Where part of a frame is drawn by particles Unity lays out anew each play,
+the reference is one layout of many: `reference/seeds.py RECORDING FRACTION OUT...`, over replays drawn under different
+seeds, prints each one's split overlap with the reference, the overlaps within the bottom rows between each pair of
+replays, and whether the reference's mean overlap there lies within the pairs' range.
 
 ## License
 

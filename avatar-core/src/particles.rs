@@ -397,6 +397,14 @@ impl Particles {
         }
     }
 
+    /// Draws every system's random values from its saved seed mixed with `seed`, one layout of many where a system's
+    /// saved layout is one Unity picks anew each play; 0 keeps the saved seeds.
+    pub fn reseed(&mut self, seed: u32) {
+        for (rng, spec) in self.rng.iter_mut().zip(&self.specs) {
+            *rng = (spec.seed ^ seed.wrapping_mul(0x9e37_79b9)).max(1);
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.specs.len()
     }

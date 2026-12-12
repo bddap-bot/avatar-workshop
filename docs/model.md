@@ -174,7 +174,8 @@ only Unity's particle shaders take a particle's colour. Not simulated: prewarm, 
 shapes (they emit from the shape's centre), noise's quality, remapping and rotation and size amounts, the by-speed modules, collision, trigger,
 external forces, lights, trails, texture sheet animation, custom data, sub-emitters on collision, trigger or manual
 events and the properties sub-emitters inherit. Unity's random sequence is its own: the same seed draws a different
-set of particles here.
+set of particles here. `Evaluator::reseed_particles` mixes another seed into every system's, so a replay can draw
+other layouts of a system Unity seeds anew each play.
 
 A clip drives any number a system's serialized properties hold (a module's `enabled`, `looping`, a min-max curve's
 `scalar`, a colour's component, a shape's `radius.value`): each frame whose bound values changed, the system is read

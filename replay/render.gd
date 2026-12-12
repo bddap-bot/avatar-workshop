@@ -1,10 +1,10 @@
 extends SceneTree
 
-## godot4 --path . --rendering-method mobile --script replay/render.gd -- RECORDING OUT [id]
+## godot4 --path . --rendering-method mobile --script replay/render.gd -- RECORDING OUT [color|id] [SEED]
 ## Plays a reference recording's script on its export through AvatarScene and the core's Replay, and draws it from the
 ## recording's camera and light at each frame renders.tsv names, into OUT/<the reference's render name>. `id` draws
 ## each glTF material unlit in a colour naming its index instead, and writes the model's material records to
-## OUT/materials.json.
+## OUT/materials.json. SEED draws the particle systems' random values from another seed (`reseed_particles`).
 
 const AvatarScene = preload("res://addons/avatar_workshop/avatar_scene.gd")
 const Draw = preload("res://replay/draw.gd")
@@ -39,7 +39,7 @@ func _fail(why: String) -> void:
 
 func _run(args: Array) -> void:
 	if args.size() < 2:
-		_fail("usage: render.gd -- RECORDING OUT [id]")
+		_fail("usage: render.gd -- RECORDING OUT [color|id] [SEED]")
 		return
 	var recording: String = args[0]
 	var out: String = args[1]
@@ -62,6 +62,9 @@ func _run(args: Array) -> void:
 		_fail(packed.error)
 		return
 	DirAccess.make_dir_recursive_absolute(out.path_join("render"))
+	if args.size() > 2 and not args[2] in ["color", "id"]:
+		_fail("the mode %s is neither color nor id" % args[2])
+		return
 	var id_pass: bool = args.size() > 2 and args[2] == "id"
 	if not id_pass:
 		var samples: Variant = spec.get("msaa")
@@ -90,6 +93,11 @@ func _run(args: Array) -> void:
 		_fail(instance.error)
 		return
 	var ev: AvatarEvaluator = instance.evaluator
+	if args.size() > 3:
+		if not (args[3] as String).is_valid_int():
+			_fail("the seed %s is no integer" % args[3])
+			return
+		ev.reseed_particles(int(args[3]))
 	var refused: String = ev.replay(recording)
 	if refused != "":
 		_fail(refused)

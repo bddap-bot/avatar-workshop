@@ -262,6 +262,12 @@ impl Evaluator {
         self.standing = frames;
     }
 
+    /// Before the first evaluation, [`Particles::reseed`].
+    pub fn reseed_particles(&mut self, seed: u32) {
+        assert!(!self.evaluated(), "the avatar has already been evaluated");
+        self.systems.reseed(seed);
+    }
+
     /// Whether a frame has been evaluated.
     pub fn evaluated(&self) -> bool {
         self.physbones.started()

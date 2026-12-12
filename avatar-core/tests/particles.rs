@@ -479,3 +479,35 @@ fn noise_moves_particles_smoothly_bounded_and_deterministically() {
     let damped = fastest(&born, path.last().unwrap());
     assert!(undamped > 0.8 / 1.5 && damped <= 0.8 / 1.5 + 1e-4, "damping, on by default, divides the strength by the frequency: {undamped} {damped}");
 }
+
+/// A system bursting particles at random start speeds, its layout after a second under `seed` (none keeps the saved
+/// seed).
+fn layout(seed: Option<u32>) -> Vec<Vec3> {
+    let mut p = system(1, 8.0, 5.0, &[]);
+    let speed = fields(vec![("minMaxState", Serialized::Int(3)), ("minScalar", Serialized::Float(0.5)), ("scalar", Serialized::Float(2.0))]);
+    set(&mut p, "InitialModule", vec![("startSpeed", speed)]);
+    let mut avatar = fixture();
+    avatar.model.particle_systems = vec![p];
+    let mut ev = Evaluator::new(&avatar).unwrap();
+    if let Some(seed) = seed {
+        ev.reseed_particles(seed);
+    }
+    for _ in 0..60 {
+        ev.evaluate(&input(1.0 / 60.0, Transform::IDENTITY));
+    }
+    ev.particles().drawn(0).iter().map(|d| d.position).collect()
+}
+
+#[test]
+fn a_seed_draws_another_layout_and_zero_keeps_the_saved_one() {
+    let saved = layout(None);
+    assert_eq!(saved.len(), 8);
+    assert_eq!(layout(Some(0)), saved);
+    assert_eq!(layout(Some(5)), layout(Some(5)), "a seed draws one layout");
+    for seed in [1, 2, 5] {
+        let other = layout(Some(seed));
+        assert_eq!(other.len(), 8);
+        assert_ne!(other, saved, "seed {seed}");
+    }
+    assert_ne!(layout(Some(1)), layout(Some(2)));
+}

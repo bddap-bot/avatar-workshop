@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""usage: compare.py REFERENCE_DIR RUNTIME_DIR [--names]
+"""usage: compare.py REFERENCE_DIR RUNTIME_DIR [--split FRACTION] [--names]
 
 Prints counts and scores; the tables it writes into RUNTIME_DIR name the avatar's chains and controls. With `--names` a failure prints its message.
+With `--split` it also scores the rest overlap above and within the frame's bottom FRACTION of rows.
 Where RUNTIME_DIR/id holds the runtime's material id renders and records (`replay/render.sh`), it also scores the image
 error over each shader family's pixels."""
 import collections
@@ -77,9 +78,25 @@ def overlap(a, b):
     return float(np.logical_and(a, b).sum() / union) if union else None
 
 
+def background(reference):
+    return json.loads((reference / "camera.json").read_text())["background"]
+
+
 def rest_overlap(reference, ref_rest, run_rest):
-    background = json.loads((reference / "camera.json").read_text())["background"]
-    return overlap(silhouette(ref_rest, background), silhouette(run_rest, background))
+    return overlap(silhouette(ref_rest, background(reference)), silhouette(run_rest, background(reference)))
+
+
+def settle_render(reference, steps=None):
+    """The name of the reference's render at its settle step."""
+    steps = steps or {int(r[0]): {"label": r[4]} for r in rows(reference / "steps.tsv")}
+    return next(r[0] for r in rows(reference / "renders.tsv") if steps[int(r[2])]["label"] == "settle")
+
+
+def split_overlap(background, a, b, fraction):
+    """Rest overlap of two renders above and within their bottom `fraction` of rows, each silhouette taken whole."""
+    sa, sb = silhouette(a, background), silhouette(b, background)
+    row = a.shape[0] - round(a.shape[0] * fraction)
+    return {"row": row, "above": overlap(sa[:row], sb[:row]), "within": overlap(sa[row:], sb[row:])}
 
 
 def families(reference, runtime, renders):
@@ -104,7 +121,7 @@ def families(reference, runtime, renders):
     return {f: {"image_error": error[f] / count[f], "pixels": count[f]} for f in sorted(count)}
 
 
-def main(reference, runtime):
+def main(reference, runtime, split=None):
     reference, runtime = Path(reference), Path(runtime)
     if not (reference / "menu.tsv").exists():
         sys.exit("the reference has no menu.tsv: record it with the current harness")
@@ -128,7 +145,7 @@ def main(reference, runtime):
                         "rms_over_length": math.sqrt(sum(e * e for e in err) / len(err)) / length}
 
     renders = {int(r[2]): r[0] for r in rows(reference / "renders.tsv")}
-    rest_name = renders[next(i for i, s in steps.items() if s["label"] == "settle")]
+    rest_name = settle_render(reference, steps)
     ref_rest, run_rest = image(reference / rest_name), image(runtime / rest_name)
     rest_comparable = ref_rest is not None and run_rest is not None and ref_rest.shape == run_rest.shape
     bases = {steps[i]["control"]: name for i, name in renders.items() if steps[i]["label"] == "base"}
@@ -207,6 +224,8 @@ def main(reference, runtime):
         "builtin_inputs_matching": sum(builtin.values()),
         "image_error_rest": float(np.abs(run_rest - ref_rest).mean()) if rest_comparable else None,
         "rest_overlap": rest_overlap(reference, ref_rest, run_rest) if rest_comparable else None,
+        "rest_overlap_split": split_overlap(background(reference), ref_rest, run_rest, split)
+        if rest_comparable and split is not None else None,
         "image_error_mean": statistics.fmean(errors) if errors else None,
         "renders_compared": len(errors),
         "renders_expected": len(renders),
@@ -219,4 +238,11 @@ def main(reference, runtime):
 
 if __name__ == "__main__":
     names()
-    main(*sys.argv[1:3])
+    split = None
+    if "--split" in sys.argv:
+        at = sys.argv.index("--split")
+        split = float(sys.argv[at + 1])
+        del sys.argv[at:at + 2]
+        if not 0 < split < 1:
+            sys.exit("--split takes a fraction of the frame's rows between 0 and 1")
+    main(*sys.argv[1:3], split=split)
