@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# usage: run.sh <unity project> <output dir> [scene path, "probe", "human", "blend", "layering", "sampletime", "rotation", "dense", "crossfade", "generic", "gridhold", "gridrule", "genericrig", "generichold", "genericweight", "loopdrift", "feet", "writedefaults", "dynamics", "hands" or "curves"] [avatar object name]
+# usage: run.sh <unity project> <output dir> [scene path, "probe", "human", "blend", "layering", "sampletime", "rotation", "dense", "crossfade", "generic", "gridhold", "gridrule", "genericrig", "generichold", "genericweight", "loopdrift", "feet", "writedefaults", "dynamics", "hands", "sampling" or "curves"] [avatar object name]
 # AW_CLIPS=<a recording of the scene's avatar> plays each clip it played alone instead of recording (README).
 # AW_UNTIL=<step label> ends the recording after that step. AW_TERMS=<n> adds, to each render, n float images render/NNNN.termK.exr
 # drawn with the global _AwTerm at K, for a project whose shaders return a value of their own for it (README).

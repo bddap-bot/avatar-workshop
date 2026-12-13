@@ -74,7 +74,8 @@ namespace AvatarWorkshop.Reference
                 : scenePath == "genericrig" ? Fixture.Kind.GenericRig : scenePath == "generichold" ? Fixture.Kind.GenericHold
                 : scenePath == "genericweight" ? Fixture.Kind.GenericWeight
                 : scenePath == "loopdrift" ? Fixture.Kind.LoopDrift : scenePath == "feet" ? Fixture.Kind.Feet
-                : scenePath == "dynamics" ? Fixture.Kind.Dynamics : scenePath == "hands" ? Fixture.Kind.Hands : (Fixture.Kind?)null;
+                : scenePath == "dynamics" ? Fixture.Kind.Dynamics : scenePath == "hands" ? Fixture.Kind.Hands
+                : scenePath == "sampling" ? Fixture.Kind.Sampling : (Fixture.Kind?)null;
             if (kind.HasValue) scenePath = Fixture.Build(kind.Value);
             // On an API with 32 samplers (OpenGL Core) lilToon compiles only the texture features of the materials the
             // project held when it last set its shaders up, so an avatar imported later draws without some of its
@@ -330,7 +331,7 @@ namespace AvatarWorkshop.Reference
         public bool Finished;
         readonly string output;
         readonly string avatarName;
-        readonly bool fixture, probe, human, blend, layering, sampleTime, rotation, dense, crossfade, generic, gridHold, gridRule, genericRig, genericHold, genericWeight, loopDrift, feet, dynamicsProbe, handsProbe;
+        readonly bool fixture, probe, human, blend, layering, sampleTime, rotation, dense, crossfade, generic, gridHold, gridRule, genericRig, genericHold, genericWeight, loopDrift, feet, dynamicsProbe, handsProbe, samplingProbe;
         bool Cased => human || blend || layering || sampleTime || rotation || dense || crossfade || generic || gridHold || gridRule || genericRig || genericHold || genericWeight || loopDrift || feet;
         readonly bool migratedDynamicBones;
         bool exported;
@@ -428,6 +429,7 @@ namespace AvatarWorkshop.Reference
             feet = kind == Fixture.Kind.Feet;
             dynamicsProbe = kind == Fixture.Kind.Dynamics;
             handsProbe = kind == Fixture.Kind.Hands;
+            samplingProbe = kind == Fixture.Kind.Sampling;
             this.output = output;
             this.avatarName = avatarName;
             this.migratedDynamicBones = migratedDynamicBones;
@@ -839,6 +841,7 @@ namespace AvatarWorkshop.Reference
                 var absent = Fixture.HandSettings.Where(k => settings[k] == 0).ToList();
                 if (absent.Count > 0) throw new Exception($"the hand collider probe lacks {string.Join(", ", absent)}");
             }
+            if (samplingProbe) File.WriteAllText(Path.Combine(output, "sampling.json"), Json(Fixture.SamplingRecord(root.gameObject)) + "\n");
             if (dynamicsProbe)
             {
                 var settings = Coverage.CountDynamics(root.gameObject, descriptor, others.Select(o => o.GetComponent<ContactSender>()));
@@ -881,6 +884,7 @@ namespace AvatarWorkshop.Reference
                 ["feet"] = feet,
                 ["dynamics"] = dynamicsProbe,
                 ["hands"] = handsProbe,
+                ["sampling"] = samplingProbe,
                 ["placed_hand_colliders"] = placedHandColliders,
                 ["wearer_hands"] = wearerHands.Select(x => new Dictionary<string, object>
                 {
@@ -1353,7 +1357,7 @@ namespace AvatarWorkshop.Reference
             var script = Harness.Env("AW_STEPS");
             if (script != null)
             {
-                if (Cased || dynamicsProbe || handsProbe) throw new Exception("AW_STEPS cannot replace a probe's cases");
+                if (Cased || dynamicsProbe || handsProbe || samplingProbe) throw new Exception("AW_STEPS cannot replace a probe's cases");
                 int hold = int.Parse(Harness.Env("AW_STEP_FRAMES") ?? "20", inv);
                 foreach (var text in script.Split(';'))
                 {
@@ -1367,6 +1371,7 @@ namespace AvatarWorkshop.Reference
                 }
                 return;
             }
+            if (samplingProbe) return;
             if (Cased)
             {
                 Compositions(descriptor);
