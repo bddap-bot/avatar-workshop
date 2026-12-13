@@ -1,7 +1,7 @@
 extends RefCounted
 
 ## lilToon and Poiyomi materials lit from the shadow and light settings each record saved (README.md, "lilToon and
-## Poiyomi"); emission is the glTF fallback's until the shaders' own is ported.
+## Poiyomi"); lilToon's emission is the glTF fallback's until its own is ported.
 
 const Sps := preload("res://addons/avatar_workshop/sps.gd")
 const RenderState := preload("res://addons/avatar_workshop/render_state.gd")
@@ -18,6 +18,8 @@ const DECAL_KEYWORDS: Array[String] = ["GEOM_TYPE_BRANCH", "GEOM_TYPE_BRANCH_DET
 const DECAL_TOGGLES: Array[String] = ["_DecalEnabled", "_DecalEnabled1", "_DecalEnabled2", "_DecalEnabled3"]
 const MATCAP_KEYWORDS: Array[String] = ["POI_MATCAP0", "COLOR_GRADING_HDR_3D"]
 const MATCAP_TOGGLES: Array[String] = ["_MatcapEnable", "_Matcap2Enable"]
+## The keyword that compiles in each of Poiyomi's four emissions; `_EnableEmission`, numbered past the first, sets it.
+const EMISSION_KEYWORDS: Array[String] = ["_EMISSION", "POI_EMISSION_1", "POI_EMISSION_2", "POI_EMISSION_3"]
 ## The shadow defaults each shader declares; lilToon samples its shadow colour texture at the main texture's UVs and
 ## lets it replace the base colour, Poiyomi samples it through its own tiling and offset and tints the base colour.
 const LILTOON_SHADOWS := {"color": Color(0.82, 0.76, 0.85), "second": Color(0.68, 0.66, 0.79, 1), "second_border": 0.15, "second_blur": 0.1, "edge": Color(1, 0.1, 0), "edge_range": 0.08, "own_st": false}
@@ -42,13 +44,14 @@ static func material(record: Variant, textures: Array, fallback: Material, prior
 	var modes: Array[String] = state.modes
 	if plug:
 		defines.append_array(Sps.defines())
-	if fallback is BaseMaterial3D and fallback.emission_enabled:
-		var e: Color = (fallback.emission as Color).srgb_to_linear() * fallback.emission_energy_multiplier
-		u.emission = Vector3(e.r, e.g, e.b)
-		if fallback.emission_texture != null:
-			u.emission_texture = fallback.emission_texture
-		u.emission_uv = Vector4(fallback.uv1_scale.x, fallback.uv1_scale.y, fallback.uv1_offset.x, fallback.uv1_offset.y)
 	if str(record.shader) == "liltoon":
+		if fallback is BaseMaterial3D and fallback.emission_enabled:
+			var e: Color = (fallback.emission as Color).srgb_to_linear() * fallback.emission_energy_multiplier
+			u.emission = Vector3(e.r, e.g, e.b)
+			if fallback.emission_texture != null:
+				u.emission_texture = fallback.emission_texture
+			u.emission_uv = Vector4(fallback.uv1_scale.x, fallback.uv1_scale.y, fallback.uv1_offset.x, fallback.uv1_offset.y)
+			defines.append("FALLBACK_EMISSION")
 		_liltoon(record, textures, u, defines)
 	else:
 		_poiyomi(record, textures, cubemaps, u, defines)
@@ -67,14 +70,13 @@ static func _outline(record: Dictionary, textures: Array, base: Dictionary, defi
 		return null
 	var u := base.duplicate()
 	var d: Array[String] = ["OUTLINE"]
-	# Poiyomi's outline pass draws no matcap, rim light, decal or clear coat.
+	# Poiyomi's outline pass draws no matcap, rim light, decal, emission or clear coat.
 	for x in defines:
-		if not (x.begins_with("MATCAP") or x.begins_with("RIM") or x.begins_with("DECAL") or x == "CLEARCOAT" or x == "OCCLUSION"):
+		if not (x.begins_with("MATCAP") or x.begins_with("RIM") or x.begins_with("DECAL") or x.begins_with("EMISSION") or x == "FALLBACK_EMISSION" or x == "CLEARCOAT" or x == "OCCLUSION"):
 			d.append(x)
 	if _float(record, "_OutlineSpace", 0.0) == 1.0:
 		d.append("OUTLINE_WORLD")
 	u.outline_width = width / 100.0
-	u.emission = Vector3.ZERO
 	if _float(record, "_OutlineFixedSize", 1.0) == 1.0:
 		u.outline_fixed_share = _float(record, "_OutlineFixWidth", 0.5)
 		u.outline_max_distance = _float(record, "_OutlinesMaxDistance", 1.0)
@@ -130,6 +132,8 @@ static func _poiyomi(record: Dictionary, textures: Array, cubemaps: Array, u: Di
 	_decals(record, textures, u, defines)
 	_matcaps(record, textures, u, defines)
 	_rims(record, textures, u, defines)
+	_emissions(record, textures, u, defines)
+	u.emission_post = _float(record, "_PPEmissionMultiplier", 1.0)
 	if defines.any(func(x: String) -> bool: return x.begins_with("MATCAP") or x.begins_with("RIM")) and _bind(record, textures, u, "_BumpMap", "normal_map"):
 		defines.append("NORMAL_MAPPED")
 		u.normal_scale = _float(record, "_BumpScale", 1.0)
@@ -356,6 +360,83 @@ static func _rims(record: Dictionary, textures: Array, u: Dictionary, defines: A
 	for table: Dictionary in [floats, ints, vectors]:
 		for k: String in table:
 			u["rim_" + k] = table[k]
+
+
+## Poiyomi's four emissions (README.md, "lilToon and Poiyomi"), each where `_compiled` compiles it in: EMISSION0 to
+## EMISSION3, with EMISSIONn_MAP and EMISSIONn_MASK where it binds them.
+static func _emissions(record: Dictionary, textures: Array, u: Dictionary, defines: Array[String]) -> void:
+	var floats := {"strength": PackedFloat32Array([0, 0, 0, 0]), "base_mix": PackedFloat32Array([0, 0, 0, 0]), "replace": PackedFloat32Array([0, 0, 0, 0]), "center_out_speed": PackedFloat32Array([0, 0, 0, 0]), "scroll_velocity": PackedFloat32Array([0, 0, 0, 0]), "scroll_interval": PackedFloat32Array([1, 1, 1, 1]), "scroll_width": PackedFloat32Array([0, 0, 0, 0]), "scroll_offset": PackedFloat32Array([0, 0, 0, 0])}
+	var ints := {"map_uv": PackedInt32Array([0, 0, 0, 0]), "mask_uv": PackedInt32Array([0, 0, 0, 0]), "mask_invert": PackedInt32Array([0, 0, 0, 0]), "global": PackedInt32Array([0, 0, 0, 0]), "global_blend": PackedInt32Array([2, 2, 2, 2]), "center_out": PackedInt32Array([0, 0, 0, 0]), "scroll": PackedInt32Array([0, 0, 0, 0]), "scroll_vertex_color": PackedInt32Array([0, 0, 0, 0])}
+	var unit := Vector4(1, 1, 0, 0)
+	var vectors := {"color": PackedVector3Array([Vector3.ONE, Vector3.ONE, Vector3.ONE, Vector3.ONE]), "map_st": PackedVector4Array([unit, unit, unit, unit]), "mask_st": PackedVector4Array([unit, unit, unit, unit]), "pan": PackedVector4Array([Vector4.ZERO, Vector4.ZERO, Vector4.ZERO, Vector4.ZERO]), "mask_channel": PackedVector4Array([Vector4(1, 0, 0, 0), Vector4(1, 0, 0, 0), Vector4(1, 0, 0, 0), Vector4(1, 0, 0, 0)]), "blink": PackedVector4Array([Vector4(1, 1, 0, 0), Vector4(1, 1, 0, 0), Vector4(1, 1, 0, 0), Vector4(1, 1, 0, 0)]), "scroll_direction": PackedVector3Array([Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO])}
+	var any := false
+	for i in 4:
+		var n := "" if i == 0 else str(i)
+		if not _compiled(record, EMISSION_KEYWORDS[i], "_EnableEmission" + n):
+			continue
+		any = true
+		defines.append("EMISSION%d" % i)
+		var e := {}
+		if _bind(record, textures, e, "_EmissionMap" + n, "map"):
+			u["emission%d_map" % i] = e.map
+			vectors.map_st[i] = e.map_st
+			defines.append("EMISSION%d_MAP" % i)
+		if _bind(record, textures, e, "_EmissionMask" + n, "mask"):
+			u["emission%d_mask" % i] = e.mask
+			vectors.mask_st[i] = e.mask_st
+			defines.append("EMISSION%d_MASK" % i)
+		var c := _themed(record, "_EmissionColor" + n, "_EmissionColor%sThemeIndex" % n)
+		vectors.color[i] = Vector3(c.r, c.g, c.b)
+		var map_pan: Vector4 = _vector(record, "_EmissionMap%sPan" % n, Vector4.ZERO)
+		var mask_pan: Vector4 = _vector(record, "_EmissionMask%sPan" % n, Vector4.ZERO)
+		vectors.pan[i] = Vector4(map_pan.x, map_pan.y, mask_pan.x, mask_pan.y)
+		vectors.mask_channel[i] = _channel(record, "_EmissionMask%sChannel" % n)
+		if _float(record, "_EmissionBlinkingEnabled" + n, 0.0) == 1.0:
+			vectors.blink[i] = Vector4(_float(record, "_EmissiveBlink_Min" + n, 0.0), _float(record, "_EmissiveBlink_Max" + n, 1.0), _float(record, "_EmissiveBlink_Velocity" + n, 4.0), _float(record, "_EmissionBlinkingOffset" + n, 0.0))
+		floats.strength[i] = _float(record, "_EmissionStrength" + n, 0.0)
+		floats.base_mix[i] = _float(record, "_EmissionBaseColorAsMap" + n, 0.0)
+		floats.replace[i] = _float(record, "_EmissionReplace%d" % i, 0.0)
+		if floats.replace[i] != 0.0 and not "EMISSION_REPLACE" in defines:
+			defines.append("EMISSION_REPLACE")
+		ints.center_out[i] = int(_float(record, "_EmissionCenterOutEnabled" + n, 0.0) == 1.0)
+		floats.center_out_speed[i] = _float(record, "_EmissionCenterOutSpeed" + n, 5.0)
+		if _float(record, "_ScrollingEmission" + n, 0.0) == 1.0:
+			ints.scroll[i] = 1
+			ints.scroll_vertex_color[i] = int(_float(record, "_EmissionScrollingVertexColor" + n, 0.0) != 0.0)
+			if not "EMISSION_SCROLL" in defines:
+				defines.append("EMISSION_SCROLL")
+			var d: Vector4 = _vector(record, "_EmissiveScroll_Direction" + n, Vector4(0, -10, 0, 0))
+			vectors.scroll_direction[i] = Vector3(d.x, d.y, d.z)
+			floats.scroll_velocity[i] = _float(record, "_EmissiveScroll_Velocity" + n, 10.0)
+			floats.scroll_interval[i] = _float(record, "_EmissiveScroll_Interval" + n, 20.0)
+			floats.scroll_width[i] = _float(record, "_EmissiveScroll_Width" + n, 10.0)
+			floats.scroll_offset[i] = _float(record, "_EmissionScrollingOffset" + n, 0.0)
+		ints.map_uv[i] = int(_float(record, "_EmissionMap%sUV" % n, 0.0))
+		ints.mask_uv[i] = int(_float(record, "_EmissionMask%sUV" % n, 0.0))
+		ints.mask_invert[i] = int(_float(record, "_EmissionMaskInvert" + n, 0.0) != 0.0)
+		ints.global[i] = int(_float(record, "_EmissionMask%dGlobalMask" % i, 0.0))
+		ints.global_blend[i] = int(_float(record, "_EmissionMask%dGlobalMaskBlendType" % i, 2.0))
+	if not any:
+		return
+	for table: Dictionary in [floats, ints, vectors]:
+		for k: String in table:
+			u["emission_" + k] = table[k]
+
+
+## The linear colour `name`, or the theme colour its `theme` index picks (1 to 4, as poiThemeColor reads it).
+static func _themed(record: Dictionary, name: String, theme: String) -> Color:
+	var i := int(_float(record, theme, 0.0))
+	return _theme(record, i - 1) if i >= 1 and i <= 4 else _color(record, name, Color.WHITE)
+
+
+## Poiyomi's theme colour `i` in linear light, turned by its saved hue, saturation and value at its HDR exposure, as
+## its calculateGlobalThemes turns it.
+static func _theme(record: Dictionary, i: int) -> Color:
+	var c: Color = _color(record, "_GlobalThemeColor%d" % i, Color.WHITE)
+	var scale := maxf(1.0, maxf(c.r, maxf(c.g, c.b)))
+	var sdr := Color(c.r / scale, c.g / scale, c.b / scale)
+	var turned := Color.from_hsv(fposmod(sdr.h + _float(record, "_GlobalThemeHue%d" % i, 0.0), 1.0), clampf(sdr.s + _float(record, "_GlobalThemeSaturation%d" % i, 0.0), 0.0, 1.0), clampf(sdr.v + _float(record, "_GlobalThemeValue%d" % i, 0.0), 0.0, 1.0))
+	return Color(turned.r * scale, turned.g * scale, turned.b * scale)
 
 
 ## Binds `property`'s texture, if the model holds it, to `uniform`, and its tiling and offset to `st`.

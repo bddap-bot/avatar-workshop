@@ -164,6 +164,48 @@ uniform int occlusion_uv = 0;
 uniform vec4 occlusion_strengths = vec4(1.0, 0.0, 0.0, 0.0);
 uniform int occlusion_global = 0;
 uniform int occlusion_global_blend = 2;
+#if defined(EMISSION0) || defined(EMISSION1) || defined(EMISSION2) || defined(EMISSION3)
+#define EMITS
+uniform sampler2D emission0_map : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D emission1_map : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D emission2_map : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D emission3_map : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D emission0_mask : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D emission1_mask : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D emission2_mask : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D emission3_mask : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform vec3 emission_color[4];
+uniform vec4 emission_map_st[4];
+uniform vec4 emission_mask_st[4];
+// Unity's pan of the map (xy) and the mask (zw), in UV a twentieth of a second.
+uniform vec4 emission_pan[4];
+uniform vec4 emission_mask_channel[4];
+// The blink's least and greatest strength, its speed and its time offset.
+uniform vec4 emission_blink[4];
+uniform float emission_strength[4];
+uniform float emission_base_mix[4];
+uniform float emission_replace[4];
+uniform float emission_center_out_speed[4];
+uniform int emission_center_out[4];
+uniform int emission_map_uv[4];
+uniform int emission_mask_uv[4];
+uniform int emission_mask_invert[4];
+uniform int emission_global[4];
+uniform int emission_global_blend[4];
+#endif
+// Poiyomi's post-processing multiplier of all it emits.
+uniform float emission_post = 1.0;
+#ifdef EMISSION_SCROLL
+uniform vec3 emission_scroll_direction[4];
+uniform float emission_scroll_velocity[4];
+uniform float emission_scroll_interval[4];
+uniform float emission_scroll_width[4];
+uniform float emission_scroll_offset[4];
+uniform int emission_scroll[4];
+uniform int emission_scroll_vertex_color[4];
+// The mesh's position in Unity's local space, whose X is glTF's negated.
+varying vec3 emission_local;
+#endif
 uniform float outline_width = 0.0;
 uniform float outline_fixed_share = 0.0;
 uniform float outline_max_distance = 1.0;
@@ -187,6 +229,9 @@ void vertex() {
 #endif
 #ifdef SPS
 	sps_bend(VERTEX_ID, MODEL_MATRIX, VERTEX, NORMAL, TANGENT);
+#endif
+#ifdef EMISSION_SCROLL
+	emission_local = VERTEX * vec3(-1.0, 1.0, 1.0);
 #endif
 #ifdef OUTLINE
 	float width = outline_width * dot(textureLod(outline_mask, unity_space(UV, outline_mask_st), 0.0), outline_mask_channel);
@@ -237,7 +282,13 @@ vec3 hue_shifted(vec3 c, float shift) {
 }
 #endif
 
-#if defined(DECAL0) || defined(DECAL1) || defined(DECAL2) || defined(DECAL3) || defined(MATCAP0) || defined(MATCAP1) || defined(CLEARCOAT)
+// A mask texture's `pick` channel, inverted where `invert` is set.
+float channel(vec4 mask, vec4 pick, int invert) {
+	float m = dot(mask, pick);
+	return invert != 0 ? 1.0 - m : m;
+}
+
+#if defined(DECAL0) || defined(DECAL1) || defined(DECAL2) || defined(DECAL3) || defined(MATCAP0) || defined(MATCAP1) || defined(CLEARCOAT) || defined(EMITS)
 // Poiyomi's global mask `index` (from 1; 0 is none) at `uv`, one channel of four textures, white where none is bound.
 float global_mask(int index, vec2 uv) {
 	int i = clamp(index - 1, 0, 15);
@@ -380,8 +431,7 @@ vec2 matcap_uv(int i, vec3 normal, vec3 view, vec3 world_normal, vec3 world_view
 void matcap(int i, vec4 colour, vec4 masks, vec2 st, vec2 mesh_uv, inout vec4 base, inout vec3 glow) {
 	vec4 c = colour * matcap_color[i];
 	c.rgb = mix(c.rgb, c.rgb * base.rgb, matcap_base_mix[i]);
-	float m = dot(masks, matcap_mask_channel[i]);
-	m = matcap_mask_invert[i] != 0 ? 1.0 - m : m;
+	float m = channel(masks, matcap_mask_channel[i], matcap_mask_invert[i]);
 	if (matcap_circle[i].x != 0.0) {
 		float d = distance(vec2(0.5), st);
 		float w = fwidth(d);
@@ -422,10 +472,51 @@ float coat_visibility(float brdf, vec3 light, float facing) {
 }
 #endif
 
+#ifdef EMITS
+// Emission `i` by Poiyomi's applyEmission: its map sample `map` and mask `m` over the base colour `base`, the share
+// that replaces the lit colour added to `replaced` and the whole to `glow`.
+void emit(int i, vec4 map, float m, vec3 base, vec3 at, float time, inout vec3 replaced, inout vec3 glow) {
+	vec3 c = map.rgb * mix(vec3(1.0), base, emission_base_mix[i]) * emission_color[i];
+	float strength = emission_strength[i] * map.a;
+#ifdef EMISSION_SCROLL
+	if (emission_scroll[i] != 0) {
+		float phase = dot(at, emission_scroll_direction[i]) - (time + emission_scroll_offset[i]) * emission_scroll_velocity[i];
+		phase = clamp(fract(phase / emission_scroll_interval[i]), 0.0, 1.0);
+		float width = max(emission_scroll_width[i], 0.0);
+		strength *= (pow(phase, width) + pow(1.0 - phase, width * 4.0)) * 0.5;
+	}
+#endif
+	vec4 b = emission_blink[i];
+	strength *= sin((time + b.w) * b.z) * (b.y - b.x) * 0.5 + (b.x + b.y) * 0.5;
+	vec3 e = max(strength * m * c, vec3(0.0));
+	replaced += e * emission_replace[i];
+	glow += e;
+}
+
+// Emission slot `i`'s map in Unity's texture space: at the mesh's `uv`, panned, or in centre-out mode by how far the
+// surface `facing` faces the view.
+vec2 emission_map_space(int i, vec2 uv, float facing, float time) {
+	vec4 st = emission_map_st[i];
+	if (emission_center_out[i] != 0) {
+		vec2 s = (0.5 + facing * 0.5) * st.xy + time / 20.0 * emission_center_out_speed[i];
+		return vec2(s.x, 1.0 - s.y);
+	}
+	return unity_space(uv, vec4(st.xy, st.zw + time / 20.0 * emission_pan[i].xy));
+}
+
+#define EMISSION_MAP(I, TEX) texture(TEX, emission_map_space(I, emission_map_uv[I] == 1 ? UV2 : UV, abs(dot(NORMAL, VIEW)), CLOCK))
+#define EMISSION_MASK(I, TEX) masked(channel(texture(TEX, unity_space(emission_mask_uv[I] == 1 ? UV2 : UV, vec4(emission_mask_st[I].xy, emission_mask_st[I].zw + CLOCK / 20.0 * emission_pan[I].zw))), emission_mask_channel[I], emission_mask_invert[I]), emission_global[I], emission_global_blend[I], UV)
+#ifdef EMISSION_SCROLL
+#define EMISSION_AT(I) (emission_scroll_vertex_color[I] != 0 ? COLOR.rgb : emission_local)
+#else
+#define EMISSION_AT(I) vec3(0.0)
+#endif
+#define EMISSION_UNMASKED(I) masked(emission_mask_invert[I] != 0 ? 0.0 : 1.0, emission_global[I], emission_global_blend[I], UV)
+#endif
+
 #if defined(RIM0) || defined(RIM1)
 void rim(int i, vec4 tex, vec4 mask, float facing, inout vec3 base, inout vec3 glow) {
-	float m = dot(mask, rim_mask_channel[i]);
-	m = rim_mask_invert[i] != 0 ? 1.0 - m : m;
+	float m = channel(mask, rim_mask_channel[i], rim_mask_invert[i]);
 	float v = pow(rim_invert[i] != 0 ? 1.0 - facing : facing, rim_power[i]) * mix(1.0, mask.a, rim_bias[i]);
 	float width = mix(-0.05, 1.0, rim_width[i]);
 	vec4 color = tex * rim_color[i];
@@ -484,7 +575,9 @@ void fragment() {
 	ivec2 cell = ivec2(int(FRAGCOORD.x), int(up)) % 8;
 	base.a = clamp(base.a - (BAYER[cell.y * 8 + cell.x] - dither_bias) * (1.0 - base.a) * dither_gradient, 0.0, 1.0);
 #endif
+#ifdef FALLBACK_EMISSION
 	EMISSION = emission * texture(emission_texture, UV * emission_uv.xy + emission_uv.zw).rgb;
+#endif
 #if defined(DECAL0) || defined(DECAL1) || defined(DECAL2) || defined(DECAL3)
 	vec4 decal_masks = texture(decal_mask, unity_space(UV, decal_mask_st));
 	vec2 decal_uvs[2] = vec2[](vec2(UV.x, 1.0 - UV.y), vec2(UV2.x, 1.0 - UV2.y));
@@ -524,6 +617,71 @@ void fragment() {
 #endif
 #ifdef RIM1
 	rim(1, texture(rim1_texture, unity_space(UV, rim_texture_st[1])), texture(rim1_mask, unity_space(UV, rim_mask_st[1])), abs(dot(VIEW, mix(NORMAL, mapped, rim_normal[1]))), base.rgb, EMISSION);
+#endif
+#ifdef EMITS
+	vec3 replaced = vec3(0.0);
+	vec3 glow = vec3(0.0);
+#ifdef EMISSION0
+#ifdef EMISSION0_MAP
+	vec4 map0 = EMISSION_MAP(0, emission0_map);
+#else
+	vec4 map0 = vec4(1.0);
+#endif
+#ifdef EMISSION0_MASK
+	float mask0 = EMISSION_MASK(0, emission0_mask);
+#else
+	float mask0 = EMISSION_UNMASKED(0);
+#endif
+	emit(0, map0, mask0, base.rgb, EMISSION_AT(0), CLOCK, replaced, glow);
+#endif
+#ifdef EMISSION1
+#ifdef EMISSION1_MAP
+	vec4 map1 = EMISSION_MAP(1, emission1_map);
+#else
+	vec4 map1 = vec4(1.0);
+#endif
+#ifdef EMISSION1_MASK
+	float mask1 = EMISSION_MASK(1, emission1_mask);
+#else
+	float mask1 = EMISSION_UNMASKED(1);
+#endif
+	emit(1, map1, mask1, base.rgb, EMISSION_AT(1), CLOCK, replaced, glow);
+#endif
+#ifdef EMISSION2
+#ifdef EMISSION2_MAP
+	vec4 map2 = EMISSION_MAP(2, emission2_map);
+#else
+	vec4 map2 = vec4(1.0);
+#endif
+#ifdef EMISSION2_MASK
+	float mask2 = EMISSION_MASK(2, emission2_mask);
+#else
+	float mask2 = EMISSION_UNMASKED(2);
+#endif
+	emit(2, map2, mask2, base.rgb, EMISSION_AT(2), CLOCK, replaced, glow);
+#endif
+#ifdef EMISSION3
+#ifdef EMISSION3_MAP
+	vec4 map3 = EMISSION_MAP(3, emission3_map);
+#else
+	vec4 map3 = vec4(1.0);
+#endif
+#ifdef EMISSION3_MASK
+	float mask3 = EMISSION_MASK(3, emission3_mask);
+#else
+	float mask3 = EMISSION_UNMASKED(3);
+#endif
+	emit(3, map3, mask3, base.rgb, EMISSION_AT(3), CLOCK, replaced, glow);
+#endif
+	EMISSION += glow;
+#endif
+	EMISSION = max(EMISSION * emission_post, vec3(0.0));
+#ifdef EMISSION_REPLACE
+	// Poiyomi's lerp overshoots past a greatest channel of one and clamps the lit colour at zero; a lit share below
+	// zero would darken the emission added past it instead.
+	float lerp_by = max(replaced.r, max(replaced.g, replaced.b));
+	float keep = max(1.0 - lerp_by, 0.0);
+	EMISSION += clamp(replaced, 0.0, 1.0) * lerp_by;
 #endif
 	ALBEDO = base.rgb;
 #ifdef CLEARCOAT
@@ -569,6 +727,13 @@ void fragment() {
 	shade = mix(shade, shade * base.rgb, shadow_main);
 	shade2 = base.rgb * shadow2_color.rgb;
 	shade2 = mix(shade2, shade2 * base.rgb, shadow_main);
+#endif
+#ifdef EMISSION_REPLACE
+	ALBEDO *= keep;
+#ifdef SHADOW
+	shade *= keep;
+	shade2 *= keep;
+#endif
 #endif
 	ROUGHNESS = 1.0;
 	METALLIC = 0.0;

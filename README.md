@@ -346,8 +346,8 @@ values fall back to MToon's defaults. [`vrm-reference/mtoon`](vrm-reference/mtoo
 ## lilToon and Poiyomi
 
 `AvatarScene.instance` draws each `liltoon` and `poiyomi` material record with `toon.gd`, lit as the shader lights
-it from the record's saved properties (`toon.gdshaderinc`) in the record's render state, with the glTF fallback's
-emission. The base colour and texture, with Unity's tiling and offset, are lit by each light's colour clamped to the
+it from the record's saved properties (`toon.gdshaderinc`) in the record's render state, lilToon with the glTF
+fallback's emission. The base colour and texture, with Unity's tiling and offset, are lit by each light's colour clamped to the
 shader's minimum and maximum, as both shaders clamp theirs, so a flat-lit surface lit past the maximum keeps its texture's
 colour, whichever way it faces. lilToon with shadows on darkens toward its shadow colour (with its shadow colour
 texture and main colour share) by its border, blur and strength over the half-Lambert term, then toward its second
@@ -373,7 +373,15 @@ the texture's mip levels; and then each of its two rim lights in Poiyomi's own s
 surface (turned toward the normal map's normal by its normal strength, inverted, raised to its power, cut by its
 width and sharpness, scaled by its mask and bias), in its colour,
 texture, base colour share and brightness, added, replacing, multiplying, mixed or screened at its blend alpha,
-with its emission. Godot adds the scene's ambient light outside that clamp and unshadowed, and clamps each light
+with its emission. Its four emissions then each glow by their strength, map (on its UV set, panned, or read by
+facing in centre-out mode) and its alpha, mask channel (inverted, then blended with its global mask), colour or theme
+colour (the theme colour turned by its saved hue, saturation and value at its HDR exposure), base colour share,
+scrolling over the mesh's position or vertex colour and blinking at their speeds; the share of them each replaces moves
+the lit colour toward their clamped sum by its greatest channel, and then all of them add past it. Past a greatest
+channel of one, Poiyomi's lerp overshoots and clamps the lit colour at zero before they add; here none of the lit
+colour is left, which agrees where the lit colour or that channel of the replacing colour is zero. The lerp also takes
+from point and spot lights, which Poiyomi adds after it. They are drawn as with no AudioLink texture, as in a
+world without AudioLink. The post-processing emission multiplier scales all of Poiyomi's emission. Godot adds the scene's ambient light outside that clamp and unshadowed, and clamps each light
 on its own, so several lights or strong ambient light read brighter than either shader draws them; Poiyomi's Flat
 mode in its own light colour mode takes the ambient light under its cap once the host gives `RenderState.set_ambient`
 the environment, again whenever its ambient light changes, which must be a colour source (one global value, whichever
@@ -391,8 +399,8 @@ its strength, smoothness, reflection and specular maps, masks and tints, both da
 (the least of their channels, each weighed by its strength, read from UV0 or UV1, unpanned) and their global mask, lit by each light or unlit by its lit-fallback
 share, each saturated on its own, so several lights can carry it past one where Poiyomi saturates the sum. Its other outline modes, lilToon's outlines, normal maps, lilToon's matcaps, rim lights and hue
 shift, Poiyomi's rim lights in other styles and their hue shifts, shadow masks and alpha, its gradient and
-light-direction matcap UV modes, its decals' mirrored UV modes, depth, hue shift and audio link, its PBR layer and
-dissolve are not drawn. Malformed values
+light-direction matcap UV modes, its decals' mirrored UV modes, its emissions' fluorescence, glow in the dark, hue
+shift, scrolling curve, theme hue speed and UV sets past the second, depth, hue shift and audio link, its PBR layer and dissolve are not drawn. Malformed values
 fall back to the shaders' defaults.
 
 UniVRM blends in linear light, as stock Godot's renderers do. An engine patched to store the square root of linear

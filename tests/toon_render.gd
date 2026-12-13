@@ -168,6 +168,20 @@ func run() -> void:
 	var mixed := base.lerp(Color(base.r * c.r, base.g * c.g, base.b * c.b), 0.5)
 	check(close(centre(multiplied), Color(mixed.r + c.r * 0.5, mixed.g + c.g * 0.5, mixed.b + c.b * 0.5)), "the second rim light multiplies by its base-tinted colour at its blend alpha and glows by its emission")
 
+	# Poiyomi's emissions, worked from its applyEmission: strength times mask times colour, added past the lit colour;
+	# the replacing share first moves the lit colour toward the clamped emission by its greatest channel.
+	check(close(centre(await draw({"_EnableEmission": f(1), "_EmissionStrength": f(0.25), "_EmissionColor": {"color": [1.0, 0.0, 0.0, 1.0]}})), plus(base, Color.RED, 0.25)), "an emission adds its colour at its strength")
+	check(close(centre(await draw({"_EnableEmission": f(1), "_EmissionStrength": f(0.5), "_EmissionColor": {"color": [0.0, 0.0, 1.0, 1.0]}, "_EmissionReplace0": f(1)})), plus(base * 0.5, Color.BLUE, 0.75)), "a replacing emission of 0.5 halves the lit colour, adds its clamped colour by half and itself")
+	check(close(centre(await draw({"_EnableEmission": f(1), "_EmissionStrength": f(2), "_EmissionColor": {"color": [1.0, 0.0, 0.0, 1.0]}, "_EmissionReplace0": f(1)})), Color.RED), "a replacing emission past one leaves none of the lit colour")
+	check(close(centre(await draw({"_EnableEmission": f(1), "_EmissionStrength": f(0.25), "_EmissionColor": {"color": [1.0, 0.0, 0.0, 1.0]}, "_PPEmissionMultiplier": f(0.5)})), plus(base, Color.RED, 0.125)), "the post-processing multiplier scales what it emits")
+	var half_blue := [solid(Color(0.0, 0.0, 1.0, 0.5))]
+	check(close(centre(await draw({"_EnableEmission1": f(1), "_EmissionStrength1": f(1), "_EmissionMap1": {"texture": {"texture": 0, "tiling": [1, 1], "offset": [0, 0]}}}, false, half_blue)), plus(base, Color.BLUE, 0.5)), "the second slot's map colours it and its alpha scales its strength")
+	var globally := {"_EnableEmission3": f(1), "_EmissionStrength3": f(0.5), "_EmissionMask3GlobalMask": f(7), "_GlobalMaskTexture1": {"texture": {"texture": 0, "tiling": [1, 1], "offset": [0, 0]}}}
+	check(close(centre(await draw(globally, false, [solid(Color(0.25, 0.5, 0.75, 1.0))], null, Basis(), ["POI_GLOBALMASK_TEXTURES"])), plus(base, Color.WHITE, 0.375)), "the fourth slot without a mask of its own by global mask 7")
+	var quarter := [solid(Color(0.25, 0.5, 0.75, 1.0))]
+	var themed := {"_EnableEmission2": f(1), "_EmissionStrength2": f(0.5), "_EmissionColor2ThemeIndex": f(2), "_GlobalThemeColor1": {"color": [0.0, 1.0, 0.0, 1.0]}, "_EmissionMask2": {"texture": {"texture": 0, "tiling": [1, 1], "offset": [0, 0]}}, "_EmissionMask2Channel": f(2), "_EmissionMaskInvert2": f(1)}
+	check(close(centre(await draw(themed, false, quarter)), plus(base, Color.GREEN, 0.125)), "the third slot in theme colour 1 by its mask's blue, inverted")
+
 	# Poiyomi's decals, worked from its applyDecals: a slot without a texture is its colour over the whole UV square,
 	# its alpha its colour's alpha times its mask channel, global mask, blend alpha and alpha intensity.
 	var tint := Color(0.25, 0.5, 1.0)
