@@ -5,7 +5,8 @@ Prints counts and scores; the tables it writes into RUNTIME_DIR name the avatar'
 With `--split` it also scores the rest overlap above and within the frame's bottom FRACTION of rows.
 Where RUNTIME_DIR/id holds the runtime's material id renders and records (`replay/render.sh`), it also scores the image
 error over each shader family's pixels, and at the settle render each material record's CIELAB difference from the
-reference over its id pixels, into RUNTIME_DIR/compare-records.tsv."""
+reference over its id pixels and how many of them lie over the reference's background, into
+RUNTIME_DIR/compare-records.tsv."""
 import collections
 import csv
 import json
@@ -99,10 +100,6 @@ def background(reference):
     return json.loads((reference / "camera.json").read_text())["background"]
 
 
-def rest_overlap(reference, ref_rest, run_rest):
-    return overlap(silhouette(ref_rest, background(reference)), silhouette(run_rest, background(reference)))
-
-
 def settle_render(reference, steps=None):
     """The name of the reference's render at its settle step."""
     steps = steps or {int(r[0]): {"label": r[4]} for r in rows(reference / "steps.tsv")}
@@ -151,7 +148,7 @@ def records(runtime, name, ref, run, ref_cover):
     for m in np.unique(material[(material >= 0) & (material < len(shaders))]):
         mask = material == m
         out.append({"record": int(m), "shader": shaders[m], "pixels": int(mask.sum()),
-                    "background": int((mask & ~ref_cover).sum()), **colour_difference(ref, run, mask)})
+                    "over_background": int((mask & ~ref_cover).sum()), **colour_difference(ref, run, mask)})
     return sorted(out, key=lambda r: -r["pixels"])
 
 
@@ -244,15 +241,16 @@ def main(reference, runtime, split=None):
         w = csv.writer(f, delimiter="\t", lineterminator="\n")
         w.writerow(["control", "kind", "result"])
         w.writerows(listing)
-    ref_cover = rest_comparable and silhouette(ref_rest, background(reference))
-    both = rest_comparable and ref_cover & silhouette(run_rest, background(reference))
+    ref_cover = silhouette(ref_rest, background(reference)) if rest_comparable else None
+    run_cover = silhouette(run_rest, background(reference)) if rest_comparable else None
+    both = ref_cover & run_cover if rest_comparable else None
     settle_records = records(runtime, rest_name, ref_rest, run_rest, ref_cover) if rest_comparable else None
     if settle_records is not None:
         with open(runtime / "compare-records.tsv", "w", newline="") as f:
             w = csv.writer(f, delimiter="\t", lineterminator="\n")
             w.writerow(["record", "shader", "pixels", "over reference background", "cielab distance", "lightness difference",
                         "chroma difference"])
-            w.writerows([r["record"], r["shader"], r["pixels"], r["background"], f"{r['distance']:.2f}", f"{r['lightness']:+.2f}", f"{r['chroma']:+.2f}"]
+            w.writerows([r["record"], r["shader"], r["pixels"], r["over_background"], f"{r['distance']:.2f}", f"{r['lightness']:+.2f}", f"{r['chroma']:+.2f}"]
                         for r in settle_records)
     builtin = {c: all(v) for c, v in controls.items() if c.startswith("builtin/")}
     errs = [t["rms_over_length"] for t in per_tip.values()]
@@ -267,7 +265,7 @@ def main(reference, runtime, split=None):
         "builtin_inputs": len(builtin),
         "builtin_inputs_matching": sum(builtin.values()),
         "image_error_rest": float(np.abs(run_rest - ref_rest).mean()) if rest_comparable else None,
-        "rest_overlap": rest_overlap(reference, ref_rest, run_rest) if rest_comparable else None,
+        "rest_overlap": overlap(ref_cover, run_cover) if rest_comparable else None,
         "rest_overlap_split": split_overlap(background(reference), ref_rest, run_rest, split)
         if rest_comparable and split is not None else None,
         "colour_rest": colour_difference(ref_rest, run_rest, both) if rest_comparable and both.any() else None,
