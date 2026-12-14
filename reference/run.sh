@@ -3,7 +3,7 @@
 # AW_CLIPS=<a recording of the scene's avatar> plays each clip it played alone instead of recording (README).
 # AW_UNTIL=<step label> ends the recording after that step. AW_TERMS=<n> adds, to each render, n float images render/NNNN.termK.exr
 # drawn with the global _AwTerm at K, for a project whose shaders return a value of their own for it (README).
-# UNITY names the editor command (default: Unity on PATH); it needs a display (e.g. Xvfb).
+# UNITY names the editor command (default: Unity on PATH); it needs a display (e.g. Xvfb) and a Vulkan driver, and cc with the Vulkan headers builds unity/vulkan-layer.
 # Recordings on one machine take turns in the order they were asked for; AW_TURNS names the queue's directory.
 set -euo pipefail
 [ -f "$1/Packages/manifest.json" ] || { echo "the project has no Packages/manifest.json" >&2; exit 2; }
@@ -65,10 +65,12 @@ stop() { kill "$editor" 2>/dev/null; wait "$editor" || true; exit "$1"; }
 trap 'stop 129' HUP
 trap 'stop 130' INT
 trap 'stop 143' TERM
-wait "$editor"
+status=0
+wait "$editor" || status=$?
 if over=$(grep -s -m1 -E 'uses [0-9]+ texture parameters, more than the [0-9]+ supported by the current graphics device' "$out/unity.log"); then
-  printf '%s\n' "$over" | tee "$out/error.txt" >&2
+  printf '%s\n' "$over" | tee -a "$out/error.txt" >&2
   rm -f "$out/done"
   exit 1
 fi
+[ "$status" = 0 ] || exit "$status"
 test -f "$out/done"

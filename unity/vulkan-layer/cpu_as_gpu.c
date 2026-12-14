@@ -46,8 +46,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL aw_cpu_as_gpu_GetInstanceProcAddr(VkIns
   if (!strcmp(n, "vkGetInstanceProcAddr")) return (PFN_vkVoidFunction)aw_cpu_as_gpu_GetInstanceProcAddr;
   if (!strcmp(n, "vkCreateInstance")) return (PFN_vkVoidFunction)create_instance;
   if (!strcmp(n, "vkCreateDevice")) return (PFN_vkVoidFunction)create_device;
-  if (!strcmp(n, "vkGetPhysicalDeviceProperties")) return (PFN_vkVoidFunction)props;
-  if (!strcmp(n, "vkGetPhysicalDeviceProperties2")) return (PFN_vkVoidFunction)props2;
-  if (!strcmp(n, "vkGetPhysicalDeviceProperties2KHR")) return (PFN_vkVoidFunction)props2khr;
+  if (!strcmp(n, "vkGetPhysicalDeviceProperties") && next_props) return (PFN_vkVoidFunction)props;
+  if (!strcmp(n, "vkGetPhysicalDeviceProperties2") && next_props2) return (PFN_vkVoidFunction)props2;
+  if (!strcmp(n, "vkGetPhysicalDeviceProperties2KHR") && next_props2khr) return (PFN_vkVoidFunction)props2khr;
   return next_gipa ? next_gipa(i, n) : NULL;
 }

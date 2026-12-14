@@ -4,6 +4,14 @@ run=$(cd "$(dirname "$0")/../reference" && pwd)/run.sh
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export AW_TURNS=$work/turns UNITY=$work/unity
+mkdir -p "$work/bin"
+cat > "$work/bin/cc" <<'EOF'
+#!/bin/sh
+while [ "$1" != -o ]; do shift; done
+touch "$2"
+EOF
+chmod +x "$work/bin/cc"
+export PATH=$work/bin:$PATH
 mkdir -p "$work/project/Packages/com.vrchat.avatars" "$work/project/Packages/lyuma.av3emulator"
 echo '{"dependencies":{}}' > "$work/project/Packages/manifest.json"
 cat > "$UNITY" <<'EOF'
@@ -60,6 +68,5 @@ limit="Shader 'S' uses 33 texture parameters, more than the 32 supported by the 
 if AW_FAKE_LOG=$limit AW_FAKE_SECONDS=0 record over; then fail "a recording whose log names a shader over the device's texture limit passed"; fi
 [ ! -e "$work/out/over/done" ] || fail "the over-limit recording kept done"
 grep -qxF "$limit" "$work/out/over/error.txt" || fail "the over-limit recording's error.txt lacks the log line"
-: > "$AW_LOG"
 echo "a shader over the device's texture limit fails its recording"
 echo "recording turns: ok"
