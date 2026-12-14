@@ -1,0 +1,1 @@
+{"file_format_version":"1.1.2","layer":{"name":"VK_LAYER_AW_cpu_as_gpu","type":"GLOBAL","library_path":"./libVkLayer_aw_cpu_as_gpu.so","api_version":"1.4.0","implementation_version":"1","description":"reports a CPU Vulkan device as an integrated GPU, which Unity's Vulkan device otherwise refuses","functions":{"vkGetInstanceProcAddr":"aw_cpu_as_gpu_GetInstanceProcAddr"}}}

@@ -509,8 +509,8 @@ No asset downloads are needed.
 
 `reference/` is a Unity editor package that records how an avatar behaves under the VRChat SDK,
 for comparing runtimes against it, as `docs/model.md` ("Measurement") describes. It needs
-Unity 2022.3 with graphics (a display; Xvfb with software GL works), `com.vrchat.avatars` 3.7 or
-later and [Av3Emulator](https://github.com/lyuma/Av3Emulator) 3.4 (MIT) in the avatar's project;
+Unity 2022.3 with graphics (a display; Xvfb works), a Vulkan driver (lavapipe works), `cc` and the Vulkan headers,
+`com.vrchat.avatars` 3.7 or later and [Av3Emulator](https://github.com/lyuma/Av3Emulator) 3.4 (MIT) in the avatar's project;
 the SDK and the emulator are installed there, never copied here.
 
 `reference/run.sh PROJECT OUT [SCENE] [AVATAR]` adds the package and the exporter to `PROJECT`, runs lilToon's
@@ -535,7 +535,11 @@ composition probe (`reference/Editor/HumanProbe.cs`), with `SCENE` `blend` the b
 Recordings started on one machine take turns in the order they were asked for, each waiting for those asked
 before it, so callers need not coordinate; a waiting one prints how many are ahead and how long it has waited,
 and one that dies frees its turn; a signal to the script stops its editor with it. `AW_TURNS` names the queue's directory (`/tmp/avatar-workshop-recordings` unless
-set). `tests/recording_turns.sh` checks the order with a stand-in editor. `AW_UNTIL` names a step label after which the recording ends.
+set). The editor draws through Vulkan, which admits more texture parameters per shader than OpenGL's 32, as the Direct3D 11 VRChat
+draws through on PC does: Unity refuses a CPU Vulkan device, so `run.sh` builds
+`unity/vulkan-layer/`, a layer that reports one as an integrated GPU. Unity falls back to OpenGL when Vulkan fails,
+and a recording whose `unity.log` names a shader over its device's texture limit fails, with that line in
+`error.txt`, as such a shader is not drawn. `tests/recording_turns.sh` checks the order and that failure with a stand-in editor. `AW_UNTIL` names a step label after which the recording ends.
 It must name one step; the recording's `meta.json` records it. `AW_TERMS=<n>` adds, to each render, `n` linear float
 images `render/NNNN.termK.exr`, drawn again without MSAA, cleared to 0, with the global shader property `_AwTerm` at `K`.
 A project whose shaders are instrumented to return a value of their own for it records that value per pixel, as the

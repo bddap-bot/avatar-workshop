@@ -52,8 +52,13 @@ trap 'cp -p "$original" "$manifest"; rm -f "$original" "$turns/$ticket"' EXIT
 jq --arg p "file:$here" --arg e "file:$(realpath "$here/../unity/com.avatarworkshop.exporter")" \
   '.dependencies["com.avatar-workshop.reference"]=$p | .dependencies["com.avatarworkshop.exporter"]=$e | .dependencies["com.unity.test-framework"] //= "1.1.33"' "$original" > "$manifest"
 rm -rf "$out"; mkdir -p "$out"
-env AW_OUT="$out" AW_SCENE="$scene" AW_AVATAR="$avatar" AW_HARNESS="$harness" \
-  setpriv --pdeathsig KILL "${UNITY:-Unity}" -batchmode -projectPath "$project" \
+layer=$(mktemp -d)
+trap 'cp -p "$original" "$manifest"; rm -rf "$original" "$layer" "$turns/$ticket"' EXIT
+cc -shared -fPIC -O2 -o "$layer/libVkLayer_aw_cpu_as_gpu.so" "$here/../unity/vulkan-layer/cpu_as_gpu.c" ||
+  { echo "building the Vulkan layer needs cc and the Vulkan headers" >&2; exit 2; }
+cp "$here/../unity/vulkan-layer/VkLayer_aw_cpu_as_gpu.json" "$layer/"
+env VK_LAYER_PATH="$layer" VK_INSTANCE_LAYERS=VK_LAYER_AW_cpu_as_gpu AW_OUT="$out" AW_SCENE="$scene" AW_AVATAR="$avatar" AW_HARNESS="$harness" \
+  setpriv --pdeathsig KILL "${UNITY:-Unity}" -batchmode -force-vulkan -projectPath "$project" \
   -executeMethod AvatarWorkshop.Reference.Harness.Run -logFile "$out/unity.log" 9>&- &
 editor=$!
 stop() { kill "$editor" 2>/dev/null; wait "$editor" || true; exit "$1"; }
@@ -61,4 +66,9 @@ trap 'stop 129' HUP
 trap 'stop 130' INT
 trap 'stop 143' TERM
 wait "$editor"
+if over=$(grep -s -m1 -E 'uses [0-9]+ texture parameters, more than the [0-9]+ supported by the current graphics device' "$out/unity.log"); then
+  printf '%s\n' "$over" | tee "$out/error.txt" >&2
+  rm -f "$out/done"
+  exit 1
+fi
 test -f "$out/done"

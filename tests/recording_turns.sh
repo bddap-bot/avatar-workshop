@@ -13,6 +13,7 @@ echo $$ > "$AW_OUT/pid"
 echo "start $name" >> "$AW_LOG"
 read -rt "${AW_FAKE_SECONDS:-2}" <> "$AW_IDLE" || true
 echo "end $name" >> "$AW_LOG"
+[ -z "${AW_FAKE_LOG:-}" ] || echo "$AW_FAKE_LOG" >> "$AW_OUT/unity.log"
 touch "$AW_OUT/done"
 EOF
 chmod +x "$UNITY"
@@ -55,4 +56,10 @@ for sig in TERM KILL; do
   [ ! -e "/proc/$(cat "$work/out/$sig/pid")" ] || fail "the editor outlived its recording after $sig"
   echo "$sig sent to a recording's script alone: its editor stopped and the next ran"
 done
+limit="Shader 'S' uses 33 texture parameters, more than the 32 supported by the current graphics device."
+if AW_FAKE_LOG=$limit AW_FAKE_SECONDS=0 record over; then fail "a recording whose log names a shader over the device's texture limit passed"; fi
+[ ! -e "$work/out/over/done" ] || fail "the over-limit recording kept done"
+grep -qxF "$limit" "$work/out/over/error.txt" || fail "the over-limit recording's error.txt lacks the log line"
+: > "$AW_LOG"
+echo "a shader over the device's texture limit fails its recording"
 echo "recording turns: ok"
