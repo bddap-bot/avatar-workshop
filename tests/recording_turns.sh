@@ -22,11 +22,9 @@ echo "start $name" >> "$AW_LOG"
 read -rt "${AW_FAKE_SECONDS:-2}" <> "$AW_IDLE" || true
 echo "end $name" >> "$AW_LOG"
 touch "$AW_OUT/done"
-if [ -n "${AW_FAKE_LOG:-}" ]; then
-  echo "$AW_FAKE_LOG" >> "$AW_OUT/unity.log"
-  printf 'harness error' > "$AW_OUT/error.txt"
-  exit 3
-fi
+[ -z "${AW_FAKE_LOG:-}" ] || echo "$AW_FAKE_LOG" >> "$AW_OUT/unity.log"
+[ -z "${AW_FAKE_ERROR:-}" ] || printf '%s' "$AW_FAKE_ERROR" > "$AW_OUT/error.txt"
+exit "${AW_FAKE_STATUS:-0}"
 EOF
 chmod +x "$UNITY"
 export AW_LOG=$work/log AW_IDLE=$work/idle
@@ -69,9 +67,17 @@ for sig in TERM KILL; do
   echo "$sig sent to a recording's script alone: its editor stopped and the next ran"
 done
 limit="Shader 'S' uses 33 texture parameters, more than the 32 supported by the current graphics device."
-if AW_FAKE_LOG=$limit AW_FAKE_SECONDS=0 record over; then fail "a recording whose log names a shader over the device's texture limit passed"; fi
+if AW_FAKE_LOG=$limit AW_FAKE_ERROR='harness error' AW_FAKE_STATUS=3 AW_FAKE_SECONDS=0 record over; then
+  fail "a failed recording whose log names a shader over the device's texture limit passed"
+fi
 [ ! -e "$work/out/over/done" ] || fail "the over-limit recording kept done"
 grep -qxF "$limit" "$work/out/over/error.txt" || fail "the over-limit recording's error.txt lacks the log line"
 grep -qx 'harness error' "$work/out/over/error.txt" || fail "the harness's own error.txt line was not kept whole"
-echo "a shader over the device's texture limit fails its recording"
+echo "a failed recording whose log names a shader over the device's texture limit keeps both errors"
+if AW_FAKE_LOG=$limit AW_FAKE_SECONDS=0 record quiet; then
+  fail "an editor that exited 0 while its log named a shader over the device's texture limit passed"
+fi
+[ ! -e "$work/out/quiet/done" ] || fail "the quiet over-limit recording kept done"
+grep -qxF "$limit" "$work/out/quiet/error.txt" || fail "the quiet over-limit recording's error.txt lacks the log line"
+echo "an editor that exits 0 while its log names a shader over the device's texture limit fails its recording"
 echo "recording turns: ok"

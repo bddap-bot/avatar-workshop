@@ -1023,7 +1023,8 @@ Lambert and the directional light's attenuation, 4 the light's colour as capped 
 material its colour. Then `reference/compare.py RECORDING OUT` scores it. Its `colour_rest` is, over the pixels both
 settle silhouettes cover, the mean CIE76 distance (D65) and the runtime's mean CIELAB lightness and chroma less the
 reference's; `records_rest` and `OUT/compare-records.tsv` hold the same over each material record's pixels in the id
-pass of the settle render, with their count. The renderer writes no `tips.tsv` or `menu.tsv`, so its tip and menu
+pass of the settle render, with their count and how many of them lie where the reference's settle silhouette is
+background. The renderer writes no `tips.tsv` or `menu.tsv`, so its tip and menu
 scores read as unmatched. `--split FRACTION` adds `rest_overlap_split`, the rest overlap above and within the frame's bottom
 FRACTION of rows, each silhouette taken whole. Where part of a frame is drawn by particles Unity lays out anew each play,
 the reference is one layout of many: `reference/seeds.py RECORDING FRACTION OUT...`, over replays drawn under different

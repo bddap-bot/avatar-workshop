@@ -138,9 +138,9 @@ def families(reference, runtime, renders):
     return {f: {"image_error": error[f] / count[f], "pixels": count[f]} for f in sorted(count)}
 
 
-def records(runtime, name, ref, run):
-    """Each material record the runtime's id render of `name` gives a pixel: its index, shader family, pixels and
-    `colour_difference` over them."""
+def records(runtime, name, ref, run, ref_cover):
+    """Each material record the runtime's id render of `name` gives a pixel: its index, shader family, pixels, how many
+    of them lie where `ref_cover` (the reference's silhouette) is background, and `colour_difference` over them."""
     id_dir = runtime / "id"
     id_ = image(id_dir / name)
     if not (id_dir / "materials.json").exists() or id_ is None or id_.shape != ref.shape:
@@ -150,7 +150,8 @@ def records(runtime, name, ref, run):
     out = []
     for m in np.unique(material[(material >= 0) & (material < len(shaders))]):
         mask = material == m
-        out.append({"record": int(m), "shader": shaders[m], "pixels": int(mask.sum()), **colour_difference(ref, run, mask)})
+        out.append({"record": int(m), "shader": shaders[m], "pixels": int(mask.sum()),
+                    "background": int((mask & ~ref_cover).sum()), **colour_difference(ref, run, mask)})
     return sorted(out, key=lambda r: -r["pixels"])
 
 
@@ -243,13 +244,15 @@ def main(reference, runtime, split=None):
         w = csv.writer(f, delimiter="\t", lineterminator="\n")
         w.writerow(["control", "kind", "result"])
         w.writerows(listing)
-    both = rest_comparable and silhouette(ref_rest, background(reference)) & silhouette(run_rest, background(reference))
-    settle_records = records(runtime, rest_name, ref_rest, run_rest) if rest_comparable else None
+    ref_cover = rest_comparable and silhouette(ref_rest, background(reference))
+    both = rest_comparable and ref_cover & silhouette(run_rest, background(reference))
+    settle_records = records(runtime, rest_name, ref_rest, run_rest, ref_cover) if rest_comparable else None
     if settle_records is not None:
         with open(runtime / "compare-records.tsv", "w", newline="") as f:
             w = csv.writer(f, delimiter="\t", lineterminator="\n")
-            w.writerow(["record", "shader", "pixels", "cielab distance", "lightness difference", "chroma difference"])
-            w.writerows([r["record"], r["shader"], r["pixels"], f"{r['distance']:.2f}", f"{r['lightness']:+.2f}", f"{r['chroma']:+.2f}"]
+            w.writerow(["record", "shader", "pixels", "over reference background", "cielab distance", "lightness difference",
+                        "chroma difference"])
+            w.writerows([r["record"], r["shader"], r["pixels"], r["background"], f"{r['distance']:.2f}", f"{r['lightness']:+.2f}", f"{r['chroma']:+.2f}"]
                         for r in settle_records)
     builtin = {c: all(v) for c, v in controls.items() if c.startswith("builtin/")}
     errs = [t["rms_over_length"] for t in per_tip.values()]
