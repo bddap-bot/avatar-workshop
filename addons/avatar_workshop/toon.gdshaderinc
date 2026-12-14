@@ -17,9 +17,40 @@ uniform float light_cap = 1.0;
 uniform float monochrome = 0.0;
 uniform vec3 monochrome_weights = vec3(0.333333);
 uniform float unlit = 0.0;
-#ifdef AMBIENT_UNDER_CAP
+#if defined(AMBIENT_UNDER_CAP) || defined(RAMP)
 // The scene's ambient light in linear light (RenderState.set_ambient).
 global uniform vec3 avatar_ambient;
+#endif
+#ifdef RAMP
+// Poiyomi 6 and 7's ramp lighting. Its ramp is read across at the light map plus the offset, decoded as its image
+// was imported.
+#ifdef RAMP_SRGB
+uniform sampler2D toon_ramp : source_color, hint_default_white, FILTER_toon_ramp, repeat_disable;
+#else
+uniform sampler2D toon_ramp : hint_default_white, FILTER_toon_ramp, repeat_disable;
+#endif
+// 0 ramps from the indirect light, 1 from the ramp times the direct light, 3 by a gradient.
+uniform int ramp_type = 1;
+uniform float ramp_offset = 0.0;
+uniform float ramp_shadow = 1.0;
+uniform float ramp_indirect_share = 0.2;
+uniform float ramp_attenuation = 0.0;
+// Below the threshold, the indirect light is the direct light times the multiplier.
+uniform vec2 ramp_no_indirect = vec2(0.01, 0.5);
+uniform vec2 ramp_gradient = vec2(0.0, 0.5);
+uniform vec3 ramp_start_color = vec3(1.0);
+uniform vec3 ramp_end_color = vec3(1.0);
+uniform float ramp_floor = 0.0;
+uniform sampler2D ramp_occlusion : hint_default_white, FILTER_ramp_occlusion, repeat_enable;
+uniform vec4 ramp_occlusion_st = vec4(1.0, 1.0, 0.0, 0.0);
+uniform float ramp_occlusion_strength = 1.0;
+uniform sampler2D ramp_shadow_mask : hint_default_white, FILTER_ramp_shadow_mask, repeat_enable;
+uniform vec4 ramp_shadow_mask_st = vec4(1.0, 1.0, 0.0, 0.0);
+uniform sampler2D ramp_detail : hint_default_white, FILTER_ramp_detail, repeat_enable;
+uniform vec4 ramp_detail_st = vec4(1.0, 1.0, 0.0, 0.0);
+uniform float ramp_detail_strength = 1.0;
+// The occlusion, the detail shadow and the ramp's strength at the pixel.
+varying vec3 ramp_masks;
 #endif
 uniform vec3 shadow_color = vec3(1.0);
 uniform sampler2D shadow_texture : source_color, hint_default_transparent, FILTER_shadow_texture, repeat_enable;
@@ -53,6 +84,7 @@ uniform float rim_width[2];
 uniform float rim_sharpness[2];
 // 0 add, 1 replace, 2 multiply, 3 mixed, 4 screen.
 uniform int rim_mode[2];
+// Under RIM_LEGACY, Poiyomi 6 and 7's colour bias and brighten share.
 uniform float rim_blend[2];
 uniform float rim_base_mix[2];
 uniform float rim_brightness[2];
@@ -217,6 +249,13 @@ uniform float outline_tint_mix = 0.0;
 
 varying vec3 shade;
 varying vec3 shade2;
+#ifdef TERM
+// The lit colour, which a term pass replaces with its own.
+varying vec3 term_albedo;
+#define LIT_ALBEDO term_albedo
+#else
+#define LIT_ALBEDO ALBEDO
+#endif
 #ifdef CLEARCOAT
 // The coat's mask, specular mask, BRDF roughness and how far the surface faces the view.
 varying vec4 coat;
@@ -519,10 +558,20 @@ vec2 emission_map_space(int i, vec2 uv, float facing, float time) {
 void rim(int i, vec4 tex, vec4 mask, float facing, inout vec3 base, inout vec3 glow) {
 	float m = channel(mask, rim_mask_channel[i], rim_mask_invert[i]);
 	float v = pow(rim_invert[i] != 0 ? 1.0 - facing : facing, rim_power[i]) * mix(1.0, mask.a, rim_bias[i]);
+#ifdef RIM_LEGACY
+	// Poiyomi 6 and 7 take the width as the edge itself, where later Poiyomi maps a slider onto it.
+	float width = rim_width[i];
+#else
 	float width = mix(-0.05, 1.0, rim_width[i]);
+#endif
 	vec4 color = tex * rim_color[i];
 	// Poiyomi weighs the rim by its colour's alpha twice, once through the tinted texture.
 	float r = (1.0 - smoothstep(min(rim_sharpness[i], width), width, v)) * rim_color[i].a * color.a * m;
+#ifdef RIM_LEGACY
+	// They lean the colour toward the rim's by its bias and brighten it, then emit the result leaned again.
+	base = mix(base, mix(base, color.rgb, rim_blend[i]) * (1.0 + rim_brightness[i]), r);
+	glow += mix(base, color.rgb, rim_blend[i]) * r * rim_emission[i];
+#else
 	vec3 c = color.rgb * mix(vec3(1.0), base, rim_base_mix[i]) * rim_brightness[i];
 	float a = r * rim_blend[i];
 	switch (rim_mode[i]) {
@@ -543,6 +592,7 @@ void rim(int i, vec4 tex, vec4 mask, float facing, inout vec3 base, inout vec3 g
 			break;
 	}
 	glow += c * r * rim_emission[i];
+#endif
 }
 #endif
 
@@ -718,6 +768,11 @@ void fragment() {
 	coat = vec4(strength.x, strength.w * occlusion, brdf, facing);
 	EMISSION += clamp(coat_reflection * coat_visibility(brdf, vec3(1.0), facing) * strength.x, 0.0, 1.0) * (1.0 - clearcoat_lit_fallback);
 #endif
+#ifdef RAMP
+	ramp_masks = vec3(mix(1.0, aw_sample(ramp_occlusion, SAMPLING_ramp_occlusion, unity_space(UV, ramp_occlusion_st)).r, ramp_occlusion_strength),
+		mix(1.0, aw_sample(ramp_detail, SAMPLING_ramp_detail, unity_space(UV, ramp_detail_st)).r, ramp_detail_strength),
+		aw_sample(ramp_shadow_mask, SAMPLING_ramp_shadow_mask, unity_space(UV, ramp_shadow_mask_st)).r * ramp_shadow);
+#endif
 #ifdef SHADOW
 #ifdef SHADOW_OWN_ST
 	vec4 tex = aw_sample(shadow_texture, SAMPLING_shadow_texture, unity_space(UV, shadow_st));
@@ -752,6 +807,20 @@ void fragment() {
 	ALPHA = base.a;
 	ALPHA_SCISSOR_THRESHOLD = alpha_cutoff;
 #endif
+#ifdef TERM
+	// 1: the lit colour over the base colour, ambient light included; 2: the base colour; 3: the toon band, half
+	// Lambert and the shadow map's attenuation; 4: the light's colour as capped; 5: the emission. 1, 3 and 4 pass
+	// through light() with an albedo of one.
+	term_albedo = ALBEDO;
+	if (TERM > 0) {
+		EMISSION = TERM == 2 ? base.rgb : TERM == 5 ? EMISSION : vec3(0.0);
+		ALBEDO = vec3(TERM == 1 || TERM == 3 || TERM == 4 ? 1.0 : 0.0);
+		AO = TERM == 1 ? 1.0 : 0.0;
+#if defined(SQUARE_ROOT_BLEND) || defined(BLEND)
+		ALPHA = 1.0;
+#endif
+	}
+#endif
 }
 
 // lilToon's toon edge: 0 below the border's blurred band, 1 above it.
@@ -762,6 +831,11 @@ float edge(float value, float border, float blur, float range) {
 }
 
 void light() {
+#ifdef TERM
+	vec3 diffuse_before = DIFFUSE_LIGHT;
+	vec3 specular_before = SPECULAR_LIGHT;
+	float band = 1.0;
+#endif
 	vec3 light = LIGHT_COLOR / PI * (LIGHT_IS_DIRECTIONAL ? 1.0 : ATTENUATION);
 #ifdef AMBIENT_UNDER_CAP
 	// Poiyomi's own light colour takes the ambient probe into the directional light, each weighed by its luminance
@@ -806,12 +880,48 @@ void light() {
 	float edged = edge(received, shadow_border, shadow_blur, shadow_edge_range);
 	vec3 dark = mix(shade, shade2, shadow2_color.a * (1.0 - edge(lambert * mix(1.0, cast, shadow2_receive), shadow2_border, shadow2_blur, 0.0)));
 	// Godot multiplies DIFFUSE_LIGHT by ALBEDO, the lit colour; the shadow colour's share goes past it.
-	dark = mix(min(dark, ALBEDO), ALBEDO, edged * shadow_edge_color);
+	dark = mix(min(dark, LIT_ALBEDO), LIT_ALBEDO, edged * shadow_edge_color);
 	DIFFUSE_LIGHT += light * lit;
 	SPECULAR_LIGHT += light * (1.0 - lit) * dark;
+#ifdef TERM
+	band = lit;
+#endif
+#elif defined(RAMP)
+	if (LIGHT_IS_DIRECTIONAL) {
+		// The ambient probe is flat (the replay refuses another), so its length, its value below and its value along
+		// the normal are all the ambient light, and the light map spans the light's grey alone.
+		vec3 lit_color = clamp(avatar_ambient * ramp_masks.x + clamp(LIGHT_COLOR / PI, 0.0, 1.0), 0.0, 1.0);
+		vec3 direct = clamp(mix(avatar_ambient, lit_color, 1.0 - ramp_indirect_share), 0.0, 1.0);
+		vec3 indirect = clamp(avatar_ambient, 0.0, 1.0);
+		direct = mix(direct, vec3(dot(direct, monochrome_weights)), monochrome);
+		indirect = mix(indirect, vec3(dot(indirect, monochrome_weights)), monochrome);
+		if (max(indirect.r, max(indirect.g, indirect.b)) <= ramp_no_indirect.x) {
+			indirect = direct * ramp_no_indirect.y;
+		}
+		float grey = dot(lit_color, vec3(1.0 / 3.0));
+		float map = smoothstep(0.0, grey, (0.5 * dot(NORMAL, LIGHT) + 0.5) * grey * mix(1.0, ATTENUATION, ramp_attenuation)) * ramp_masks.y;
+		vec3 ramped = mix(vec3(1.0), texture(toon_ramp, vec2(map + ramp_offset)).rgb, ramp_masks.z);
+		vec3 lit_by = ramp_type == 0 ? mix(indirect * ramp_masks.x, direct, ramped)
+			: ramp_type == 3 ? mix(clamp(direct * ramp_start_color, 0.0, 1.0), clamp(indirect * ramp_end_color * ramp_masks.x, 0.0, 1.0), smoothstep(ramp_gradient.x, ramp_gradient.y, 1.0 - map))
+			: mix(ramped * direct * ramp_masks.x, direct, ramped);
+		DIFFUSE_LIGHT += max(lit_by, vec3(ramp_floor)) - avatar_ambient;
+#ifdef TERM
+		band = ramped.r;
+#endif
+	} else {
+		DIFFUSE_LIGHT += light * max(dot(NORMAL, LIGHT), 0.0);
+	}
 #elif defined(AMBIENT_UNDER_CAP)
 	DIFFUSE_LIGHT += light - (LIGHT_IS_DIRECTIONAL ? avatar_ambient : vec3(0.0));
 #else
 	DIFFUSE_LIGHT += light;
+#endif
+#ifdef TERM
+	if (TERM > 0) {
+		vec3 term = TERM == 1 ? DIFFUSE_LIGHT - diffuse_before + (SPECULAR_LIGHT - specular_before) / max(term_albedo, vec3(1e-4))
+			: TERM == 3 ? vec3(band, 0.5 * dot(NORMAL, LIGHT) + 0.5, ATTENUATION) : TERM == 4 ? light : vec3(0.0);
+		DIFFUSE_LIGHT = diffuse_before + (LIGHT_IS_DIRECTIONAL || TERM == 1 ? term : vec3(0.0));
+		SPECULAR_LIGHT = specular_before;
+	}
 #endif
 }

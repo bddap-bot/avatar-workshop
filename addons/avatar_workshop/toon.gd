@@ -13,6 +13,8 @@ const POIYOMI_CUSTOM_LIGHT_COLOR := 0
 const POIYOMI_MULTILAYER := 1
 const POIYOMI_REALISTIC := 6
 const POIYOMI_SHADEMAP := 4
+## Poiyomi 6 and 7's `_LightingType` that lights as Unity's Standard shader does.
+const POIYOMI_RAMP_REALISTIC := 2
 ## The keyword that compiles in each of Poiyomi's decal slots and its first two matcaps, and the toggle that sets it.
 const DECAL_KEYWORDS: Array[String] = ["GEOM_TYPE_BRANCH", "GEOM_TYPE_BRANCH_DETAIL", "GEOM_TYPE_FROND", "DEPTH_OF_FIELD_COC_VIEW"]
 const DECAL_TOGGLES: Array[String] = ["_DecalEnabled", "_DecalEnabled1", "_DecalEnabled2", "_DecalEnabled3"]
@@ -131,13 +133,17 @@ static func _poiyomi(record: Dictionary, textures: Array, cubemaps: Array, u: Di
 		u.global_mask_st = st
 	_decals(record, textures, u, defines)
 	_matcaps(record, textures, u, defines)
-	_rims(record, textures, u, defines)
+	var legacy := _saves_lighting_type(record)
+	_rims(record, textures, u, defines, legacy)
 	_emissions(record, textures, u, defines)
 	u.emission_post = _float(record, "_PPEmissionMultiplier", 1.0)
 	if defines.any(func(x: String) -> bool: return x.begins_with("MATCAP") or x.begins_with("RIM")) and _bind(record, textures, u, "_BumpMap", "normal_map"):
 		defines.append("NORMAL_MAPPED")
 		u.normal_scale = _float(record, "_BumpScale", 1.0)
 	_clearcoat(record, textures, cubemaps, u, defines)
+	if legacy:
+		_ramp_lighting(record, textures, u, defines)
+		return
 	var mode := int(_float(record, "_LightingMode", POIYOMI_FLAT))
 	match mode:
 		POIYOMI_FLAT:
@@ -157,6 +163,46 @@ static func _poiyomi(record: Dictionary, textures: Array, cubemaps: Array, u: Di
 			u.shadow_blur = 0.2
 			u.shadow_strength = _float(record, "_ShadowStrength", 1.0)
 			u.shadow_receive = 1.0
+
+
+## Whether `record` is Poiyomi 6's or 7's, which save `_LightingType` and no `_LightingMode`; a later record can keep
+## their other properties from an upgrade.
+static func _saves_lighting_type(record: Dictionary) -> bool:
+	return RenderState.number(record, "_LightingType") != null and RenderState.number(record, "_LightingMode") == null
+
+
+## Poiyomi 6 and 7's lighting, which their records save as `_LightingType` in place of `_LightingMode` (README.md,
+## "lilToon and Poiyomi").
+static func _ramp_lighting(record: Dictionary, textures: Array, u: Dictionary, defines: Array[String]) -> void:
+	var kind := int(_float(record, "_LightingType", 1.0))
+	if kind == POIYOMI_RAMP_REALISTIC:
+		defines.append("LAMBERT")
+		return
+	RenderState.declare_ambient()
+	defines.append("RAMP")
+	var ramp := {}
+	if _bind(record, textures, ramp, "_ToonRamp", "texture"):
+		u.toon_ramp = ramp.texture
+		if (ramp.texture as Texture2D).get_meta(RenderState.SRGB, false):
+			defines.append("RAMP_SRGB")
+	u.ramp_type = kind
+	u.ramp_offset = _float(record, "_ShadowOffset", 0.0)
+	u.ramp_shadow = _float(record, "_ShadowStrength", 1.0)
+	u.ramp_indirect_share = _float(record, "_LightingIndirectContribution", 0.2)
+	u.ramp_attenuation = _float(record, "_AttenuationMultiplier", 0.0)
+	u.ramp_no_indirect = Vector2(_float(record, "_LightingNoIndirectThreshold", 0.01), _float(record, "_LightingNoIndirectMultiplier", 0.5))
+	u.ramp_gradient = Vector2(_float(record, "_LightingGradientStart", 0.0), _float(record, "_LightingGradientEnd", 0.5))
+	var start := _color(record, "_LightingStartColor", Color.WHITE)
+	var end := _color(record, "_LightingEndColor", Color.WHITE)
+	u.ramp_start_color = Vector3(start.r, start.g, start.b)
+	u.ramp_end_color = Vector3(end.r, end.g, end.b)
+	u.ramp_floor = u.light_floor
+	u.light_floor = 0.0
+	if _bind(record, textures, u, "_LightingAOTex", "ramp_occlusion"):
+		u.ramp_occlusion_strength = _float(record, "_AOStrength", 1.0)
+	_bind(record, textures, u, "_LightingShadowMask", "ramp_shadow_mask")
+	if _bind(record, textures, u, "_LightingDetailShadows", "ramp_detail"):
+		u.ramp_detail_strength = _float(record, "_LightingDetailStrength", 1.0)
 
 
 ## Poiyomi's colour adjustment (README.md, "lilToon and Poiyomi").
@@ -323,8 +369,9 @@ static func _clearcoat(record: Dictionary, textures: Array, cubemaps: Array, u: 
 		u.occlusion_global_blend = int(_float(record, "_LightDataAOGlobalMaskBlendTypeR", 2.0))
 
 
-## Poiyomi's two rim lights in its own style (README.md, "lilToon and Poiyomi"), each its own define, RIM0 and RIM1.
-static func _rims(record: Dictionary, textures: Array, u: Dictionary, defines: Array[String]) -> void:
+## Poiyomi's two rim lights in its own style (README.md, "lilToon and Poiyomi"), each its own define, RIM0 and RIM1;
+## a `legacy` record's as Poiyomi 6 and 7 draw theirs, under RIM_LEGACY.
+static func _rims(record: Dictionary, textures: Array, u: Dictionary, defines: Array[String], legacy: bool) -> void:
 	var floats := {"power": PackedFloat32Array([1, 1]), "width": PackedFloat32Array([0.8, 0.8]), "sharpness": PackedFloat32Array([0.25, 0.25]), "blend": PackedFloat32Array([1, 1]), "base_mix": PackedFloat32Array([0, 0]), "brightness": PackedFloat32Array([1, 1]), "emission": PackedFloat32Array([0, 0]), "bias": PackedFloat32Array([0, 0]), "normal": PackedFloat32Array([1, 1])}
 	var ints := {"invert": PackedInt32Array([0, 0]), "mode": PackedInt32Array([0, 0]), "mask_invert": PackedInt32Array([0, 0])}
 	var vectors := {"color": PackedVector4Array([Vector4.ONE, Vector4.ONE]), "texture_st": PackedVector4Array([Vector4(1, 1, 0, 0), Vector4(1, 1, 0, 0)]), "mask_st": PackedVector4Array([Vector4(1, 1, 0, 0), Vector4(1, 1, 0, 0)]), "mask_channel": PackedVector4Array([Vector4(1, 0, 0, 0), Vector4(1, 0, 0, 0)])}
@@ -347,6 +394,16 @@ static func _rims(record: Dictionary, textures: Array, u: Dictionary, defines: A
 		ints.mode[i] = int(_float(record, "_RimPoiBlendMode" if i == 0 else "_RimPoi2BlendMode", 0.0))
 		var c: Color = _color(record, p + "LightColor", Color.WHITE)
 		vectors.color[i] = Vector4(c.r, c.g, c.b, c.a)
+		if legacy:
+			floats.blend[i] = _float(record, p + "LightColorBias", 0.0)
+			floats.brightness[i] = _float(record, p + "Brighten", 0.0)
+			floats.normal[i] = _float(record, p + "LightNormal", 1.0)
+			floats.power[i] = 1.0
+			floats.base_mix[i] = 0.0
+			floats.bias[i] = 0.0
+			ints.mask_invert[i] = 0
+			# An unbound noise texture is black, which widens the edge; a bound one is not read.
+			floats.width[i] = _float(record, p + "Width", 0.8) + (0.5 * _float(record, p + "WidthNoiseStrength", 0.1) if RenderState.bound_texture(record, textures, p + "WidthNoiseTexture") == null else 0.0)
 		var rim := {}
 		if _bind(record, textures, rim, p + "Tex", "texture"):
 			u["rim%d_texture" % i] = rim.texture
@@ -357,6 +414,8 @@ static func _rims(record: Dictionary, textures: Array, u: Dictionary, defines: A
 		vectors.mask_channel[i] = _channel(record, p + "MaskChannel")
 	if not any:
 		return
+	if legacy:
+		defines.append("RIM_LEGACY")
 	for table: Dictionary in [floats, ints, vectors]:
 		for k: String in table:
 			u["rim_" + k] = table[k]

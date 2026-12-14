@@ -791,9 +791,39 @@ pub struct Material {
 }
 
 impl Material {
-    /// The property `name` as the material draws it: its shader's declared value, else the saved one.
+    /// The property `name` as the material's shader reads it (`resolve`).
     pub fn property(&self, name: &str) -> Option<&MaterialProperty> {
-        self.declared.get(name).or_else(|| self.properties.get(name))
+        self.resolve(name).map(|(_, value)| value)
+    }
+
+    /// The property `name` as the material's shader reads it, with the name it reads it under: declared under its own
+    /// name, else declared under its name, `_` and a suffix where exactly one is (a locked shader renames the
+    /// properties it lets animation set), else saved (a locked shader bakes in the saved value of a property it no
+    /// longer declares).
+    pub fn resolve(&self, name: &str) -> Option<(&str, &MaterialProperty)> {
+        if let Some((key, value)) = self.declared.get_key_value(name) {
+            return Some((key, value));
+        }
+        let prefix = format!("{name}_");
+        let mut renamed = self.declared.range(prefix.clone()..).take_while(|(key, _)| key.starts_with(&prefix));
+        if let (Some((key, value)), None) = (renamed.next(), renamed.next()) {
+            return Some((key, value));
+        }
+        self.properties.get_key_value(name).map(|(key, value)| (key.as_str(), value))
+    }
+
+    /// Each property name `resolve` reads under another, with that name.
+    pub fn renamed(&self) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        for key in self.declared.keys() {
+            for (at, _) in key.match_indices('_').filter(|(at, _)| *at > 0) {
+                let name = &key[..at];
+                if let Some((read, _)) = self.resolve(name).filter(|(read, _)| *read != name) {
+                    out.insert(name.to_string(), read.to_string());
+                }
+            }
+        }
+        out
     }
 }
 

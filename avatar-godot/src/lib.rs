@@ -78,6 +78,24 @@ impl AvatarModel {
         Vector3i::new(s.nearest.into(), s.one_level.into(), s.anisotropy.into())
     }
 
+    /// Each property material record `material`'s shader reads under another name (`Material::renamed`), with that
+    /// name; empty for one out of range.
+    #[func]
+    fn renamed_properties(&self, material: u32) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        for (name, read) in self.avatar.model.materials.get(material as usize).map(|m| m.renamed()).unwrap_or_default() {
+            d.set(&GString::from(name.as_str()).to_variant(), &GString::from(read.as_str()).to_variant());
+        }
+        d
+    }
+
+    /// Whether glTF image `image` holds sRGB-encoded colour, as Unity imported it (the model's `srgbImages`), rather
+    /// than linear data.
+    #[func]
+    fn image_srgb(&self, image: u32) -> bool {
+        self.avatar.model.srgb_images.contains(&avatar_core::model::ImageIndex(image))
+    }
+
     /// Cubemap `cubemap` as six `FORMAT_RGBAH` images in Godot's layer order, which is Unity's, rows as the GPU reads a
     /// cube face, each holding the mip levels Unity holds; an empty array for one out of range or that does not
     /// decode (`Avatar::cube_texture`).

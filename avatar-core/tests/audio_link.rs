@@ -253,6 +253,21 @@ fn a_poiyomi_material_s_terms_come_from_its_resolved_properties() {
 }
 
 #[test]
+fn a_material_reads_each_property_under_the_one_name_its_shader_renamed_it_to() {
+    let m = material(
+        ShaderFamily::Poiyomi,
+        &[("_Alpha_Locked", f(1.0)), ("_Hue_Locked", f(0.5)), ("_Hue_Other", f(0.25)), ("_Gamma", f(2.0)), ("_Gamma_Locked", f(3.0))],
+        &[("_Alpha", f(0.0)), ("_Hue", f(0.75)), ("_Tint", f(0.5))],
+    );
+    assert_eq!(m.property("_Alpha"), Some(&f(1.0)));
+    assert_eq!(m.property("_Gamma"), Some(&f(2.0)), "a declared name is read as declared");
+    assert_eq!(m.property("_Hue"), Some(&f(0.75)), "two renamed names name neither: the saved value");
+    assert_eq!(m.property("_Tint"), Some(&f(0.5)));
+    let renamed: Vec<(String, String)> = m.renamed().into_iter().collect();
+    assert_eq!(renamed, vec![("_Alpha".to_string(), "_Alpha_Locked".to_string())]);
+}
+
+#[test]
 fn other_materials_give_no_terms() {
     let on = [("_EnableAudioLink", f(1.0)), ("_EmissionAL0Enabled", f(1.0)), ("_EmissionAL0StrengthMod", v(0.0, 1.0))];
     assert_eq!(poiyomi::terms(&material(ShaderFamily::Liltoon, &on, &[])), None);

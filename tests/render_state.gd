@@ -85,5 +85,9 @@ func _init() -> void:
 	var records := [{"renderQueue": 3100, "blend": blend("srcAlpha", "oneMinusSrcAlpha")}, {"renderQueue": 2000}, {"renderQueue": 2460, "blend": blend("srcAlpha", "oneMinusSrcAlpha")}, {"renderQueue": 3100, "blend": blend("one", "one")}, "malformed"]
 	var p := RenderState.priorities(records)
 	check(p[2] < p[0] and p[0] == p[3] and p[1] == 0 and p[4] == 0 and p[0] <= 0 and p[0] - p[2] == 2, "blended materials draw in their queues' order, two steps apart; the rest keep 0")
+	# A property is read under the name its record says the shader reads it under, else as saved.
+	var locked := {"declared": {"_Alpha_Locked": f(1), "_Beta": f(3), "_Beta_Locked": f(4)}, "properties": {"_Alpha": f(0), "_Beta": f(5), "_Gamma": f(2)}, RenderState.RENAMED: {"_Alpha": "_Alpha_Locked", "_Beta": "_Beta_Locked"}}
+	check(RenderState.number(locked, "_Alpha") == 1.0 and RenderState.number(locked, "_Gamma") == 2.0, "a property is read under its renamed name, one no longer declared as saved")
+	check(RenderState.number(locked, "_Beta") == 3.0, "a declared name is read as declared")
 	print("render state: %s (%d checks)" % ["ok" if failures == 0 else "FAILED", count])
 	quit(0 if failures == 0 else 1)

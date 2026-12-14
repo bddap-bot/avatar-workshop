@@ -81,24 +81,8 @@ pub struct Terms {
     pub matcaps: [Option<Matcap>; 4],
 }
 
-/// A property as the material's shader reads it: declared under its own name, else declared under its name and
-/// one `_` suffix (a locked shader renames the properties it lets animation set, and Poiyomi's AudioLink property
-/// names hold no `_` past their first), else saved (a locked shader bakes in the saved value of a property it no
-/// longer declares).
-fn resolve<'a>(material: &'a Material, name: &str) -> Option<(&'a str, &'a MaterialProperty)> {
-    if let Some((key, value)) = material.declared.get_key_value(name) {
-        return Some((key, value));
-    }
-    let prefix = format!("{name}_");
-    let mut renamed = material.declared.range(prefix.clone()..).take_while(|(key, _)| key.starts_with(&prefix));
-    if let (Some((key, value)), None) = (renamed.next(), renamed.next()) {
-        return Some((key, value));
-    }
-    material.properties.get_key_value(name).map(|(key, value)| (key.as_str(), value))
-}
-
 fn scalar(material: &Material, name: &str, default: f32) -> f32 {
-    match resolve(material, name) {
+    match material.resolve(name) {
         Some((_, MaterialProperty::Float(value))) => *value,
         Some((_, MaterialProperty::Int(value))) => *value as f32,
         _ => default,
@@ -106,7 +90,7 @@ fn scalar(material: &Material, name: &str, default: f32) -> f32 {
 }
 
 fn pair(material: &Material, name: &str, default: [f32; 2]) -> [f32; 2] {
-    match resolve(material, name) {
+    match material.resolve(name) {
         Some((_, MaterialProperty::Vector(value) | MaterialProperty::Color(value))) => [value[0], value[1]],
         _ => default,
     }
@@ -156,7 +140,7 @@ pub fn terms(material: &Material) -> Option<Terms> {
     });
     Some(Terms {
         anim_toggle: scalar(material, toggle, 1.0),
-        anim_toggle_property: resolve(material, toggle).map_or(toggle, |(key, _)| key).to_string(),
+        anim_toggle_property: material.resolve(toggle).map_or(toggle, |(key, _)| key).to_string(),
         smoothing: ["Bass", "LowMid", "HighMid", "Treble"].map(|band| scalar(material, &format!("_AudioLinkSmoothing{band}"), 0.0)),
         emission,
         matcaps,

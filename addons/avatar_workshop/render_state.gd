@@ -13,6 +13,14 @@ const SQUARE_ROOT_SCENE_BUFFER := "avatar_workshop/rendering/square_root_scene_b
 const AMBIENT_UNIFORM := &"avatar_ambient"
 ## The global uniform materials built after the first `set_clock` read in place of `TIME`.
 const CLOCK_UNIFORM := &"avatar_clock"
+## The key under which `AvatarScene.pack` gives each material record the names its shader reads properties under
+## (`AvatarModel.renamed_properties`).
+const RENAMED := "renamed"
+## The meta a texture holds whether its image is sRGB-encoded colour in (`AvatarModel.image_srgb`).
+const SRGB := &"avatar_srgb"
+## The global uniform materials built after `record_terms` read: 0 draws their colour, K their Kth term
+## (README.md, "Reference harness").
+const TERM_UNIFORM := &"avatar_term"
 ## The meta a texture holds how it samples in (`AvatarModel.texture_sampling`): `Vector3i(nearest, one_level,
 ## anisotropy)`. A shader samples it so where an include declares its uniform's filter as `FILTER_<uniform>` and reads
 ## it through `aw_sample(<uniform>, SAMPLING_<uniform>, uv)`, under the anisotropy the project gives its viewports
@@ -61,6 +69,7 @@ static var _lock := Mutex.new()
 static var _ambient_declared := false
 static var _clock_set := false
 static var _built_on_time := false
+static var _terms := false
 
 const _FACTORS := ["zero", "one", "dstColor", "srcColor", "oneMinusDstColor", "srcAlpha", "oneMinusSrcColor", "dstAlpha", "oneMinusDstAlpha", "srcAlphaSaturate", "oneMinusSrcAlpha"]
 
@@ -260,10 +269,24 @@ static func _factor(n: float) -> String:
 	return _FACTORS[int(n)] if n >= 0 and n < _FACTORS.size() else "one"
 
 
+## A property's saved values in the order its shader reads them (`Material::resolve`): as it declares it, else as
+## it declares the name `RENAMED` reads it under, else as the material saved it.
+static func _values(record: Dictionary, name: String) -> Array:
+	var declared: Variant = record.get("declared")
+	var saved: Variant = record.get("properties")
+	var renamed: Variant = record.get(RENAMED)
+	var out := []
+	if declared is Dictionary:
+		out.append(declared.get(name))
+		if not declared.has(name) and renamed is Dictionary:
+			out.append(declared.get(renamed.get(name, "")))
+	if saved is Dictionary:
+		out.append(saved.get(name))
+	return out
+
+
 static func number(record: Dictionary, name: String) -> Variant:
-	for section: String in ["declared", "properties"]:
-		var props: Variant = record.get(section)
-		var v: Variant = props.get(name) if props is Dictionary else null
+	for v: Variant in _values(record, name):
 		if v is Dictionary:
 			for k: String in ["float", "int"]:
 				if (v.get(k) is float or v.get(k) is int) and is_finite(float(v.get(k))):
@@ -277,9 +300,7 @@ static func keyword(record: Dictionary, name: String) -> bool:
 
 ## A vector property's four numbers, or null where the shader saved none.
 static func vector(record: Dictionary, name: String) -> Variant:
-	for section: String in ["declared", "properties"]:
-		var props: Variant = record.get(section)
-		var v: Variant = props.get(name) if props is Dictionary else null
+	for v: Variant in _values(record, name):
 		var c: Variant = v.get("vector", v.get("color")) if v is Dictionary else null
 		if _numbers(c, 4):
 			return Vector4(c[0], c[1], c[2], c[3])
@@ -288,9 +309,7 @@ static func vector(record: Dictionary, name: String) -> Variant:
 
 ## A cube texture property's index among the model's cubemaps, or -1 where it names none.
 static func cubemap(record: Dictionary, name: String) -> int:
-	for section: String in ["declared", "properties"]:
-		var props: Variant = record.get(section)
-		var v: Variant = props.get(name) if props is Dictionary else null
+	for v: Variant in _values(record, name):
 		var t: Variant = v.get("texture") if v is Dictionary else null
 		if t is Dictionary and (t.get("cubemap") is float or t.get("cubemap") is int):
 			return int(t.cubemap)
@@ -299,9 +318,7 @@ static func cubemap(record: Dictionary, name: String) -> int:
 
 ## A colour property as Unity holds it, sRGB-encoded and unclamped; null where the shader saved none.
 static func saved_color(record: Dictionary, name: String) -> Variant:
-	for section: String in ["declared", "properties"]:
-		var props: Variant = record.get(section)
-		var v: Variant = props.get(name) if props is Dictionary else null
+	for v: Variant in _values(record, name):
 		var c: Variant = v.get("color") if v is Dictionary else null
 		if _numbers(c, 4):
 			return Color(c[0], c[1], c[2], c[3])
@@ -317,9 +334,7 @@ static func color(record: Dictionary, name: String) -> Variant:
 ## A texture property's Unity tiling and offset and the model's texture index: {texture, st}, or null where it names no
 ## texture.
 static func texture(record: Dictionary, name: String) -> Variant:
-	for section: String in ["declared", "properties"]:
-		var props: Variant = record.get(section)
-		var v: Variant = props.get(name) if props is Dictionary else null
+	for v: Variant in _values(record, name):
 		var t: Variant = v.get("texture") if v is Dictionary else null
 		if not t is Dictionary or not (t.get("texture") is float or t.get("texture") is int):
 			continue
@@ -329,9 +344,7 @@ static func texture(record: Dictionary, name: String) -> Variant:
 
 ## A texture property's Unity tiling and offset, whether or not it names a texture; none where it saved none.
 static func tiling(record: Dictionary, name: String) -> Vector4:
-	for section: String in ["declared", "properties"]:
-		var props: Variant = record.get(section)
-		var v: Variant = props.get(name) if props is Dictionary else null
+	for v: Variant in _values(record, name):
 		if v is Dictionary and v.get("texture") is Dictionary:
 			return _st(v.texture)
 	return Vector4(1, 1, 0, 0)
@@ -359,7 +372,7 @@ static func _numbers(v: Variant, n: int) -> bool:
 ## include here includes another and a shader names every one it needs.
 static func shader_material(includes: Array[String], modes: Array, defines: Array, params: Dictionary) -> ShaderMaterial:
 	_lock.lock()
-	var clock := "global uniform float %s;\n#define CLOCK %s\n" % [CLOCK_UNIFORM, CLOCK_UNIFORM] if _clock_set else "#define CLOCK TIME\n"
+	var globals := "global uniform float %s;\n#define CLOCK %s\n" % [CLOCK_UNIFORM, CLOCK_UNIFORM] if _clock_set else "#define CLOCK TIME\n"
 	_built_on_time = _built_on_time or not _clock_set
 	var anisotropy := 1 << int(ProjectSettings.get_setting("rendering/textures/default_filters/anisotropic_filtering_level", 2))
 	var sampling := "#define AW_SAMPLER_ANISOTROPY %d.0\n%s" % [anisotropy, _SAMPLE_FUNCTIONS]
@@ -376,7 +389,9 @@ static func shader_material(includes: Array[String], modes: Array, defines: Arra
 		var t: Variant = params.get(u)
 		var how: Vector3i = t.get_meta(SAMPLING) if t is Texture2D and t.has_meta(SAMPLING) else BLENDED
 		sampling += "#define FILTER_%s filter_%s_mipmap%s\n#define SAMPLING_%s vec2(%.1f, %.1f)\n" % [u, "nearest" if how.x else "linear", "_anisotropic" if how.z > 1 else "", u, how.y, how.z]
-	var code := "shader_type spatial;\nrender_mode %s;\n%s%s%s%s" % [", ".join(modes), clock, "".join(defines.map(func(d: String) -> String: return "#define %s\n" % d)), sampling, "".join(includes.map(func(i: String) -> String: return "#include \"%s\"\n" % i))]
+	if _terms:
+		globals += "global uniform int %s;\n#define TERM %s\n" % [TERM_UNIFORM, TERM_UNIFORM]
+	var code := "shader_type spatial;\nrender_mode %s;\n%s%s%s%s" % [", ".join(modes), globals, "".join(defines.map(func(d: String) -> String: return "#define %s\n" % d)), sampling, "".join(includes.map(func(i: String) -> String: return "#include \"%s\"\n" % i))]
 	if not _shaders.has(code):
 		var s := Shader.new()
 		s.code = code
@@ -423,4 +438,13 @@ static func declare_ambient() -> void:
 	if not _ambient_declared:
 		RenderingServer.global_shader_parameter_add(AMBIENT_UNIFORM, RenderingServer.GLOBAL_VAR_TYPE_VEC3, Vector3.ZERO)
 		_ambient_declared = true
+	_lock.unlock()
+
+
+## Has the materials built after it read `TERM_UNIFORM`, which a shader that records terms defines as `TERM`.
+static func record_terms() -> void:
+	_lock.lock()
+	if not _terms:
+		RenderingServer.global_shader_parameter_add(TERM_UNIFORM, RenderingServer.GLOBAL_VAR_TYPE_INT, 0)
+		_terms = true
 	_lock.unlock()

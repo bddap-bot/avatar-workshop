@@ -372,7 +372,10 @@ counted up from the image's bottom as Unity counts them, whichever way the rows 
 adjustment turns the base colour's hue (in OKLab, HSV or a mix; shifting or selecting it, replacing by the
 adjustment mask's red or offsetting by it, turning at its speed), then applies its gamma, saturation and brightness,
 each by its channel of that mask. A Poiyomi feature draws when its shader keyword is listed or its toggle is on, since
-a locked shader drops the keywords it was locked with from the material's list. Its four decals mix into the base
+a locked shader drops the keywords it was locked with from the material's list. A record's property is read as its shader reads it
+(`Material::resolve`, whose renames `AvatarScene.pack` gives each record as `renamed`): as the shader declares it,
+else as it declares the one property named it, `_` and more (a locked shader renames a property animation sets to
+its name, `_` and a suffix), else as the material saved it, which a locked shader bakes in. Its four decals mix into the base
 colour first: each placed, scaled, side-offset, turned, tiled or clipped and mirrored by its symmetry mode on its UV
 set, limited to front or back faces, cut by its mask channel and global mask, blended by its blend type at its alpha
 and intensity, with its alpha override and emission; a decal without a texture draws its colour alone. Then its two
@@ -412,6 +415,20 @@ shift, Poiyomi's rim lights in other styles and their hue shifts, shadow masks a
 light-direction matcap UV modes, its decals' mirrored UV modes, its emissions' fluorescence, glow in the dark, hue
 shift, scrolling curve, theme hue speed and UV sets past the second, depth, hue shift and audio link, its PBR layer and dissolve are not drawn. Malformed values
 fall back to the shaders' defaults.
+
+Poiyomi 6 and 7 records, which save `_LightingType` and no `_LightingMode`, light by their ramp texture. The light map is
+half Lambert times the light's grey, the light's attenuation weighed by the attenuation multiplier, over that grey,
+smoothed and scaled by the detail shadows; the ramp, decoded as its image was imported (`AvatarModel.image_srgb`) and
+clamped at its ends, is read at it plus the shadow offset, mixed from white by the shadow mask's red times the shadow
+strength. Type 0 mixes the indirect light (times the occlusion) toward the direct light by the ramp, type 1 the ramp
+times the direct light, and the gradient type the start colour's direct light toward the end colour's indirect light
+over the light map. The direct light is the clamped light plus the ambient light times the occlusion, mixed toward the
+ambient light by the indirect contribution, and the indirect light the ambient light, each greyed by the monochrome
+share; an indirect light under the threshold is the direct light times its multiplier, and the minimum brightness is a
+floor. Their realistic type is drawn as Lambert; their second and third ramps and the toggle by which Unity's
+Standard lighting picks the ramp are not drawn. Their rim light leans the colour toward the rim colour by its colour
+bias and brightens it by its brighten share at its edge, cut at its width (widened by half its noise strength where no
+noise texture is bound; a bound one is not read) and sharpness, and emits the result, leaned again, by its strength.
 
 UniVRM blends in linear light, as stock Godot's renderers do. An engine patched to store the square root of linear
 light in its scene buffer blends square roots instead, darkening a light blended layer over a dark one and a dark
@@ -457,7 +474,7 @@ optional features, linear colours and malformed input, `godot4 --headless --path
 lilToon and Poiyomi materials, and `godot4 --headless --path . --script tests/render_state.gd`
 the render state other material records draw with. `godot4 --headless --path . --script tests/skin_bindings.gd` checks skin bindings
 (below). `tests/render.sh particle_billboard.gd` renders particle quads under the lilToon, MToon and Unity
-particle shader billboard variants and an unlit particle record's emission, and `tests/render.sh toon_render.gd` Poiyomi's colour adjustment, alpha dithering and rim lights, with Vulkan
+particle shader billboard variants and an unlit particle record's emission, and `tests/render.sh toon_render.gd` Poiyomi's colour adjustment, alpha dithering and rim lights and Poiyomi 6 and 7's ramp lighting and rim light, with Vulkan
 (`VK_ICD_FILENAMES` naming lavapipe draws them on any host; without a `DISPLAY` it starts a private Xvfb).
 `tests/render.sh cubemap_render.gd` samples the cube texture `AvatarScene.pack` builds from
 `avatar-core/fixtures/unity-cubemap.glb` at every texel of every mip level and requires Unity's own texels there.
@@ -475,6 +492,8 @@ isotropic one.
 pass and requires it to face the camera and each edge pixel to cover the strip's share of OpenGL's sample positions,
 and a dithered Poiyomi surface drawn that way to keep its Bayer cells counted from the image's bottom; it checks the
 turned meshes' 16- and 32-bit, unindexed and level-of-detail indices, blend shapes and lines.
+`tests/render.sh terms_render.gd` draws a Poiyomi 6 ramp-lit quad with its material recording terms and requires each
+term the replay's `AW_TERMS` draws in linear light.
 `tests/render.sh replay_lighting.gd` lights a scene as the replay (below) lights a recording from its `lighting` record,
 refuses an ambient probe that varies with direction, and looks along six directions at the sky built from an
 environment map laid out as the harness writes it.
@@ -992,7 +1011,15 @@ that time is refused. It needs the extension
 built (`avatar-godot/install.sh`), Godot 4.6 (`GODOT`, default `godot4`) and Vulkan; a software driver
 (`VK_ICD_FILENAMES` naming lavapipe) draws the same images on any host. Without a `DISPLAY` it starts a private Xvfb.
 `replay/render.sh RECORDING OUT SEED` draws the particle systems' random values from SEED mixed into each system's
-saved seed (0 keeps them). Then `reference/compare.py RECORDING OUT` scores it. The renderer writes no `tips.tsv` or `menu.tsv`, so its tip and menu
+saved seed (0 keeps them). With `AW_TERMS=<n>` in the environment the colour pass also draws each render n more times
+as the harness does, without multisampling, cleared to black, with the global `RenderState.TERM_UNIFORM` at K, into
+linear float images `OUT/render/NNNN.termK.exr`. Materials built after `RenderState.record_terms` read it; `toon.gd`'s
+draw for K 1 the lit colour over the base colour, ambient light included, 2 the base colour, 3 the toon band, half
+Lambert and the directional light's attenuation, 4 the light's colour as capped and 5 the emission, and any other
+material its colour. Then `reference/compare.py RECORDING OUT` scores it. Its `colour_rest` is, over the pixels both
+settle silhouettes cover, the mean CIE76 distance (D65) and the runtime's mean CIELAB lightness and chroma less the
+reference's; `records_rest` and `OUT/compare-records.tsv` hold the same over each material record's pixels in the id
+pass of the settle render, with their count. The renderer writes no `tips.tsv` or `menu.tsv`, so its tip and menu
 scores read as unmatched. `--split FRACTION` adds `rest_overlap_split`, the rest overlap above and within the frame's bottom
 FRACTION of rows, each silhouette taken whole. Where part of a frame is drawn by particles Unity lays out anew each play,
 the reference is one layout of many: `reference/seeds.py RECORDING FRACTION OUT...`, over replays drawn under different

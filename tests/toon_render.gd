@@ -1,8 +1,8 @@
 extends SceneTree
 
 ## Draws a quad facing the camera under Poiyomi Flat materials from `toon.gd`, one white light at its cap and no ambient
-## light, and checks the drawn colours against Poiyomi's light colour, colour adjustment, alpha dithering, rim light and
-## outline worked here.
+## light, and checks the drawn colours against Poiyomi's light colour, colour adjustment, alpha dithering, rim light,
+## Poiyomi 6 and 7's ramp lighting and rim, a locked shader's renamed decal alpha, and outline worked here.
 
 const Toon = preload("res://addons/avatar_workshop/toon.gd")
 const RenderState = preload("res://addons/avatar_workshop/render_state.gd")
@@ -35,8 +35,9 @@ func _initialize() -> void:
 
 ## The image `declared` draws on a quad filling the view, or on `mesh`, with `textures` and `cubemaps` by index, its
 ## shader compiled with `keywords`, turned by `turn`. `energy` scales the light, and `ambient` is the scene's linear ambient light.
-func draw(declared: Dictionary, blended := false, textures: Array = [], mesh: Mesh = null, light := Basis(), keywords: Array = [], cubemaps: Array = [], turn := Basis(), energy := 1.0, ambient := 0.0) -> Image:
-	var record := {"shader": "poiyomi", "keywords": keywords, "declared": declared.merged({"_LightingMode": f(5), "_Color": {"color": [0.8, 0.4, 0.2, 1.0]}})}
+## `extra` adds to the record.
+func draw(declared: Dictionary, blended := false, textures: Array = [], mesh: Mesh = null, light := Basis(), keywords: Array = [], cubemaps: Array = [], turn := Basis(), energy := 1.0, ambient := 0.0, extra := {}) -> Image:
+	var record := {"shader": "poiyomi", "keywords": keywords, "declared": declared.merged({"_LightingMode": f(5), "_Color": {"color": [0.8, 0.4, 0.2, 1.0]}})}.merged(extra)
 	if blended:
 		record.blend = {"srcColor": "srcAlpha", "dstColor": "oneMinusSrcAlpha", "srcAlpha": "one", "dstAlpha": "one", "colorOp": "add", "alphaOp": "add"}
 	var view := SubViewport.new()
@@ -158,6 +159,50 @@ func run() -> void:
 	image.fill(Color(0.25, 0.5, 0.75, 1.0))
 	var masked := await draw(red.merged({"_RimLightingInvert": f(1), "_RimMask": {"texture": {"texture": 0, "tiling": [1, 1], "offset": [0, 0]}}, "_RimMaskChannel": f(2), "_RimMaskInvert": f(1)}), false, [ImageTexture.create_from_image(image)])
 	check(close(centre(masked), base.lerp(Color.RED, 0.25)), "its mask's blue, inverted, scales it")
+
+	# A locked shader reads a decal's alpha under the name it renamed it to, past the value the material saved.
+	var black_decal := {"_DecalEnabled": f(1), "_DecalColor": {"color": [0.0, 0.0, 0.0, 1.0]}, "_DecalBlendAlpha_Locked": f(1)}
+	var stale := {"properties": {"_DecalBlendAlpha": f(0)}, RenderState.RENAMED: {"_DecalBlendAlpha": "_DecalBlendAlpha_Locked"}}
+	check(close(centre(await draw(black_decal, false, [], null, Basis(), [], [], Basis(), 1.0, 0.0, stale)), Color.BLACK), "a locked shader's renamed decal alpha draws the decal")
+	check(close(centre(await draw(black_decal, false, [], null, Basis(), [], [], Basis(), 1.0, 0.0, {"properties": {"_DecalBlendAlpha": f(0)}})), base), "read as saved, its alpha of 0 leaves the base colour")
+
+	# Poiyomi 6 and 7 save `_LightingType` in place of `_LightingMode`. Their ramp lighting, worked from their
+	# calculateBasePassLighting: the light map runs from 0 facing away from the light to 1 facing it, the ramp is read at
+	# it plus the offset, clamped, and the shadow strength mixes it from white.
+	var ramp_image := Image.create(64, 1, false, Image.FORMAT_RGBA8)
+	ramp_image.fill(Color.WHITE)
+	ramp_image.fill_rect(Rect2i(0, 0, 32, 1), Color.BLACK)
+	var ramps := [ImageTexture.create_from_image(ramp_image)]
+	var legacy := {"_LightingMode": null, "_LightingType": f(1), "_ShadowStrength": f(0.5), "_LightingIndirectContribution": f(0)}
+	var ramped := legacy.merged({"_ToonRamp": {"texture": {"texture": 0, "tiling": [1, 1], "offset": [0, 0]}}, "_ShadowOffset": f(-0.2)})
+	var away := Basis(Vector3.UP, PI)
+	check(close(centre(await draw(ramped, false, ramps)), base), "facing the light, the ramp's white leaves the base colour")
+	check(close(centre(await draw(ramped, false, ramps, null, Basis(), [], [], Basis(), 0.5, 0.2)), base * 0.7), "a light of 0.5 under ambient light of 0.2 lights it 0.7, the ambient taken into the light")
+	# A ramp of grey 0.5 is ramped at 0.75 and lights it 0.9375 as linear data, at 0.607 and 0.846 decoded from sRGB.
+	var grey_ramp := Image.create(4, 1, false, Image.FORMAT_RGBA8)
+	grey_ramp.fill(Color(0.5, 0.5, 0.5))
+	var linear_ramp := ImageTexture.create_from_image(grey_ramp)
+	var srgb_ramp := ImageTexture.create_from_image(grey_ramp)
+	srgb_ramp.set_meta(RenderState.SRGB, true)
+	var srgb_ramped := 1.0 - 0.5 * (1.0 - 0.5 ** 2.2)
+	check(close(centre(await draw(ramped, false, [linear_ramp])), base * 0.9375) and close(centre(await draw(ramped, false, [srgb_ramp])), base * srgb_ramped * (2.0 - srgb_ramped)), "the ramp is decoded as its image was imported")
+	check(close(centre(await draw(ramped, false, ramps, null, away)), base * 0.75), "facing away, half the ramp's first texel darkens it to three quarters, the ramp times the light")
+	check(close(centre(await draw(ramped.merged({"_LightingType": f(0)}, true), false, ramps, null, away, [], [], Basis(), 1.0, 0.2)), base * 0.6), "lit from the indirect light, half way from an ambient light of 0.2 to the light")
+	# Their rim leans the colour toward the rim's by its bias and brightens it, and emits the leaned colour by its strength.
+	# Its width is the edge itself, widened by half the noise strength where no noise texture is bound: 0.8 here.
+	var old_rim := legacy.merged({"_EnableRimLighting": f(1), "_RimLightColorBias": f(0), "_RimBrighten": f(0), "_RimStrength": f(0.2), "_RimWidth": f(0.75), "_RimSharpness": f(0.2), "_RimWidthNoiseStrength": f(0.1)})
+	var grazing := Basis(Vector3.UP, deg_to_rad(80))
+	check(close(centre(await draw(old_rim, false, [], null, Basis(), [], [], grazing)), base * 1.2), "at no bias, a grazing rim keeps the base colour and emits a fifth of it")
+	check(close(centre(await draw(old_rim)), base), "facing the view it adds nothing")
+	var leaned := old_rim.merged({"_RimLightColorBias": f(1), "_RimBrighten": f(0.5), "_RimStrength": f(0), "_RimLightColor": {"color": [0.5, 0.5, 0.5, 1.0]}}, true)
+	var grey_rim := Color(0.5, 0.5, 0.5).srgb_to_linear()
+	check(close(centre(await draw(leaned, false, [], null, Basis(), [], [], grazing)), grey_rim * 1.5), "at full bias it takes the rim's colour, brightened by half")
+	var brightened := old_rim.merged({"_RimBrighten": f(0.25)}, true)
+	check(close(centre(await draw(brightened, false, [], null, Basis(), [], [], grazing)), base * 1.25 * 1.2), "it emits the brightened colour, not the one before")
+	# At 45 degrees the view term 0.707 sits inside the edge's band, 0.2 to 0.8: a black rim at full bias takes 6.4%.
+	var band := old_rim.merged({"_RimLightColorBias": f(1), "_RimStrength": f(0), "_RimLightColor": {"color": [0.0, 0.0, 0.0, 1.0]}}, true)
+	var t := (cos(PI / 4) - 0.2) / 0.6
+	check(close(centre(await draw(band, false, [], null, Basis(), [], [], Basis(Vector3.UP, PI / 4))), base * (t * t * (3.0 - 2.0 * t))), "the unbound noise texture widens the edge to 0.8")
 	# The normal map turns the quad's normal about 78° along its tangent, so the rim sees it nearly edge on.
 	var bump := solid(Color(0.99, 0.5, 0.6))
 	var bumped := red.merged({"_BumpMap": {"texture": {"texture": 0, "tiling": [1, 1], "offset": [0, 0]}}})

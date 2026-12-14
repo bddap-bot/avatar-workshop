@@ -4,7 +4,8 @@
 Prints counts and scores; the tables it writes into RUNTIME_DIR name the avatar's chains and controls. With `--names` a failure prints its message.
 With `--split` it also scores the rest overlap above and within the frame's bottom FRACTION of rows.
 Where RUNTIME_DIR/id holds the runtime's material id renders and records (`replay/render.sh`), it also scores the image
-error over each shader family's pixels."""
+error over each shader family's pixels, and at the settle render each material record's CIELAB difference from the
+reference over its id pixels, into RUNTIME_DIR/compare-records.tsv."""
 import collections
 import csv
 import json
@@ -58,6 +59,22 @@ def image(path):
     if not path.exists():
         return None
     return np.asarray(Image.open(path).convert("RGB"), dtype=np.float32) / 255
+
+
+def lab(rgb):
+    """CIELAB (D65) of sRGB values in 0-1."""
+    linear = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+    xyz = linear @ np.array([[0.4124564, 0.3575761, 0.1804375], [0.2126729, 0.7151522, 0.0721750],
+                             [0.0193339, 0.1191920, 0.9503041]]).T / np.array([0.95047, 1.0, 1.08883])
+    f = np.where(xyz > 216 / 24389, np.cbrt(xyz), (24389 / 27 * xyz + 16) / 116)
+    return np.stack([116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])], -1)
+
+
+def colour_difference(ref, run, mask):
+    """Over `mask`: the mean CIE76 distance, and the runtime's mean CIELAB lightness and chroma less the reference's."""
+    a, b = lab(ref[mask].astype(np.float64)), lab(run[mask].astype(np.float64))
+    return {"distance": float(np.linalg.norm(b - a, axis=1).mean()), "lightness": float((b[:, 0] - a[:, 0]).mean()),
+            "chroma": float((np.hypot(b[:, 1], b[:, 2]) - np.hypot(a[:, 1], a[:, 2])).mean())}
 
 
 def changed(a, b):
@@ -119,6 +136,22 @@ def families(reference, runtime, renders):
             error[shaders[m]] += float(diff[mask].sum())
             count[shaders[m]] += int(mask.sum())
     return {f: {"image_error": error[f] / count[f], "pixels": count[f]} for f in sorted(count)}
+
+
+def records(runtime, name, ref, run):
+    """Each material record the runtime's id render of `name` gives a pixel: its index, shader family, pixels and
+    `colour_difference` over them."""
+    id_dir = runtime / "id"
+    id_ = image(id_dir / name)
+    if not (id_dir / "materials.json").exists() or id_ is None or id_.shape != ref.shape:
+        return None
+    shaders = [r.get("shader", "unknown") for r in json.loads((id_dir / "materials.json").read_text())]
+    material = ids(np.rint(id_ * 255))
+    out = []
+    for m in np.unique(material[(material >= 0) & (material < len(shaders))]):
+        mask = material == m
+        out.append({"record": int(m), "shader": shaders[m], "pixels": int(mask.sum()), **colour_difference(ref, run, mask)})
+    return sorted(out, key=lambda r: -r["pixels"])
 
 
 def main(reference, runtime, split=None):
@@ -210,6 +243,14 @@ def main(reference, runtime, split=None):
         w = csv.writer(f, delimiter="\t", lineterminator="\n")
         w.writerow(["control", "kind", "result"])
         w.writerows(listing)
+    both = rest_comparable and silhouette(ref_rest, background(reference)) & silhouette(run_rest, background(reference))
+    settle_records = records(runtime, rest_name, ref_rest, run_rest) if rest_comparable else None
+    if settle_records is not None:
+        with open(runtime / "compare-records.tsv", "w", newline="") as f:
+            w = csv.writer(f, delimiter="\t", lineterminator="\n")
+            w.writerow(["record", "shader", "pixels", "cielab distance", "lightness difference", "chroma difference"])
+            w.writerows([r["record"], r["shader"], r["pixels"], f"{r['distance']:.2f}", f"{r['lightness']:+.2f}", f"{r['chroma']:+.2f}"]
+                        for r in settle_records)
     builtin = {c: all(v) for c, v in controls.items() if c.startswith("builtin/")}
     errs = [t["rms_over_length"] for t in per_tip.values()]
     result = {
@@ -226,6 +267,8 @@ def main(reference, runtime, split=None):
         "rest_overlap": rest_overlap(reference, ref_rest, run_rest) if rest_comparable else None,
         "rest_overlap_split": split_overlap(background(reference), ref_rest, run_rest, split)
         if rest_comparable and split is not None else None,
+        "colour_rest": colour_difference(ref_rest, run_rest, both) if rest_comparable and both.any() else None,
+        "records_rest": settle_records,
         "image_error_mean": statistics.fmean(errors) if errors else None,
         "renders_compared": len(errors),
         "renders_expected": len(renders),
@@ -233,7 +276,7 @@ def main(reference, runtime, split=None):
         "per_tip": per_tip,
     }
     (runtime / "compare.json").write_text(json.dumps(result, indent=1, sort_keys=True) + "\n")
-    print(json.dumps({k: v for k, v in result.items() if k != "per_tip"}, sort_keys=True))
+    print(json.dumps({k: v for k, v in result.items() if k not in ("per_tip", "records_rest")}, sort_keys=True))
 
 
 if __name__ == "__main__":

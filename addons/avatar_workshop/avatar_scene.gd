@@ -32,6 +32,10 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 	if root == null:
 		return {"error": "glTF: no scene"}
 	var json: Dictionary = JSON.parse_string(model.model())
+	var records: Array = json.get("materials", [])
+	for i in records.size():
+		if records[i] is Dictionary:
+			records[i][RenderState.RENAMED] = model.renamed_properties(i)
 	var named := {}
 	_name_all(root, root, named)
 	var skeletons: Array[NodePath] = []
@@ -83,6 +87,7 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 			if texture.get_meta(RenderState.SAMPLING, sampling) != sampling:
 				texture = texture.duplicate()
 			texture.set_meta(RenderState.SAMPLING, sampling)
+			texture.set_meta(RenderState.SRGB, model.image_srgb(src))
 		textures.append(texture)
 	var gltf_materials: Array = state.json.get("materials", [])
 	var materials_built := state.get_materials()
