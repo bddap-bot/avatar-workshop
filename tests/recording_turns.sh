@@ -7,8 +7,8 @@ export AW_TURNS=$work/turns UNITY=$work/unity
 mkdir -p "$work/bin"
 cat > "$work/bin/cc" <<'EOF'
 #!/bin/sh
-while [ "$1" != -o ]; do shift; done
-touch "$2"
+while [ $# -gt 1 ] && [ "$1" != -o ]; do shift; done
+[ "$1" = -o ] && touch "$2"
 EOF
 chmod +x "$work/bin/cc"
 export PATH=$work/bin:$PATH
@@ -21,8 +21,12 @@ echo $$ > "$AW_OUT/pid"
 echo "start $name" >> "$AW_LOG"
 read -rt "${AW_FAKE_SECONDS:-2}" <> "$AW_IDLE" || true
 echo "end $name" >> "$AW_LOG"
-[ -z "${AW_FAKE_LOG:-}" ] || echo "$AW_FAKE_LOG" >> "$AW_OUT/unity.log"
 touch "$AW_OUT/done"
+if [ -n "${AW_FAKE_LOG:-}" ]; then
+  echo "$AW_FAKE_LOG" >> "$AW_OUT/unity.log"
+  printf 'harness error' > "$AW_OUT/error.txt"
+  exit 3
+fi
 EOF
 chmod +x "$UNITY"
 export AW_LOG=$work/log AW_IDLE=$work/idle
@@ -68,5 +72,6 @@ limit="Shader 'S' uses 33 texture parameters, more than the 32 supported by the 
 if AW_FAKE_LOG=$limit AW_FAKE_SECONDS=0 record over; then fail "a recording whose log names a shader over the device's texture limit passed"; fi
 [ ! -e "$work/out/over/done" ] || fail "the over-limit recording kept done"
 grep -qxF "$limit" "$work/out/over/error.txt" || fail "the over-limit recording's error.txt lacks the log line"
+grep -qx 'harness error' "$work/out/over/error.txt" || fail "the harness's own error.txt line was not kept whole"
 echo "a shader over the device's texture limit fails its recording"
 echo "recording turns: ok"

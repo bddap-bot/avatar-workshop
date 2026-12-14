@@ -68,7 +68,9 @@ trap 'stop 143' TERM
 status=0
 wait "$editor" || status=$?
 if over=$(grep -s -m1 -E 'uses [0-9]+ texture parameters, more than the [0-9]+ supported by the current graphics device' "$out/unity.log"); then
-  printf '%s\n' "$over" | tee -a "$out/error.txt" >&2
+  echo "$over" >&2
+  [ ! -s "$out/error.txt" ] || echo >> "$out/error.txt"
+  echo "$over" >> "$out/error.txt"
   rm -f "$out/done"
   exit 1
 fi
