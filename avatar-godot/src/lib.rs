@@ -69,6 +69,15 @@ impl AvatarModel {
         GString::from(serde_json::to_string(&self.avatar.model).expect("a model serializes").as_str())
     }
 
+    /// How glTF texture `texture` samples (`Avatar::texture_sampling`): `Vector3i(nearest, one_level, anisotropy)`, 1
+    /// where its texels are nearest and 0 where blended, 1 where it reads one mip level and 0 where it blends two, and
+    /// the anisotropy Unity takes its level of detail at (1 for none).
+    #[func]
+    fn texture_sampling(&self, texture: u32) -> Vector3i {
+        let s = self.avatar.texture_sampling(texture as usize);
+        Vector3i::new(s.nearest.into(), s.one_level.into(), s.anisotropy.into())
+    }
+
     /// Cubemap `cubemap` as six `FORMAT_RGBAH` images in Godot's layer order, which is Unity's, rows as the GPU reads a
     /// cube face, each holding the mip levels Unity holds; an empty array for one out of range or that does not
     /// decode (`Avatar::cube_texture`).

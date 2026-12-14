@@ -16,7 +16,7 @@ pub mod srgb;
 pub mod validate;
 pub mod vrm;
 
-pub use glb::{read, write, Avatar, CubeTexture, Error, MAX_JSON_BYTES};
+pub use glb::{read, write, Avatar, CubeTexture, Error, Sampling, MAX_JSON_BYTES};
 pub use model::AwAvatar;
 
 pub(crate) fn lerp(a: f32, b: f32, t: f32) -> f32 {

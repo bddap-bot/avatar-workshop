@@ -1,19 +1,19 @@
-# surface	share of its pixels on which the replay shows the reference's mip level, as main's replay drew it on lavapipe (Mesa 25.3.5); a change to the replay's sampling updates them
-SamplingBilinearAniso0Facing	0.0000
-SamplingBilinearAniso0Grazing	0.3084
-SamplingBilinearAniso16Facing	0.0000
-SamplingBilinearAniso16Grazing	0.0000
-SamplingBilinearAniso1Facing	0.0000
-SamplingBilinearAniso1Grazing	0.0000
-SamplingPointAniso0Facing	0.0000
-SamplingPointAniso0Grazing	0.3829
-SamplingPointAniso16Facing	0.0000
-SamplingPointAniso16Grazing	0.3537
-SamplingPointAniso1Facing	0.0000
-SamplingPointAniso1Grazing	0.3999
+# surface	share of its pixels on which the replay shows the reference's mip level, as the replay draws it on lavapipe (Mesa 25.3.5); a change to the replay's sampling updates them
+SamplingBilinearAniso0Facing	1.0000
+SamplingBilinearAniso0Grazing	1.0000
+SamplingBilinearAniso16Facing	1.0000
+SamplingBilinearAniso16Grazing	1.0000
+SamplingBilinearAniso1Facing	1.0000
+SamplingBilinearAniso1Grazing	1.0000
+SamplingPointAniso0Facing	1.0000
+SamplingPointAniso0Grazing	1.0000
+SamplingPointAniso16Facing	1.0000
+SamplingPointAniso16Grazing	1.0000
+SamplingPointAniso1Facing	1.0000
+SamplingPointAniso1Grazing	1.0000
 SamplingTrilinearAniso0Facing	1.0000
 SamplingTrilinearAniso0Grazing	1.0000
 SamplingTrilinearAniso16Facing	1.0000
-SamplingTrilinearAniso16Grazing	0.0000
+SamplingTrilinearAniso16Grazing	1.0000
 SamplingTrilinearAniso1Facing	1.0000
-SamplingTrilinearAniso1Grazing	0.0000
+SamplingTrilinearAniso1Grazing	1.0000

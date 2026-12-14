@@ -191,6 +191,8 @@ pub fn import(bytes: &[u8]) -> Result<Avatar, Error> {
         nodes: vec![Node { active: true }; node_count],
         srgb_images,
         image_mipmaps: Vec::new(),
+        texture_aniso_levels: Vec::new(),
+        anisotropic_textures: Default::default(),
         materials,
         cubemaps: Vec::new(),
         physbones,

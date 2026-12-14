@@ -59,6 +59,20 @@
         "$ref": "#/$defs/ImageMipmaps"
       }
     },
+    "textureAnisoLevels": {
+      "description": "One entry per glTF texture, in texture order: its import's anisotropic filtering level, Unity's `anisoLevel`\n(0 to 16). Each texture's filter mode is its glTF sampler's. Empty in an export made before this list.",
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "format": "uint8",
+        "minimum": 0,
+        "maximum": 255
+      }
+    },
+    "anisotropicTextures": {
+      "description": "The project's Anisotropic Textures quality setting the avatar was exported under; absent, no texture is\nsampled anisotropically.",
+      "$ref": "#/$defs/AnisotropicTextures"
+    },
     "physbones": {
       "type": "array",
       "items": {
@@ -2399,6 +2413,27 @@
           "required": [
             "filter"
           ]
+        }
+      ]
+    },
+    "AnisotropicTextures": {
+      "description": "Unity's `QualitySettings.anisotropicFiltering`.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "disable"
+          ]
+        },
+        {
+          "description": "Each texture at its own `anisoLevel`.",
+          "type": "string",
+          "const": "enable"
+        },
+        {
+          "description": "Each texture whose `anisoLevel` is 1 to 9 at 9, one above at its own up to 16; one at 0 at none.",
+          "type": "string",
+          "const": "forceEnable"
         }
       ]
     },

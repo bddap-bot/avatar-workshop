@@ -91,6 +91,14 @@ pub struct AwAvatar {
     /// in an export made before this list, whose images each take box-filtered levels.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub image_mipmaps: Vec<ImageMipmaps>,
+    /// One entry per glTF texture, in texture order: its import's anisotropic filtering level, Unity's `anisoLevel`
+    /// (0 to 16). Each texture's filter mode is its glTF sampler's. Empty in an export made before this list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub texture_aniso_levels: Vec<u8>,
+    /// The project's Anisotropic Textures quality setting the avatar was exported under; absent, no texture is
+    /// sampled anisotropically.
+    #[serde(default, skip_serializing_if = "AnisotropicTextures::is_disabled")]
+    pub anisotropic_textures: AnisotropicTextures,
     pub physbones: Vec<PhysBone>,
     pub colliders: Vec<Collider>,
     pub contacts: Contacts,
@@ -714,6 +722,34 @@ pub struct MipSettings {
     /// the share of texels past this reference. No runtime draws it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preserve_coverage: Option<f32>,
+}
+
+/// Unity's `QualitySettings.anisotropicFiltering`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum AnisotropicTextures {
+    #[default]
+    Disable,
+    /// Each texture at its own `anisoLevel`.
+    Enable,
+    /// Each texture whose `anisoLevel` is 1 to 9 at 9, one above at its own up to 16; one at 0 at none.
+    ForceEnable,
+}
+
+impl AnisotropicTextures {
+    fn is_disabled(&self) -> bool {
+        *self == Self::Disable
+    }
+
+    /// The anisotropy Unity samples a texture of import level `level` with: 1 for none.
+    pub fn anisotropy(self, level: u8) -> u8 {
+        match self {
+            Self::Disable => 1,
+            Self::Enable => level.clamp(1, 16),
+            Self::ForceEnable if level == 0 => 1,
+            Self::ForceEnable => level.clamp(9, 16),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -216,6 +216,8 @@ namespace AvatarWorkshop.Exporter
             model.Add("behaviours", behaviourRecords);
             model.Add("clips", clipRecords);
             if (gltf.Images.Count > 0) model.Add("imageMipmaps", ImageMipmaps());
+            if (textureAnisoLevels.Count > 0) model.Add("textureAnisoLevels", textureAnisoLevels);
+            if (AnisotropicTextures() != "disable") model.Add("anisotropicTextures", AnisotropicTextures());
             ReportComponents();
             Json.MakeFinite(model, "", at => Drop("non-finite value in " + at.Split('.', '[')[1] + ", written as 0 or the largest finite value"));
             model.Add("unsupported", Unsupported.Select(kv => (object)new Obj { { "kind", kv.Key }, { "count", kv.Value } }).ToList());
