@@ -268,15 +268,44 @@ namespace AvatarWorkshop.Exporter
             if (parsed == null || !parsed.isArray) return null;
             string Mode(int i) => subshader.GetPass(i).FindTagValue(new ShaderTagId("LightMode")).name;
             // A grab pass draws nothing; its state is unset, so taking it reads depth test always and no blend.
-            bool Grab(int i) => i < parsed.arraySize && parsed.GetArrayElementAtIndex(i).FindPropertyRelative("m_Type")?.intValue == 2;
+            bool Grab(int i) => i < parsed.arraySize && parsed.GetArrayElementAtIndex(i).FindPropertyRelative("m_Type")?.intValue == GrabPass;
             var passes = Enumerable.Range(0, subshader.PassCount).Where(i => !Grab(i));
             bool Is(int i, params string[] modes) => modes.Any(m => string.Equals(Mode(i), m, System.StringComparison.OrdinalIgnoreCase));
             int chosen = passes.Where(i => Is(i, "ForwardBase", "UniversalForward")).DefaultIfEmpty(
                 passes.Where(i => string.IsNullOrEmpty(Mode(i)) || Is(i, "Always", "SRPDefaultUnlit")).DefaultIfEmpty(
                     passes.DefaultIfEmpty(-1).First()).First()).First();
             if (chosen < 0 || chosen >= parsed.arraySize) return null;
-            var pass = parsed.GetArrayElementAtIndex(chosen);
+            var pass = Used(parsed.GetArrayElementAtIndex(chosen), 0);
             return pass?.FindPropertyRelative("m_State.culling") != null ? pass : null;
+        }
+
+        const int UsePass = 1, GrabPass = 2;
+
+        // A UsePass holds no state of its own: Unity draws it with the named pass of the named shader.
+        static SerializedProperty Used(SerializedProperty pass, int depth)
+        {
+            if (pass?.FindPropertyRelative("m_Type")?.intValue != UsePass) return pass;
+            if (depth > 8) return null;
+            var use = pass.FindPropertyRelative("m_UseName")?.stringValue;
+            int slash = use?.LastIndexOf('/') ?? -1;
+            if (slash <= 0 || Shader.Find(use.Substring(0, slash)) is not Shader shader) return null;
+            var name = use.Substring(slash + 1);
+            var data = ShaderUtil.GetShaderData(shader);
+            var subshaders = new SerializedObject(shader).FindProperty("m_ParsedForm.m_SubShaders");
+            if (subshaders == null || !subshaders.isArray) return null;
+            int active = data != null ? data.ActiveSubshaderIndex : -1;
+            var order = Enumerable.Range(0, subshaders.arraySize).OrderBy(i => i == active ? 0 : 1);
+            foreach (int sub in order)
+            {
+                var passes = subshaders.GetArrayElementAtIndex(sub).FindPropertyRelative("m_Passes");
+                for (int i = 0; passes != null && i < passes.arraySize; i++)
+                {
+                    var p = passes.GetArrayElementAtIndex(i);
+                    if (string.Equals(p.FindPropertyRelative("m_State.m_Name")?.stringValue, name, System.StringComparison.OrdinalIgnoreCase))
+                        return Used(p, depth + 1);
+                }
+            }
+            return null;
         }
 
         int Texture(Texture2D t)
