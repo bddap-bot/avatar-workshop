@@ -2,9 +2,9 @@
 //!
 //! usage: vrm AVATAR.vrm [--bend] [--out MODEL.glb] [--springs RECORDING.tsv [--trace NODE]]
 //!
-//! Prints the model's unsupported report; with `--bend`, how far the model's skinned vertices lie from the
+//! Prints how many PhysBone tips `replay::tips` names, the model's unsupported report; with `--bend`, how far the model's skinned vertices lie from the
 //! source's with the elbows, knees and spine turned alike; and, with `--springs` (a `vrm-reference/run.sh` output), each recorded
-//! tip's RMS distance from three-vrm's over its path length, worst last; `--trace` prints one tip's positions
+//! tip's RMS distance from three-vrm's over its path length, worst last, and the largest on any frame; `--trace` prints one tip's positions
 //! and distance each frame.
 
 #[path = "../tests/vrm_harness/mod.rs"]
@@ -16,6 +16,9 @@ fn main() {
     let avatar = avatar_core::vrm::import(&std::fs::read(&args[1]).unwrap()).unwrap_or_else(|e| panic!("{}: {e}", args[1]));
     let m = &avatar.model;
     println!("{} nodes, {} materials, {} physbones, {} colliders, {} clips", m.nodes.len(), m.materials.len(), m.physbones.len(), m.colliders.len(), m.clips.len());
+    let nodes = avatar_core::physbones::Nodes::read(&avatar).unwrap();
+    let evaluator = avatar_core::evaluate::Evaluator::new(&avatar).unwrap();
+    println!("{} named tips", avatar_core::replay::tips(&avatar, &nodes, &avatar_core::replay::paths(&avatar, &nodes), &evaluator).len());
     for u in &m.unsupported {
         println!("unsupported\t{}\t{}", u.count, u.kind);
     }
@@ -41,6 +44,7 @@ fn main() {
         for (tip, e) in &errors {
             println!("tip\t{tip}\t{e:.4}");
         }
-        println!("tips {}\tworst {:.4}", errors.len(), errors.last().map_or(0.0, |e| e.1));
+        let frame = vrm_harness::worst(&recording, &replayed).into_iter().map(|e| e.1).fold(0.0, f32::max);
+        println!("tips {}\tworst {:.4}\tframe {frame:.4}", errors.len(), errors.last().map_or(0.0, |e| e.1));
     }
 }

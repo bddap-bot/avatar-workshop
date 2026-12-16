@@ -298,6 +298,43 @@ fn every_fixture_faces_forward() {
     }
 }
 
+/// Every node of a VRM file has a path from the avatar root, a scene of several root nodes being that root, so each
+/// spring's tips are named.
+#[test]
+fn every_spring_tip_is_named() {
+    for name in FIXTURES.into_iter().chain(SYNTHETIC) {
+        let avatar = import(name);
+        let nodes = Nodes::read(&avatar).unwrap();
+        let names = avatar_core::replay::paths(&avatar, &nodes);
+        assert!(names.iter().all(Option::is_some), "{name}: a node has no path");
+        let ev = avatar_core::evaluate::Evaluator::new(&avatar).unwrap();
+        let tips = avatar_core::replay::tips(&avatar, &nodes, &names, &ev);
+        assert_eq!(tips.is_empty(), avatar.model.physbones.is_empty(), "{name}");
+    }
+}
+
+/// A VRM 0.x file turns half about Y about the scene's origin, as three-vrm turns it: every node but a skinned
+/// mesh's lands where the source's turned would, skinned nodes between it and the scene included.
+#[test]
+fn a_0x_scene_turns_whole() {
+    let half = glam::Quat::from_xyzw(0.0, 1.0, 0.0, 0.0);
+    let sources = ["crimsom-0.x", "godette-0.x"].map(|name| (name, std::fs::read(fixture(&format!("{name}.vrm"))).unwrap()));
+    for (name, bytes) in sources.into_iter().chain([("spring-skinned-root-0.x", synthetic("spring-skinned-root-0.x"))]) {
+        let (src, _) = glb::parts(&bytes).unwrap();
+        let before = { let n = Nodes::of(&src).unwrap(); n.world(&n.rest) };
+        let avatar = importer::import(&bytes).unwrap();
+        let after = { let n = Nodes::read(&avatar).unwrap(); n.world(&n.rest) };
+        for (i, n) in src["nodes"].as_array().unwrap().iter().enumerate() {
+            if n.get("skin").is_some() {
+                continue;
+            }
+            let (want, got) = (half * before[i].translation, after[i].translation);
+            assert!(want.distance(got) < 1e-4, "{name} node {i} rests at {got}, not {want}");
+            assert!((half * before[i].rotation).angle_between(after[i].rotation) < 1e-3, "{name} node {i} turned wrong");
+        }
+    }
+}
+
 #[test]
 fn unsupported_vrm_features_are_reported() {
     let count = |a: &Avatar, kind: &str| a.model.unsupported.iter().find(|u| u.kind == kind).map_or(0, |u| u.count);
@@ -518,6 +555,40 @@ fn chain(first: usize, count: usize, start: [f32; 3], step: [f32; 3], scale: f32
         .collect()
 }
 
+/// `vrm` with its scene led by two skinned mesh nodes: a leaf, then one placed off the origin whose skinned child
+/// parents the skeleton.
+fn skinned_roots(vrm: &[u8]) -> Vec<u8> {
+    let (mut gltf, _) = glb::parts(vrm).unwrap();
+    let mut bin = Vec::new();
+    for p in [[0.0f32, 0.0, 0.0], [0.1, 0.0, 0.0], [0.0, 0.1, 0.0]] {
+        bin.extend(p.iter().flat_map(|x| x.to_le_bytes()));
+    }
+    bin.extend([0u8; 12]);
+    for _ in 0..3 {
+        bin.extend([1.0f32, 0.0, 0.0, 0.0].iter().flat_map(|x| x.to_le_bytes()));
+    }
+    let count = gltf["nodes"].as_array().unwrap().len();
+    gltf["nodes"].as_array_mut().unwrap().extend([
+        serde_json::json!({ "name": "leaf", "mesh": 0, "skin": 0 }),
+        serde_json::json!({ "name": "body", "mesh": 0, "skin": 0, "translation": [0.0, 0.1, 0.2], "rotation": [0.0, 0.258819, 0.0, 0.9659258], "children": [count + 2] }),
+        serde_json::json!({ "name": "inner", "mesh": 0, "skin": 0, "translation": [0.05, 0.0, -0.1], "children": [0] }),
+    ]);
+    gltf.insert("scenes".into(), serde_json::json!([{ "nodes": [count, count + 1] }]));
+    gltf.insert("buffers".into(), serde_json::json!([{ "byteLength": bin.len() }]));
+    gltf.insert("bufferViews".into(), serde_json::json!([{ "buffer": 0, "byteOffset": 0, "byteLength": 36 }, { "buffer": 0, "byteOffset": 36, "byteLength": 12 }, { "buffer": 0, "byteOffset": 48, "byteLength": 48 }]));
+    gltf.insert(
+        "accessors".into(),
+        serde_json::json!([
+            { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0.0, 0.0, 0.0], "max": [0.1, 0.1, 0.0] },
+            { "bufferView": 1, "componentType": 5121, "count": 3, "type": "VEC4" },
+            { "bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC4" },
+        ]),
+    );
+    gltf.insert("meshes".into(), serde_json::json!([{ "primitives": [{ "attributes": { "POSITION": 0, "JOINTS_0": 1, "WEIGHTS_0": 2 } }] }]));
+    gltf.insert("skins".into(), serde_json::json!([{ "joints": [1] }]));
+    glb_of(&gltf, &bin)
+}
+
 /// Synthetic VRMs, one per spring feature three-vrm simulates and the PhysBones must match: built here, kept
 /// beside their `vrm-reference/run.sh` recordings.
 fn synthetic(name: &str) -> Vec<u8> {
@@ -558,11 +629,12 @@ fn synthetic(name: &str) -> Vec<u8> {
             });
             synthetic_vrm(false, &[3, 8], nodes, springs)
         }
+        "spring-skinned-root-0.x" => skinned_roots(&synthetic("spring-center-0.x")),
         other => panic!("no synthetic VRM {other}"),
     }
 }
 
-const SYNTHETIC: [&str; 6] = ["spring-center-0.x", "spring-center-1.0", "spring-nested-1.0", "spring-short-gravity-1.0", "spring-up-gravity-1.0", "spring-scaled-collider-1.0"];
+const SYNTHETIC: [&str; 7] = ["spring-center-0.x", "spring-skinned-root-0.x", "spring-center-1.0", "spring-nested-1.0", "spring-short-gravity-1.0", "spring-up-gravity-1.0", "spring-scaled-collider-1.0"];
 
 /// Each synthetic VRM is the file checked in beside its recording; `AW_BLESS=1` rewrites it from the code.
 #[test]

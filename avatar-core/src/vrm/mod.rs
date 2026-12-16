@@ -215,26 +215,35 @@ pub fn import(bytes: &[u8]) -> Result<Avatar, Error> {
     Ok(avatar)
 }
 
-/// VRM 0.x faces -Z; the model faces +Z, so its scene's root nodes turn half a turn about Y. A skinned mesh's node
-/// stays: its vertices follow its joints, which turn with their root, and a runtime that also applies the node's own
-/// transform would turn them twice.
+/// VRM 0.x faces -Z; the model faces +Z, so the scene turns half a turn about Y. A skinned mesh's node keeps its
+/// transform: its vertices follow its joints, and a runtime that also applies the node's own transform would turn
+/// them twice.
 fn face_forward(gltf: &mut Map<String, Value>) -> Result<(), Error> {
-    let half = Quat::from_xyzw(0.0, 1.0, 0.0, 0.0);
+    let half = Transform { rotation: Quat::from_xyzw(0.0, 1.0, 0.0, 0.0), ..Transform::IDENTITY };
     let nodes = Nodes::of(gltf).map_err(|e| malformed(e.to_string()))?;
+    let world = nodes.world(&nodes.rest);
     let Some(Value::Array(json)) = gltf.get_mut("nodes") else { return Ok(()) };
-    for (i, n) in json.iter_mut().enumerate() {
-        let Value::Object(n) = n else { continue };
-        if nodes.parent[i].is_some() || n.contains_key("skin") {
-            continue;
+    let skinned: Vec<bool> = json.iter().map(|n| n.get("skin").is_some()).collect();
+    let under_skins = |i: usize| {
+        let mut up = nodes.parent[i];
+        while let Some(p) = up {
+            if !skinned[p] {
+                return false;
+            }
+            up = nodes.parent[p];
         }
-        let rest = nodes.rest[i];
-        let (translation, rotation) = (half * rest.translation, (half * rest.rotation).normalize());
+        true
+    };
+    for i in (0..json.len()).filter(|&i| !skinned[i] && under_skins(i)) {
+        let parent = nodes.parent[i].map_or(Transform::IDENTITY, |p| world[p]);
+        let turned = parent.relative(&half.mul(&world[i]));
+        let Value::Object(n) = &mut json[i] else { continue };
         if n.contains_key("matrix") {
-            let turned = glam::Mat4::from_scale_rotation_translation(rest.scale, rotation, translation);
-            n.insert("matrix".into(), Value::from(turned.to_cols_array().to_vec()));
+            let m = glam::Mat4::from_scale_rotation_translation(turned.scale, turned.rotation, turned.translation);
+            n.insert("matrix".into(), Value::from(m.to_cols_array().to_vec()));
         } else {
-            n.insert("translation".into(), Value::from(translation.to_array().to_vec()));
-            n.insert("rotation".into(), Value::from(rotation.to_array().to_vec()));
+            n.insert("translation".into(), Value::from(turned.translation.to_array().to_vec()));
+            n.insert("rotation".into(), Value::from(turned.rotation.to_array().to_vec()));
         }
     }
     Ok(())

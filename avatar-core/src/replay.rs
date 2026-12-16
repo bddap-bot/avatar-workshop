@@ -207,27 +207,36 @@ pub fn canonical(path: &str) -> String {
     out
 }
 
-/// Each node's path from the avatar root as the harness names it, `#n` marking the n-th same-named sibling.
+/// Each node's path from the avatar root as the harness names it, `#n` marking the n-th same-named sibling. A
+/// recording names nodes from the avatar object, an exporter file's one scene node; a scene of several root nodes
+/// has no such node, so the scene stands for it.
 pub fn paths(avatar: &Avatar, nodes: &Nodes) -> Vec<Option<String>> {
     let scene = avatar.gltf.get("scene").and_then(|s| s.as_u64()).unwrap_or(0) as usize;
-    let root = avatar.gltf["scenes"][scene]["nodes"][0].as_u64().unwrap() as usize;
-    let name = |i: usize| avatar.gltf["nodes"][i]["name"].as_str().unwrap_or("").to_string();
+    let roots: Vec<usize> = avatar.gltf["scenes"][scene]["nodes"].as_array().into_iter().flatten().filter_map(|n| n.as_u64()).map(|n| n as usize).collect();
     let mut out = vec![None; nodes.children.len()];
-    out[root] = Some(String::new());
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
-        let mut seen = BTreeMap::<String, usize>::new();
-        for &c in &nodes.children[n] {
-            let base = name(c);
-            let twin = seen.entry(base.clone()).or_default();
-            let own = if *twin == 0 { base.clone() } else { format!("{base}#{twin}") };
-            *twin += 1;
-            let prefix = out[n].clone().unwrap();
-            out[c] = Some(if prefix.is_empty() { own } else { format!("{prefix}/{own}") });
-            stack.push(c);
-        }
+    let mut stack = match roots[..] {
+        [root] => vec![(root, String::new())],
+        _ => siblings(avatar, &roots, ""),
+    };
+    while let Some((n, path)) = stack.pop() {
+        stack.extend(siblings(avatar, &nodes.children[n], &path));
+        out[n] = Some(canonical(&path));
     }
-    out.into_iter().map(|p| p.map(|p| canonical(&p))).collect()
+    out
+}
+
+fn siblings(avatar: &Avatar, nodes: &[usize], prefix: &str) -> Vec<(usize, String)> {
+    let mut seen = BTreeMap::<&str, usize>::new();
+    nodes
+        .iter()
+        .map(|&n| {
+            let base = avatar.gltf["nodes"][n]["name"].as_str().unwrap_or("");
+            let twin = seen.entry(base).or_default();
+            let own = if *twin == 0 { base.to_string() } else { format!("{base}#{twin}") };
+            *twin += 1;
+            (n, if prefix.is_empty() { own } else { format!("{prefix}/{own}") })
+        })
+        .collect()
 }
 
 /// The emulator's playable-graph time after each frame's evaluation (`time.tsv`), from the frame the graph exists.
