@@ -1038,6 +1038,16 @@ the reference is one layout of many: `reference/seeds.py RECORDING FRACTION OUT.
 seeds, prints each one's split overlap with the reference, the overlaps within the bottom rows between each pair of
 replays, and whether the reference's mean overlap there lies within the pairs' range.
 
+`cache.sh` keeps recordings and replays in a store named by `AW_CACHE`, keyed on every input of each: for a recording,
+the files under `reference/` and `unity/` it reads (dirty ones included), the project's file list with sizes and
+modification times, the scene, avatar, `AW_UNTIL`, `AW_TERMS` and the editor; for a replay, the tree outside the
+recording harness, the recording's content, the seed, `AW_TERMS`, Godot, the Rust toolchain and the Vulkan driver file `VK_ICD_FILENAMES`
+names, which a cached replay requires; and
+`AW_KEY_EXTRA` for inputs set up outside this checkout. `cache.sh replay RECORDING OUT [SEED]` prints `hit` or `miss`
+with the key, and on a miss builds the extension, renders and stores the result; a hit returns the stored files,
+byte for byte. For a recording, `cache.sh record-key PROJECT [SCENE] [AVATAR]`, `get KEY OUT` and `put KEY OUT` let a
+driver skip preparing a project whose recording is stored. `AW_CACHE_FORCE=1` redoes the run and replaces the entry.
+
 ## License
 
 Original code is available under either [MIT](LICENSE-MIT) or
