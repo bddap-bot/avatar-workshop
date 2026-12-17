@@ -636,7 +636,7 @@ covering tracking, locomotion, playable-layer and animator-layer control and tem
 body-part and transform masks, additive and synced layers, sub-machine entry and exit transitions, exit-time
 transitions with offsets, speed, time, cycle-offset and mirror parameters, a trigger, an animator-parameter curve,
 stepped and weighted keys, Euler rotation curves and material swaps. A fixture recording fails if any of these is
-missing from `coverage.json`.
+missing from `coverage.json`. Every image its export embeds is one the harness generates.
 
 The composition probe is the fixture's body with controllers that play one humanoid composition at a time, so a
 replay can tell apart how Unity's humanoid output stream (`muscle:` in `values.tsv`) composes the body and the four IK goals. Its int parameter `Case`

@@ -145,7 +145,8 @@ namespace AvatarWorkshop.Reference
                 AssetDatabase.CreateAsset(m, $"{Dir}/{n}.mat");
                 mats[n] = m;
             }
-            mats["Hat"].mainTexture = OversizedTexture($"{Dir}/Hat.png");
+            // A white source twice its importer's max size: Unity draws it at the max size, and the hat looks the same.
+            mats["Hat"].mainTexture = GeneratedTexture($"{Dir}/Hat.png", 2 * OversizedMaxSize, 2 * OversizedMaxSize, (x, y) => UnityEngine.Color.white, importer => importer.maxTextureSize = OversizedMaxSize);
             EditorUtility.SetDirty(mats["Hat"]);
 
             var body = BodyMesh(t, root.transform);
@@ -373,22 +374,6 @@ namespace AvatarWorkshop.Reference
 
         public const int OversizedMaxSize = 32;
 
-        // A white source twice its importer's max size: Unity draws it at the max size, and the hat looks the same.
-        static Texture2D OversizedTexture(string path)
-        {
-            var source = new Texture2D(2 * OversizedMaxSize, 2 * OversizedMaxSize, TextureFormat.RGBA32, false);
-            source.SetPixels32(Enumerable.Repeat(new Color32(255, 255, 255, 255), source.width * source.height).ToArray());
-            System.IO.File.WriteAllBytes(path, source.EncodeToPNG());
-            UnityEngine.Object.DestroyImmediate(source);
-            AssetDatabase.ImportAsset(path);
-            var importer = (TextureImporter)AssetImporter.GetAtPath(path);
-            importer.maxTextureSize = OversizedMaxSize;
-            importer.SaveAndReimport();
-            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
-        }
-
-        const string MobileShaderDir = "Packages/com.vrchat.base/Runtime/VRCSDK/Sample Assets/Shaders/Mobile";
-
         // A sphere drawn by VRChat's mobile Toon Standard, its ramp, matcap and rim on, and a quad by its mobile
         // Particles/Multiply, each in the frame's empty space below a hand.
         static void MobileShaders(Transform root)
@@ -396,7 +381,14 @@ namespace AvatarWorkshop.Reference
             var toon = new Material(Shader.Find("VRChat/Mobile/Toon Standard") ?? throw new Exception("no VRChat/Mobile/Toon Standard")) { name = "MobileToon" };
             toon.SetColor("_Color", new UnityEngine.Color(0.85f, 0.55f, 0.6f));
             toon.SetTexture("_MainTex", GeneratedTexture($"{Dir}/MobileToonMain.png", 64, (x, y) => (x / 8 + y / 8) % 2 == 0 ? new UnityEngine.Color(1, 1, 1) : new UnityEngine.Color(0.6f, 0.8f, 0.7f)));
-            toon.SetTexture("_Ramp", AssetDatabase.LoadAssetAtPath<Texture2D>($"{MobileShaderDir}/ToonStandard/Resources/VRChat/ShadowRampToon3Band.png") ?? throw new Exception("no Toon Standard ramp"));
+            toon.SetTexture("_Ramp", GeneratedTexture($"{Dir}/MobileRamp.png", 8, 1, (x, y) => x < 3 ? new UnityEngine.Color(0.3f, 0.28f, 0.36f) : x < 5 ? new UnityEngine.Color(0.66f, 0.62f, 0.7f) : new UnityEngine.Color(1, 1, 1), importer =>
+            {
+                importer.sRGBTexture = false;
+                importer.mipmapEnabled = false;
+                importer.filterMode = FilterMode.Point;
+                importer.wrapMode = TextureWrapMode.Clamp;
+                importer.textureCompression = TextureImporterCompression.Uncompressed;
+            }));
             toon.SetFloat("_ShadowBoost", 0.1f);
             toon.SetFloat("_ShadowAlbedo", 0.7f);
             toon.SetFloat("_MinBrightness", 0.02f);
@@ -433,15 +425,23 @@ namespace AvatarWorkshop.Reference
             }
         }
 
-        static Texture2D GeneratedTexture(string path, int size, Func<int, int, UnityEngine.Color> pixel)
+        static Texture2D GeneratedTexture(string path, int size, Func<int, int, UnityEngine.Color> pixel) => GeneratedTexture(path, size, size, pixel, null);
+
+        static Texture2D GeneratedTexture(string path, int width, int height, Func<int, int, UnityEngine.Color> pixel, Action<TextureImporter> import)
         {
-            var source = new Texture2D(size, size, TextureFormat.RGBA32, false);
-            for (var y = 0; y < size; y++)
-                for (var x = 0; x < size; x++)
+            var source = new Texture2D(width, height, TextureFormat.RGBA32, false);
+            for (var y = 0; y < height; y++)
+                for (var x = 0; x < width; x++)
                     source.SetPixel(x, y, pixel(x, y));
             System.IO.File.WriteAllBytes(path, source.EncodeToPNG());
             UnityEngine.Object.DestroyImmediate(source);
             AssetDatabase.ImportAsset(path);
+            if (import != null)
+            {
+                var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+                import(importer);
+                importer.SaveAndReimport();
+            }
             return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
         }
 
