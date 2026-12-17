@@ -6,10 +6,10 @@ using UnityEngine;
 
 namespace AvatarWorkshop.Reference
 {
-    // Imports two 32-texel images under each mip setting the exporter records and writes, per import,
-    // <image>-<setting>.bin: width, height, level count and texture format as little-endian 32-bit integers, then every
-    // level's texels as Texture2D.GetPixels32 holds them (RGBA, the first row last), from a readable, uncompressed
-    // RGBA32 import. avatar-core/tests/mipmaps.rs and tests/mip_render.gd read them.
+    // Imports two 32-texel images under each mip setting the exporter records, and as a normal map under each filter, and
+    // writes, per import, <image>-<setting>.bin: width, height, level count and texture format as little-endian 32-bit
+    // integers, then every level's texels as Texture2D.GetPixels32 holds them (RGBA, the first row last), from a
+    // readable, uncompressed RGBA32 import. avatar-core/tests/mipmaps.rs and tests/mip_render.gd read them.
     // usage: Unity -batchmode -projectPath <project> -executeMethod AvatarWorkshop.Reference.MipLevels.Run, with
     // AW_OUT naming the output directory.
     public static class MipLevels
@@ -21,7 +21,7 @@ namespace AvatarWorkshop.Reference
         {
             public string name;
             public TextureImporterMipFilter filter;
-            public bool srgb, border;
+            public bool srgb, border, normal;
             public int fadeStart, fadeEnd;
         }
 
@@ -34,6 +34,8 @@ namespace AvatarWorkshop.Reference
             new Setting { name = "box-linear-border", filter = TextureImporterMipFilter.BoxFilter, border = true },
             new Setting { name = "kaiser-srgb-fade-1-3", filter = TextureImporterMipFilter.KaiserFilter, srgb = true, fadeStart = 1, fadeEnd = 3 },
             new Setting { name = "box-srgb-fade-2-4", filter = TextureImporterMipFilter.BoxFilter, srgb = true, fadeStart = 2, fadeEnd = 4 },
+            new Setting { name = "box-normal", filter = TextureImporterMipFilter.BoxFilter, normal = true },
+            new Setting { name = "kaiser-normal", filter = TextureImporterMipFilter.KaiserFilter, normal = true },
         };
 
         public static void Run()
@@ -53,7 +55,7 @@ namespace AvatarWorkshop.Reference
                         UnityEngine.Object.DestroyImmediate(source);
                         AssetDatabase.ImportAsset(path);
                         var importer = (TextureImporter)AssetImporter.GetAtPath(path);
-                        importer.textureType = TextureImporterType.Default;
+                        importer.textureType = s.normal ? TextureImporterType.NormalMap : TextureImporterType.Default;
                         importer.npotScale = TextureImporterNPOTScale.None;
                         importer.alphaIsTransparency = false;
                         importer.isReadable = true;

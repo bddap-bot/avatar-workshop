@@ -271,9 +271,10 @@ A material drawn by the glTF fallback takes its base colour texture's filter wit
 Each glTF image has an `imageMipmaps` record of its texture's mip import settings (filter, border, fade, coverage);
 the runtime builds its levels from it (`avatar_core::mipmaps::chain`), and an export without it takes box-filtered
 levels. `avatar-core/fixtures/unity-mip-levels` holds the levels Unity builds for two square images under seven
-settings, each filter in each colour space with and without a border or a fade; `reference/Editor/MipLevels.cs` writes them (run it with
-`-executeMethod AvatarWorkshop.Reference.MipLevels.Run` and `AW_OUT` in a project with the VRChat SDK), and
-`cargo test --test mipmaps` requires every level within one 8-bit step of them. Unity's coverage preservation is
+settings, each filter in each colour space with and without a border or a fade, and as a normal map under each filter;
+`reference/Editor/MipLevels.cs` writes them (run it with `-executeMethod AvatarWorkshop.Reference.MipLevels.Run` and
+`AW_OUT` in a project with the VRChat SDK), and `cargo test --test mipmaps` requires every level within one 8-bit step
+of them, a normal map's x and y as Unity packs them. Unity's coverage preservation is
 recorded and reported unsupported. A level whose width or height is odd is built from texel pairs, the odd texel
 dropped, where Unity spreads all of them over the new level; borders and fades are measured on square colour
 textures only.
