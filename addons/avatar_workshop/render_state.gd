@@ -16,6 +16,9 @@ const CLOCK_UNIFORM := &"avatar_clock"
 ## The key under which `AvatarScene.pack` gives each material record the names its shader reads properties under
 ## (`AvatarModel.renamed_properties`).
 const RENAMED := "renamed"
+## Where a record collects the property and keyword names its builder reads, which `AvatarScene.nearest_ports`
+## reports the rest of as undrawn.
+const READ := "avatar_workshop_read"
 ## The meta a texture holds whether its image is sRGB-encoded colour in (`AvatarModel.image_srgb`).
 const SRGB := &"avatar_srgb"
 ## The global uniform materials built after `record_terms` read: 0 draws their colour, K their Kth term
@@ -97,16 +100,15 @@ static func blended(record: Variant) -> bool:
 ## The alpha below which the shader discards a fragment, -1 where it discards none, or null for a shader whose modes
 ## are not known here.
 static func cutoff(record: Dictionary) -> Variant:
-	var mode: Variant = number(record, "_Mode")
 	var name := str(record.get("shaderName", ""))
 	var cut := keyword(record, "_ALPHATEST_ON")
 	match str(record.get("shader", "")):
 		"poiyomi":
-			cut = cut or mode in [1.0, 9.0]
+			cut = cut or number(record, "_Mode") in [1.0, 9.0]
 		"liltoon":
 			cut = cut or number(record, "_TransparentMode") in [1.0, 2.0] or name.contains("Cutout") or name.contains("Transparent")
 		"standard", "particles", "vrchat-mobile":
-			cut = cut or mode == 1.0
+			cut = cut or number(record, "_Mode") == 1.0
 		_:
 			if not cut:
 				return null
@@ -157,8 +159,8 @@ static func apply(record: Dictionary, source: BaseMaterial3D, priority: int) -> 
 		out.uv1_scale = Vector3(st.x, st.y, 1.0)
 		# The exporter writes Unity's V as 1 - V, which turns Unity's offset o into 1 - tiling - o.
 		out.uv1_offset = Vector3(st.z, 1.0 - st.y - st.w, 0.0)
-	var smoothness: Variant = number(record, "_Glossiness")
-	if record.get("shader") == "standard" and smoothness != null and not SMOOTHNESS_MAPS.any(func(k: String) -> bool: return keyword(record, k)):
+	var smoothness: Variant = number(record, "_Glossiness") if record.get("shader") == "standard" else null
+	if smoothness != null and not SMOOTHNESS_MAPS.any(func(k: String) -> bool: return keyword(record, k)):
 		out.roughness = 1.0 - clampf(smoothness, 0.0, 1.0)
 	out.cull_mode = _cull(record)
 	var pair := blend(record)
@@ -232,7 +234,7 @@ static func state_material(includes: Array[String], state: Dictionary, priority:
 ## at `_BumpScale`, `_Metallic` and `_Glossiness`. Null for any other record. A `BaseMaterial3D` cannot draw it:
 ## unshaded, it drops emission.
 static func particles(record: Variant, textures: Array, priority: int) -> ShaderMaterial:
-	if not record is Dictionary or not (record.get("shader") == "particles" or str(record.get("shaderName", "")).begins_with("VRChat/Mobile/Particles/")):
+	if not particle_shader(record):
 		return null
 	var legacy := legacy_tint(record)
 	var cut: Variant = cutoff(record)
@@ -257,7 +259,7 @@ static func particles(record: Variant, textures: Array, priority: int) -> Shader
 		state.defines.append("MULTIPLY")
 	elif name.contains("Premultiply"):
 		state.defines.append("LEGACY_PREMULTIPLY")
-	elif record.get("keywords") is Array and (record.keywords as Array).has("_ALPHAPREMULTIPLY_ON"):
+	elif keyword(record, "_ALPHAPREMULTIPLY_ON"):
 		state.defines.append("PREMULTIPLY")
 	if "blend_mul" in state.modes and halved_multiply():
 		state.defines.append("HALVED_MULTIPLY")
@@ -270,10 +272,14 @@ static func particles(record: Variant, textures: Array, priority: int) -> Shader
 	return state_material([SQUARE_ROOT_BLEND, PARTICLE_BILLBOARD, UNITY_SPACE, PARTICLES], state, priority)
 
 
+static func particle_shader(record: Variant) -> bool:
+	return record is Dictionary and (record.get("shader") == "particles" or str(record.get("shaderName", "")).begins_with("VRChat/Mobile/Particles/"))
+
+
 ## Whether a particle shader's record adds its emission colour, as its `_EMISSION` keyword or `_EmissionEnabled` says.
 ## Decided here alone: the particles' copies take a bound `_EmissionColor` only where `particles` set `emission`.
 static func emits(record: Dictionary) -> bool:
-	return number(record, "_EmissionEnabled") == 1.0 or (record.get("keywords") is Array and (record.keywords as Array).has("_EMISSION"))
+	return number(record, "_EmissionEnabled") == 1.0 or keyword(record, "_EMISSION")
 
 
 ## Whether a particle shader's record tints by a legacy shader's `_TintColor`, which it doubles: its shader declares
@@ -305,11 +311,16 @@ static func _values(record: Dictionary, name: String) -> Array:
 	var declared: Variant = record.get("declared")
 	var saved: Variant = record.get("properties")
 	var renamed: Variant = record.get(RENAMED)
+	var read: Variant = record.get(READ)
+	if read is Dictionary:
+		read[name] = true
 	var out := []
 	if declared is Dictionary:
 		out.append(declared.get(name))
 		if not declared.has(name) and renamed is Dictionary:
 			out.append(declared.get(renamed.get(name, "")))
+			if read is Dictionary and renamed.has(name):
+				read[renamed[name]] = true
 	if saved is Dictionary:
 		out.append(saved.get(name))
 	return out
@@ -325,6 +336,8 @@ static func number(record: Dictionary, name: String) -> Variant:
 
 
 static func keyword(record: Dictionary, name: String) -> bool:
+	if record.get(READ) is Dictionary:
+		record[READ][name] = true
 	return record.get("keywords") is Array and (record.keywords as Array).has(name)
 
 

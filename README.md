@@ -195,6 +195,13 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
   before `avatar_scene.gd` loads or without `first_priority`) given mipmaps and a greyscale one widened to RGB so Godot reads it as sRGB, and packs it with what binds an evaluator to it, or returns `{error}`; `AvatarScene.instance(packed)`
   instantiates it with its own evaluator, `{root, evaluator}`, for each avatar wearing the model. It draws each
   lilToon and Poiyomi record with `toon.gd` (below) and every other record that is neither MToon nor a Unity particle shader's with its glTF fallback,
+  but a record of a shader no port covers (an unknown family, or a VRChat mobile shader without a port of its own) by
+  its nearest port (`AvatarScene.nearest_port`): Poiyomi's where it declares Thry's editor label and a Poiyomi lighting
+  mode, lilToon's where it declares `_lilToonVersion`, the particle shaders' where it is compiled under one of Unity's
+  Standard particle colour-mode, fading or distortion keywords, the glTF fallback otherwise. `pack` warns of each such
+  record with the port chosen and what the port leaves undrawn (the keywords and the properties, other than a zero number,
+  an empty texture slot and the pass state the record carries, its build never reads), and returns the same as `unported`, `[{material, shader, port,
+  undrawn}]`,
   each in the record's render state (`render_state.gd`): opaque, cut out at the shader's cutoff, or blended as its pass blends colour (or, where the exporter could not read the
   pass, as its saved `_SrcBlend` and `_DstBlend` say), with the record's culling, blended materials in their render
   queues' order, a Unity particle shader's record as that shader draws (`RenderState.particles`): its main texture
@@ -459,7 +466,7 @@ lights it by the ambient light alone, where Unity lights it from the ambient pro
 directional light is lit as the first, where Unity lights one as its main light.
 `RenderState.particles` draws VRChat's mobile particle shaders as Unity's own particle shaders: Particles/Multiply,
 there and in Unity's legacy set, fades its colour to white as its alpha falls and multiplies the buffer by it. Every
-other mobile shader draws by the glTF fallback.
+other mobile shader draws by the glTF fallback and is reported unported (above).
 
 On Godot's Mobile renderer without HDR 2D, a multiplying blend lands at half the product of the colours; particle
 shaders double their colour there (`RenderState.halved_multiply`). Other shaders' multiplying blends are not corrected.
@@ -495,8 +502,9 @@ on constructed materials and textures.
 `godot4 --headless --path . --script tests/core.gd` checks the Godot extension (above) and
 `godot4 --headless --path . --script tests/mtoon.gd` the MToon materials from records, render modes and order,
 optional features, linear colours and malformed input, `godot4 --headless --path . --script tests/toon.gd` the
-lilToon and Poiyomi materials, and `godot4 --headless --path . --script tests/render_state.gd`
-the render state other material records draw with. `godot4 --headless --path . --script tests/skin_bindings.gd` checks skin bindings
+lilToon and Poiyomi materials, `godot4 --headless --path . --script tests/render_state.gd`
+the render state other material records draw with, and `godot4 --headless --path . --script tests/nearest_port.gd`
+each rule of the nearest port and the report of what it leaves undrawn. `godot4 --headless --path . --script tests/skin_bindings.gd` checks skin bindings
 (below). `tests/render.sh particle_billboard.gd` renders particle quads under the lilToon, MToon and Unity
 particle shader billboard variants and an unlit particle record's emission, and `tests/render.sh toon_render.gd` Poiyomi's colour adjustment, alpha dithering and rim lights and Poiyomi 6 and 7's ramp lighting and rim light, with Vulkan
 (`VK_ICD_FILENAMES` naming lavapipe draws them on any host; without a `DISPLAY` it starts a private Xvfb).

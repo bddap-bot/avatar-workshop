@@ -10,6 +10,11 @@ const ToonStandard = preload("res://addons/avatar_workshop/toon_standard.gd")
 const KEPT := &"avatar_workshop_images"
 ## The meta a restyled material keeps the passes after it in while the values bound on it draw none.
 const DETACHED := &"avatar_workshop_detached"
+## Unity's Standard particle shaders' own keywords; `_SOFTPARTICLES_ON` is left out, since any shader may compile it.
+const PARTICLE_KEYWORDS: Array[String] = ["_COLOROVERLAY_ON", "_COLORCOLOR_ON", "_COLORADDSUBDIFF_ON", "_FADING_ON", "_DISTORTION_ON"]
+## The properties shaders bind their pass state to by convention, which the exporter resolves into the record's own
+## culling, blend and depth state that every port draws.
+const PASS_STATE_PROPERTIES: Array[String] = ["_Cull", "_Culling", "_ZWrite", "_ZTest", "_SrcBlend", "_DstBlend", "_SrcBlendAlpha", "_DstBlendAlpha", "_BlendOp", "_BlendOpAlpha"]
 
 
 ## Registered on load, ahead of every extension registered before it, so it sees each image before any of those fills
@@ -19,7 +24,7 @@ static func _static_init() -> void:
 	GLTFDocument.register_gltf_document_extension(Keeper.new(), true)
 
 
-## `{scene, model, json, textures, cubemaps, ...binding}` safe to share between instances, or `{error}` naming why the model has
+## `{scene, model, json, textures, cubemaps, unported, ...binding}` safe to share between instances, or `{error}` naming why the model has
 ## no scene. `state` carries what the host's glTF document extensions read; the scene nodes it names are freed on
 ## return. The textures are made from the images the import decodes, as the host's extensions leave them, for an
 ## extension registered before this script loads or without `first_priority` (`_static_init`). Safe to call off the
@@ -108,12 +113,84 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 		else:
 			push_warning("cubemap %d does not decode; its materials draw without it" % i)
 		cubemaps.append(cube)
+	var unported := nearest_ports(records, {"materials": materials_built, "textures": textures, "cubemaps": cubemaps})
 	var scene := PackedScene.new()
 	err = scene.pack(root)
 	root.free()
 	if err != OK:
 		return {"error": "pack: %s" % error_string(err)}
-	return {"scene": scene, "model": model, "json": json, "skeletons": skeletons, "bones": bones, "nodes": nodes, "renderers": renderers, "materials": state.get_materials(), "textures": textures, "cubemaps": cubemaps, "particle_meshes": particle_meshes}
+	return {"scene": scene, "model": model, "json": json, "skeletons": skeletons, "bones": bones, "nodes": nodes, "renderers": renderers, "materials": state.get_materials(), "textures": textures, "cubemaps": cubemaps, "particle_meshes": particle_meshes, "unported": unported}
+
+
+## Thry's editor label alone is no sign of Poiyomi: other shaders draw their inspectors with it too.
+static func nearest_port(record: Dictionary) -> String:
+	if RenderState.number(record, "shader_master_label") != null and (RenderState.number(record, "_LightingMode") != null or RenderState.number(record, "_LightingType") != null):
+		return "poiyomi"
+	if RenderState.number(record, "_lilToonVersion") != null:
+		return "liltoon"
+	if PARTICLE_KEYWORDS.any(func(k: String) -> bool: return RenderState.keyword(record, k)):
+		return "particles"
+	return "fallback"
+
+
+static func unported(record: Variant) -> bool:
+	if not record is Dictionary:
+		return false
+	match record.get("shader"):
+		"unknown":
+			return true
+		"vrchat-mobile":
+			return not ToonStandard.toon_standard(record) and not RenderState.particle_shader(record)
+	return false
+
+
+## A record's family becomes its nearest port's, so `instance` and `_restyle` draw it by that port. Undrawn: the
+## keywords and the set properties (a zero number or an empty texture slot draws nothing in any shader) its build
+## never reads.
+static func nearest_ports(records: Array, packed: Dictionary) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var priorities := RenderState.priorities(records)
+	for i in records.size():
+		var record: Variant = records[i]
+		if not unported(record):
+			continue
+		var port := nearest_port(record)
+		if port != "fallback":
+			record.shader = port
+		var probe: Dictionary = record.duplicate()
+		var read := {}
+		for name in PASS_STATE_PROPERTIES:
+			read[name] = true
+		probe[RenderState.READ] = read
+		if i < (packed.materials as Array).size():
+			_drawn(packed, i, probe, priorities, PackedInt32Array())
+		var properties: Variant = record.get("declared") if record.get("declared") is Dictionary and not (record.declared as Dictionary).is_empty() else record.get("properties")
+		var undrawn := PackedStringArray()
+		if properties is Dictionary:
+			for name: String in properties:
+				if not read.has(name) and _draws(properties[name]):
+					undrawn.append(name)
+		if record.get("keywords") is Array:
+			for k: Variant in record.keywords:
+				if not read.has(str(k)):
+					undrawn.append(str(k))
+		undrawn.sort()
+		var shader := str(record.get("shaderName", ""))
+		out.append({"material": i, "shader": shader, "port": port, "undrawn": undrawn})
+		push_warning("material %d: no port draws shader \"%s\"; drawn by %s, %d undrawn: %s" % [i, shader, port, undrawn.size(), ", ".join(undrawn)])
+	return out
+
+
+static func _draws(value: Variant) -> bool:
+	if not value is Dictionary:
+		return false
+	for k: String in ["float", "int"]:
+		if value.has(k):
+			return value[k] != 0
+	if value.has("texture"):
+		var t: Variant = value.texture
+		return t is Dictionary and (t.has("texture") or t.has("cubemap"))
+	return true
 
 
 ## A new instance of a packed scene with its own evaluator bound to it and its own materials, each drawn as `_drawn`
