@@ -46,9 +46,9 @@ func edited(edits: Dictionary) -> AvatarModel:
 
 
 ## The edits that draw the body's two slots with material `index`, the second as the first clip swaps it in for another,
-## whose record (`shader_name` names it) saves `_Color` as `colour` and draws both faces, as the body's one triangle
-## faces away from the camera.
-func family(index: int, shader_name: String, colour: String) -> Dictionary:
+## whose record (`shader_name` names it, renamed `drawn_as` where that is given) saves `_Color` as `colour` and draws
+## both faces, as the body's one triangle faces away from the camera.
+func family(index: int, shader_name: String, drawn_as: String, colour: String) -> Dictionary:
 	var edits := {
 		"\"node\":1,\"enabled\":true,\"materials\":[0,1]": "\"node\":1,\"enabled\":true,\"materials\":[%d,%d]" % [index, (index + 1) % 6],
 		"{\"renderer\":1,\"slot\":1,\"keys\":[{\"time\":0.0,\"material\":2}]}": "{\"renderer\":1,\"slot\":1,\"keys\":[{\"time\":0.0,\"material\":%d}]}" % index,
@@ -59,7 +59,7 @@ func family(index: int, shader_name: String, colour: String) -> Dictionary:
 		var saved := "{\"color\":%s}" % colour
 		var queue := 3000 if index == 1 else 2000
 		var tail := "\"keywords\":[],\"renderQueue\":%d,\"cull\":" % queue
-		var shader := "\"shaderName\":\"Particles/Standard Unlit\"" if shader_name == "Custom/Sparkles" else "\"shaderName\":\"%s\"" % shader_name
+		var shader := "\"shaderName\":\"%s\"" % (drawn_as if drawn_as != "" else shader_name)
 		var old := "\"shaderName\":\"%s\",\"properties\":{},\"declared\":{},%s\"%s\"" % [shader_name, tail, "front" if index == 2 else "back"]
 		edits[old] = "%s,\"properties\":{\"_Color\":%s},\"declared\":{\"_Color\":%s},%s\"off\"" % [shader, saved, saved, tail]
 		if shader_name == "Custom/Sparkles":
@@ -125,14 +125,17 @@ func difference(a: Image, b: Image) -> Vector2:
 
 
 func run() -> void:
-	var families := {0: "poiyomi", 1: "lilToon/Transparent", 2: "VRM/MToon", 3: "VRChat/Mobile/Toon Lit", 4: "Standard", 5: "Custom/Sparkles"}
-	for index: int in families:
-		var shader_name: String = families[index]
-		var animated := await draw(edited(family(index, shader_name, SAVED)))
-		var saved_edits := family(index, shader_name, ANIMATED)
+	# Each material of the fixture, its record's shader, and the shader it is drawn as where that differs.
+	var families := [[0, "poiyomi", ""], [1, "lilToon/Transparent", ""], [2, "VRM/MToon", ""], [3, "VRChat/Mobile/Toon Lit", ""],
+		[3, "VRChat/Mobile/Toon Lit", "VRChat/Mobile/Toon Standard"], [4, "Standard", ""], [5, "Custom/Sparkles", "Particles/Standard Unlit"]]
+	for f: Array in families:
+		var index: int = f[0]
+		var shader_name: String = f[2] if f[2] != "" else f[1]
+		var animated := await draw(edited(family(index, f[1], f[2], SAVED)))
+		var saved_edits := family(index, f[1], f[2], ANIMATED)
 		saved_edits[BINDING] = UNBOUND
 		var saved := await draw(edited(saved_edits))
-		var plain_edits := family(index, shader_name, SAVED)
+		var plain_edits := family(index, f[1], f[2], SAVED)
 		plain_edits[BINDING] = UNBOUND
 		var plain := await draw(edited(plain_edits))
 		if OS.has_environment("AW_DEBUG_DIR"):
@@ -179,7 +182,7 @@ func outlines() -> void:
 
 ## A bound `_Glossiness` reaches the roughness the fallback draws a Standard record with, over the smoothness it saves.
 func smoothness() -> void:
-	var edits := family(4, "Standard", SAVED)
+	var edits := family(4, "Standard", "", SAVED)
 	edits["\"declared\":{\"_Color\":{\"color\":%s}}" % SAVED] = "\"declared\":{\"_Color\":{\"color\":%s},\"_Glossiness\":{\"float\":0.5}}" % SAVED
 	edits["\"property\":\"_Color.r\"},\"curve\":{\"keys\":[{\"time\":0.0,\"value\":0.5,"] = "\"property\":\"_Glossiness\"},\"curve\":{\"keys\":[{\"time\":0.0,\"value\":0.25,"
 	var opened := AvatarScene.instance(AvatarScene.pack(edited(edits)))

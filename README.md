@@ -444,6 +444,26 @@ blend premultiplied, with the alpha and per-channel colour scale of a least-squa
 stored values 0-1, exact for black layers. The fit takes the material's unlit colour, so it is closest where the
 light leaves a colour about as bright as its albedo.
 
+## VRChat Mobile
+
+`AvatarScene.instance` draws each record of VRChat's mobile Toon Standard shader with `toon_standard.gd`. Unity keeps
+a material's values when its shader changes; a record that saves what Toon Standard declares is read from that alone.
+`toon_standard.gdshaderinc` draws it opaque, written to depth and culled as its record says, and lights it as the
+shader does. The directional light's colour passes through the shadow ramp texture, sampled at the half-Lambert term;
+the occlusion, shadow boost and shadow tint apply, then the ambient light is added, and with Limit Brightness on the
+sum is clamped to 1. Emission (map and colour), minimum brightness, matcap (additive or multiplicative, oriented to
+world up, masked), rim light (albedo tint, environmental colour), normal and detail maps (four detail modes, either UV
+set), occlusion map, hue shift and colour mask each apply when their keyword is on. Toon Standard receives no shadows
+in VRChat, and draws none here. Its specular term and AudioLink are not drawn, and a scene with no directional light
+lights it by the ambient light alone, where Unity lights it from the ambient probe as if it were a light; each further
+directional light is lit as the first, where Unity lights one as its main light.
+`RenderState.particles` draws VRChat's mobile particle shaders as Unity's own particle shaders: Particles/Multiply,
+there and in Unity's legacy set, fades its colour to white as its alpha falls and multiplies the buffer by it. Every
+other mobile shader draws by the glTF fallback.
+
+On Godot's Mobile renderer without HDR 2D, a multiplying blend lands at half the product of the colours; particle
+shaders double their colour there (`RenderState.halved_multiply`). Other shaders' multiplying blends are not corrected.
+
 ## AudioLink
 
 `avatar_core::audio_link::AudioLink` computes the texture a VRChat world publishes as `_AudioTexture`, for the passes it
@@ -480,6 +500,10 @@ the render state other material records draw with. `godot4 --headless --path . -
 (below). `tests/render.sh particle_billboard.gd` renders particle quads under the lilToon, MToon and Unity
 particle shader billboard variants and an unlit particle record's emission, and `tests/render.sh toon_render.gd` Poiyomi's colour adjustment, alpha dithering and rim lights and Poiyomi 6 and 7's ramp lighting and rim light, with Vulkan
 (`VK_ICD_FILENAMES` naming lavapipe draws them on any host; without a `DISPLAY` it starts a private Xvfb).
+`tests/mobile_render.sh` replays one frame of the Unity fixture's recording at its rest pose
+(`avatar-core/fixtures/reference/mobile`, the frames up to it kept) and requires its Toon Standard and
+Particles/Multiply records to cover 1,000 pixels or more each and to differ from Unity's render over their pixels by a
+mean CIELAB distance of 2 or less (Python 3 with numpy and Pillow).
 `tests/render.sh animated_material_render.gd` draws the synthetic fixture's body under each shader family and the glTF
 fallback with its first clip binding `_Color.r` and swapping the drawn slot's material, and requires the pixels the
 record saving that colour draws; a bound outline width reaches the outline, and a zero one draws none.

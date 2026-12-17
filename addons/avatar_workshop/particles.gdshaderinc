@@ -33,6 +33,11 @@ void fragment() {
 #ifdef PREMULTIPLY
 	c.rgb *= c.a;
 #endif
+#ifdef MULTIPLY
+	// Particles/Multiply's combine fades the colour to white as its alpha falls, so a clear texel leaves the buffer as
+	// it was.
+	c = vec4(mix(vec3(1.0), c.rgb, c.a), 1.0);
+#endif
 	vec3 glow = emission * aw_sample(emission_texture, SAMPLING_emission_texture, uv).rgb;
 #ifdef LIT
 	ALBEDO = c.rgb;
@@ -45,6 +50,11 @@ void fragment() {
 #endif
 #else
 	ALBEDO = c.rgb + glow;
+#endif
+#ifdef HALVED_MULTIPLY
+	// The blend lands at half the product (RenderState.halved_multiply); the doubled colour restores it.
+	ALBEDO *= 2.0;
+	EMISSION *= 2.0;
 #endif
 #if defined(SQUARE_ROOT_BLEND)
 	vec4 fit = square_root_blend(ALBEDO + EMISSION, c.a);

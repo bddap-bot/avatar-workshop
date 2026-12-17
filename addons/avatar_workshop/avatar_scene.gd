@@ -6,6 +6,7 @@ const MToon = preload("res://addons/avatar_workshop/mtoon.gd")
 const Sps = preload("res://addons/avatar_workshop/sps.gd")
 const RenderState = preload("res://addons/avatar_workshop/render_state.gd")
 const Toon = preload("res://addons/avatar_workshop/toon.gd")
+const ToonStandard = preload("res://addons/avatar_workshop/toon_standard.gd")
 const KEPT := &"avatar_workshop_images"
 ## The meta a restyled material keeps the passes after it in while the values bound on it draw none.
 const DETACHED := &"avatar_workshop_detached"
@@ -146,7 +147,8 @@ static func instance(packed: Dictionary) -> Dictionary:
 
 
 ## glTF material `i`'s own material as `record` draws it: an MToon record's by `mtoon.gd`, a lilToon or Poiyomi
-## record's by `toon.gd`, a Unity particle shader's by `RenderState.particles`, and any other record's glTF fallback as
+## record's by `toon.gd`, a VRChat Toon Standard record's by `toon_standard.gd`, a Unity or VRChat mobile particle
+## shader's by `RenderState.particles`, and any other record's glTF fallback as
 ## `RenderState.apply` draws it; one that bends a plug by `sps.gd`.
 static func _drawn(packed: Dictionary, i: int, record: Variant, priorities: Array[int], plugs: PackedInt32Array) -> Material:
 	var gltf := packed.materials[i] as Material
@@ -156,6 +158,9 @@ static func _drawn(packed: Dictionary, i: int, record: Variant, priorities: Arra
 	var toon := Toon.material(record, packed.textures, gltf, priority, i in plugs, packed.cubemaps)
 	if toon != null:
 		return toon
+	var toon_standard := ToonStandard.material(record, packed.textures, priority, i in plugs)
+	if toon_standard != null:
+		return toon_standard
 	var particles := RenderState.particles(record, packed.textures, priority)
 	if particles != null:
 		return particles

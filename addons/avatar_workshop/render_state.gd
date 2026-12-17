@@ -209,6 +209,14 @@ static func base_state(record: Dictionary, textures: Array, cut: float, tint := 
 	return {"modes": modes, "defines": defines, "uniforms": u, "blended": not pair.is_empty()}
 
 
+## Whether a multiplying blend draws half the product: Godot's Mobile renderer keeps its 3D buffer at half scale
+## unless the project draws 2D in HDR, so the product of two stored values is half the product of the colours.
+## Measured on lavapipe, which draws `dst * src / 2` there and `dst * src` with HDR 2D; a viewport that sets its own
+## HDR 2D apart from the project's is not seen.
+static func halved_multiply() -> bool:
+	return RenderingServer.get_current_rendering_method() == "mobile" and not ProjectSettings.get_setting("rendering/viewport/hdr_2d", false)
+
+
 ## A material drawing `state` (`base_state`) with `includes`, blended ones at `priority`.
 static func state_material(includes: Array[String], state: Dictionary, priority: int) -> ShaderMaterial:
 	var out := shader_material(includes, state.modes, state.defines, state.uniforms)
@@ -217,14 +225,14 @@ static func state_material(includes: Array[String], state: Dictionary, priority:
 	return out
 
 
-## A Unity particle shader's record drawn as that shader draws it, in its render state (`base_state`): the main texture
+## A Unity particle shader's record, or a VRChat mobile one's, drawn as that shader draws it, in its render state (`base_state`): the main texture
 ## tinted by `_Color` (unclamped), or a legacy shader's doubled `_TintColor`, and each particle's colour, its colour
 ## premultiplied by its alpha where the shader's premultiplied mode does; plus `_EmissionColor` (HDR) times
 ## `_EmissionMap` where the record enables emission. Unlit but for Particles/Standard Surface, which takes `_BumpMap`
 ## at `_BumpScale`, `_Metallic` and `_Glossiness`. Null for any other record. A `BaseMaterial3D` cannot draw it:
 ## unshaded, it drops emission.
 static func particles(record: Variant, textures: Array, priority: int) -> ShaderMaterial:
-	if not record is Dictionary or record.get("shader") != "particles":
+	if not record is Dictionary or not (record.get("shader") == "particles" or str(record.get("shaderName", "")).begins_with("VRChat/Mobile/Particles/")):
 		return null
 	var legacy := legacy_tint(record)
 	var cut: Variant = cutoff(record)
@@ -245,10 +253,14 @@ static func particles(record: Variant, textures: Array, priority: int) -> Shader
 			u.normal_scale = depth if depth != null else 1.0
 	else:
 		state.modes.append("unshaded")
-	if name.contains("Premultiply"):
+	if name.ends_with("Particles/Multiply"):
+		state.defines.append("MULTIPLY")
+	elif name.contains("Premultiply"):
 		state.defines.append("LEGACY_PREMULTIPLY")
 	elif record.get("keywords") is Array and (record.keywords as Array).has("_ALPHAPREMULTIPLY_ON"):
 		state.defines.append("PREMULTIPLY")
+	if "blend_mul" in state.modes and halved_multiply():
+		state.defines.append("HALVED_MULTIPLY")
 	var glow: Variant = color(record, "_EmissionColor")
 	if emits(record):
 		u.emission = Vector3(glow.r, glow.g, glow.b) if glow != null else Vector3.ZERO
@@ -323,6 +335,37 @@ static func vector(record: Dictionary, name: String) -> Variant:
 		if _numbers(c, 4):
 			return Vector4(c[0], c[1], c[2], c[3])
 	return null
+
+
+## A number property's value, else `default`.
+static func number_or(record: Dictionary, name: String, default: float) -> float:
+	var f: Variant = number(record, name)
+	return f if f is float else default
+
+
+## A colour property, linear, else `default` given as Unity saves colours, sRGB-encoded.
+static func color_or(record: Dictionary, name: String, default: Color) -> Color:
+	var c: Variant = color(record, name)
+	return c if c is Color else default.srgb_to_linear()
+
+
+## The channel `name` picks as a mask over RGBA, else `default`.
+static func channel(record: Dictionary, name: String, default := 0) -> Vector4:
+	var i := number_or(record, name, default)
+	var out := Vector4.ZERO
+	out[int(i) if i in [0.0, 1.0, 2.0, 3.0] else default] = 1.0
+	return out
+
+
+## Binds `property`'s texture, if the model holds it, to `u[uniform]`, and its tiling and offset to `u[st]`
+## (`<uniform>_st` by default).
+static func bind(record: Dictionary, textures: Array, u: Dictionary, property: String, uniform: String, st := "") -> bool:
+	var tex := bound_texture(record, textures, property)
+	if tex == null:
+		return false
+	u[uniform] = tex
+	u[st if st != "" else uniform + "_st"] = (texture(record, property) as Dictionary).st
+	return true
 
 
 ## A cube texture property's index among the model's cubemaps, or -1 where it names none.

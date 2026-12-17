@@ -209,6 +209,7 @@ namespace AvatarWorkshop.Reference
                 return scenePath;
             }
             Orbs(root.transform, t, mats["Orb"]);
+            MobileShaders(root.transform);
             PhysBones(t);
             Contacts(t);
             Colliders(d, t);
@@ -383,6 +384,64 @@ namespace AvatarWorkshop.Reference
             var importer = (TextureImporter)AssetImporter.GetAtPath(path);
             importer.maxTextureSize = OversizedMaxSize;
             importer.SaveAndReimport();
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        }
+
+        const string MobileShaderDir = "Packages/com.vrchat.base/Runtime/VRCSDK/Sample Assets/Shaders/Mobile";
+
+        // A sphere drawn by VRChat's mobile Toon Standard, its ramp, matcap and rim on, and a quad by its mobile
+        // Particles/Multiply, each in the frame's empty space below a hand.
+        static void MobileShaders(Transform root)
+        {
+            var toon = new Material(Shader.Find("VRChat/Mobile/Toon Standard") ?? throw new Exception("no VRChat/Mobile/Toon Standard")) { name = "MobileToon" };
+            toon.SetColor("_Color", new UnityEngine.Color(0.85f, 0.55f, 0.6f));
+            toon.SetTexture("_MainTex", GeneratedTexture($"{Dir}/MobileToonMain.png", 64, (x, y) => (x / 8 + y / 8) % 2 == 0 ? new UnityEngine.Color(1, 1, 1) : new UnityEngine.Color(0.6f, 0.8f, 0.7f)));
+            toon.SetTexture("_Ramp", AssetDatabase.LoadAssetAtPath<Texture2D>($"{MobileShaderDir}/ToonStandard/Resources/VRChat/ShadowRampToon3Band.png") ?? throw new Exception("no Toon Standard ramp"));
+            toon.SetFloat("_ShadowBoost", 0.1f);
+            toon.SetFloat("_ShadowAlbedo", 0.7f);
+            toon.SetFloat("_MinBrightness", 0.02f);
+            toon.SetTexture("_Matcap", GeneratedTexture($"{Dir}/MobileMatcap.png", 64, (x, y) =>
+            {
+                var d = Mathf.Clamp01(new Vector2(x - 20, y - 44).magnitude / 48f);
+                return UnityEngine.Color.Lerp(new UnityEngine.Color(0.5f, 0.45f, 0.3f), UnityEngine.Color.black, d);
+            }));
+            toon.SetFloat("_MatcapStrength", 0.6f);
+            toon.EnableKeyword("USE_MATCAP");
+            toon.SetColor("_RimColor", new UnityEngine.Color(0.4f, 0.6f, 1f));
+            toon.SetFloat("_RimIntensity", 0.6f);
+            toon.SetFloat("_RimRange", 0.35f);
+            toon.SetFloat("_RimSharpness", 0.1f);
+            toon.EnableKeyword("USE_RIMLIGHT");
+            AssetDatabase.CreateAsset(toon, $"{Dir}/MobileToon.mat");
+
+            var multiply = new Material(Shader.Find("VRChat/Mobile/Particles/Multiply") ?? throw new Exception("no VRChat/Mobile/Particles/Multiply")) { name = "MobileMultiply" };
+            multiply.SetTexture("_MainTex", GeneratedTexture($"{Dir}/MobileMultiply.png", 64, (x, y) => new UnityEngine.Color(0.3f + x / 100f, 0.9f - y / 100f, 0.5f, y < 32 ? 1 : 0.4f)));
+            AssetDatabase.CreateAsset(multiply, $"{Dir}/MobileMultiply.mat");
+
+            foreach (var (name, mesh, mat, pos, scale) in new[]
+            {
+                ("MobileToon", "Sphere.fbx", toon, new Vector3(0.45f, 0.45f, 0), new Vector3(0.3f, 0.3f, 0.3f)),
+                ("MobileMultiply", "Quad.fbx", multiply, new Vector3(-0.45f, 0.45f, 0), new Vector3(0.3f, 0.35f, 1)),
+            })
+            {
+                var go = new GameObject(name);
+                go.transform.SetParent(root, false);
+                go.transform.localPosition = pos;
+                go.transform.localScale = scale;
+                go.AddComponent<MeshFilter>().sharedMesh = Resources.GetBuiltinResource<Mesh>(mesh);
+                go.AddComponent<MeshRenderer>().sharedMaterial = mat;
+            }
+        }
+
+        static Texture2D GeneratedTexture(string path, int size, Func<int, int, UnityEngine.Color> pixel)
+        {
+            var source = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            for (var y = 0; y < size; y++)
+                for (var x = 0; x < size; x++)
+                    source.SetPixel(x, y, pixel(x, y));
+            System.IO.File.WriteAllBytes(path, source.EncodeToPNG());
+            UnityEngine.Object.DestroyImmediate(source);
+            AssetDatabase.ImportAsset(path);
             return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
         }
 
