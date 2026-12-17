@@ -124,19 +124,25 @@ namespace AvatarWorkshop.Exporter
         }
     }
 
-    // Scripts may not read a mesh asset imported with Read/Write off, which VRChat accepts and many avatars ship; an
-    // in-editor copy reads in full. Reads go through copies, leaving the avatar as the caller's build goes on using it.
+    // Scripts may not read a mesh with Read/Write off, which VRChat accepts and many avatars ship, and in play mode
+    // neither a plain copy of one; the editor holds the data, so a serialized copy marked readable reads in full.
+    // Reads go through copies, leaving the avatar as the caller's build goes on using it.
     sealed class ReadableMeshes : IDisposable
     {
         readonly Dictionary<Mesh, Mesh> copies = new Dictionary<Mesh, Mesh>();
 
         public Mesh Get(Mesh mesh)
         {
-            if (mesh == null || mesh.isReadable || !UnityEditor.EditorUtility.IsPersistent(mesh)) return mesh;
+            if (mesh == null || mesh.isReadable) return mesh;
             if (!copies.TryGetValue(mesh, out var copy))
             {
-                copy = Object.Instantiate(mesh);
-                copy.name = mesh.name;
+                copy = new Mesh();
+                UnityEditor.EditorUtility.CopySerialized(mesh, copy);
+                var so = new UnityEditor.SerializedObject(copy);
+                so.FindProperty("m_IsReadable").boolValue = true;
+                so.ApplyModifiedPropertiesWithoutUndo();
+                if (copy.vertexCount != mesh.vertexCount || copy.vertices.Length != mesh.vertexCount)
+                    throw new Exception($"mesh {mesh.name} is not readable and the editor holds none of its {mesh.vertexCount} vertices");
                 copies[mesh] = copy;
             }
             return copy;
