@@ -214,15 +214,18 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
   each `step()`, which returns the recording's frame number, -1 at its end),
   `grab`, `hold`, `release`, then `apply()` writes node poses, each bound particle system's live particles
   (`bind_particles`, after `bind`; `particle_look(system)` gives its render mode, alignment, mesh and node) and the
-  material each draws, the one in its renderer's first slot as the frame's slot choices leave it, with the main colour
-  or tint and main texture tiling and offset (`_MainTex_ST`) that the frame's material properties set where its shader
-  declares them written over its own copy, billboarded as the renderer says: a `BaseMaterial3D`'s copy, or a
-  `ShaderMaterial`'s, every pass drawn with its shader's particle billboard variant, with `base_color` and
-  `uv_transform` as `toon.gd` and `mtoon.gd` set them from `_Color` and `_MainTex`, and an emitting particle shader's
-  `emission` from `_EmissionColor`; renderer visibility (each renderer alone, its node and every ancestor active), blendshapes,
-  material slots and each plug's bend onto the bound scene, and hides SPS's socket and resolver markers; call it each frame once the scene is in the tree, since Godot resets a renderer's visibility as it enters. `bind` gives each renderer its own slots. `shown`, `space`, `local`,
-  `parameters`, `saved`, `states`, `physbone_bones`, `parent` (a top node, -1, is the core's avatar root) and `materials` (the animated material properties, which a
-  host's material renderer applies) read the last frame. A node or PhysBone index out of range is refused
+  material each draws, the one in its renderer's first slot as the frame's slot choices leave it, as its own copy
+  billboarded as the renderer says: a `BaseMaterial3D`'s copy, or a `ShaderMaterial`'s, every pass drawn with its
+  shader's particle billboard variant; renderer visibility (each renderer alone, its node and every ancestor active), blendshapes,
+  material slots and each plug's bend onto the bound scene, and hides SPS's socket and resolver markers; call it each frame once the scene is in the tree, since Godot resets a renderer's visibility as it enters. `bind` gives each renderer its own slots.
+  A renderer or particle system that clips bind material properties on draws its own copy of each material its slots
+  hold, as Unity's renderer hands every material it draws the values it binds: when the frame's values change,
+  `bind`'s `restyle` callable (`AvatarScene._restyle`) builds the record again with them, through the builder that drew
+  it (`toon.gd`, `mtoon.gd`, `RenderState.particles`, or `RenderState.apply` for the glTF fallback, which takes the
+  record's `_Color` sRGB-encoded and unclamped, as Unity's shaders do, and `_MainTex`'s tiling and offset), and gives the copy every uniform that build set, keeping the copy's shaders as
+  Unity keeps a material's keywords; a value that leaves the record no outline draws none. `shown`, `space`, `local`,
+  `parameters`, `saved`, `states`, `physbone_bones`, `parent` (a top node, -1, is the core's avatar root) and `materials` (the animated material properties)
+  read the last frame. A node or PhysBone index out of range is refused
   with an error.
 - `AvatarAudioLink` computes the AudioLink texture ([below](#audiolink)): `step(delta, samples)` takes the seconds since
   the last frame and a `PackedVector2Array` of the newest left and right samples at 48 kHz, oldest first, and returns
@@ -340,8 +343,8 @@ before the joint's parent moved that step.
 
 ## MToon
 
-`AvatarScene.instance` draws each `mtoon` material record with `mtoon.gd`: `materials(records, textures)` gives each
-record its `ShaderMaterial`, the outline its next pass, from MToon 1.0's `VRM10/MToon10` properties or MToon 0.x's
+`AvatarScene.instance` draws each `mtoon` material record with `mtoon.gd`: `material(record, textures, priority, plug)`
+gives a record its `ShaderMaterial` (`materials(records, textures)` each record's), the outline its next pass, from MToon 1.0's `VRM10/MToon10` properties or MToon 0.x's
 saved `VRM/MToon` properties, which take MToon 1.0's form as three-vrm's v0 compatibility plugin converts them, and
 asks the renderer nothing back, so a worker can call it while the main thread waits. Blended materials draw in their
 render queues' order, each outline right after its own material. `mtoon.gdshaderinc` lights it with the scene's own
@@ -477,6 +480,9 @@ the render state other material records draw with. `godot4 --headless --path . -
 (below). `tests/render.sh particle_billboard.gd` renders particle quads under the lilToon, MToon and Unity
 particle shader billboard variants and an unlit particle record's emission, and `tests/render.sh toon_render.gd` Poiyomi's colour adjustment, alpha dithering and rim lights and Poiyomi 6 and 7's ramp lighting and rim light, with Vulkan
 (`VK_ICD_FILENAMES` naming lavapipe draws them on any host; without a `DISPLAY` it starts a private Xvfb).
+`tests/render.sh animated_material_render.gd` draws the synthetic fixture's body under each shader family and the glTF
+fallback with its first clip binding `_Color.r` and swapping the drawn slot's material, and requires the pixels the
+record saving that colour draws; a bound outline width reaches the outline, and a zero one draws none.
 `tests/render.sh cubemap_render.gd` samples the cube texture `AvatarScene.pack` builds from
 `avatar-core/fixtures/unity-cubemap.glb` at every texel of every mip level and requires Unity's own texels there.
 `tests/render.sh mip_render.gd` samples the mip levels of textures built as `AvatarScene.pack` builds them: an sRGB

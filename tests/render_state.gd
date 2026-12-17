@@ -39,6 +39,11 @@ func _init() -> void:
 	check(premultiplied.blend_mode == BaseMaterial3D.BLEND_MODE_PREMULT_ALPHA and premultiplied.depth_draw_mode == BaseMaterial3D.DEPTH_DRAW_ALWAYS, "a premultiplied blend with depth writes")
 	var additive := RenderState.apply({"shader": "particles", "renderQueue": 3000, "declared": {"_SrcBlend": f(5), "_DstBlend": f(1)}}, StandardMaterial3D.new(), 0)
 	check(additive.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA and additive.blend_mode == BaseMaterial3D.BLEND_MODE_ADD, "an unread pass blends as its saved _SrcBlend and _DstBlend say")
+	var standard := RenderState.apply({"shader": "standard", "declared": {"_Color": {"color": [1.5, 0.5, 0.25, 1.0]}, "_MainTex": {"texture": {"texture": 0, "tiling": [2, 3], "offset": [0.25, 0.5]}}}}, StandardMaterial3D.new(), 0)
+	check(standard.albedo_color == Color(1.5, 0.5, 0.25, 1.0), "the fallback draws the record's colour as Unity holds it, sRGB-encoded, past glTF's 0 to 1: %s" % standard.albedo_color)
+	check(standard.uv1_scale == Vector3(2, 3, 1) and standard.uv1_offset == Vector3(0.25, -2.5, 0), "the fallback takes the main texture's tiling and offset, V flipped: %s %s" % [standard.uv1_scale, standard.uv1_offset])
+	var bare := RenderState.apply({"shader": "unknown"}, source, 0)
+	check(bare.albedo_color == source.albedo_color and bare.uv1_scale == source.uv1_scale, "a record saving neither keeps the fallback's colour and UVs")
 	var bright := {"shader": "particles", "shaderName": "Particles/Standard Unlit", "declared": {"_Color": {"color": [1.5, 3.0, 0.5, 1.0]}, "_EmissionColor": {"color": [0.25, 0.5, 4.0, 1.0]}}}
 	var unlit := RenderState.particles(bright, [], 0)
 	var linear := Color(1.5, 3.0, 0.5, 1.0).srgb_to_linear()

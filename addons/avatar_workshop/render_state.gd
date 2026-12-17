@@ -27,6 +27,8 @@ const TERM_UNIFORM := &"avatar_term"
 ## (`rendering/textures/default_filters/anisotropic_filtering_level`, read once), which must be at least the largest a
 ## texture asks.
 const SAMPLING := &"avatar_workshop_sampling"
+## The meta a material `shader_material` built holds the names of the uniforms it set in.
+const PARAMS := &"avatar_workshop_params"
 ## How a texture without the meta samples: blended, from a blend of two levels, isotropic.
 const BLENDED := Vector3i(0, 0, 1)
 ## Godot's samplers blend two mip levels at the viewports' one anisotropy, so a texture that reads one level, or blends
@@ -138,10 +140,19 @@ static func _queue(r: Dictionary) -> int:
 	return int(q) if (q is int or q is float) and is_finite(float(q)) else 3000
 
 
-## The glTF fallback `source` drawn as `record` says; an unknown shader without a blend or alpha test keeps the
-## fallback's alpha mode.
+## The glTF fallback `source` drawn as `record` says: its `_Color` as Unity's shaders take it, sRGB-encoded and
+## unclamped, where glTF holds it clamped and linear, and `_MainTex`'s tiling and offset in Godot's flipped V, which
+## glTF's import leaves out; an unknown shader without a blend or alpha test keeps the fallback's alpha mode.
 static func apply(record: Dictionary, source: BaseMaterial3D, priority: int) -> BaseMaterial3D:
 	var out := source.duplicate() as BaseMaterial3D
+	var c: Variant = saved_color(record, "_Color")
+	if c != null:
+		out.albedo_color = c
+	if texture(record, "_MainTex") != null:
+		var st := tiling(record, "_MainTex")
+		out.uv1_scale = Vector3(st.x, st.y, 1.0)
+		# The exporter writes Unity's V as 1 - V, which turns Unity's offset o into 1 - tiling - o.
+		out.uv1_offset = Vector3(st.z, 1.0 - st.y - st.w, 0.0)
 	out.cull_mode = _cull(record)
 	var pair := blend(record)
 	var cut: Variant = cutoff(record)
@@ -366,10 +377,44 @@ static func _numbers(v: Variant, n: int) -> bool:
 	return v is Array and v.size() >= n and v.slice(0, n).all(func(e: Variant) -> bool: return (e is float or e is int) and is_finite(float(e)))
 
 
+## `record` with the values a clip binds on its renderer, `{property: {channel: value}}` with channel -1 for a number
+## and a `_ST` property's channels tiling then offset, written wherever it saved or declared that property, as Unity's
+## renderer hands its shader those values in place of the material's. A property read under another name (`RENAMED`)
+## keeps its value, as a locked shader's does.
+static func animated(record: Dictionary, values: Dictionary) -> Dictionary:
+	var out := record.duplicate(true)
+	for name: String in values:
+		var st := name.ends_with("_ST")
+		var key := name.trim_suffix("_ST") if st else name
+		for at: String in ["declared", "properties"]:
+			var held: Variant = out.get(at)
+			var v: Variant = held.get(key) if held is Dictionary else null
+			if v is Dictionary:
+				_write(v, values[name], st)
+	return out
+
+
+static func _write(v: Dictionary, channels: Dictionary, st: bool) -> void:
+	for c: int in channels:
+		var x := float(channels[c])
+		if st and v.get("texture") is Dictionary and c >= 0 and c < 4:
+			var pair: Variant = v.texture.get("tiling" if c < 2 else "offset")
+			if _numbers(pair, 2):
+				pair[c % 2] = x
+		elif c < 0 and (v.get("float") is float or v.get("float") is int):
+			v.float = x
+		elif c < 0 and (v.get("int") is float or v.get("int") is int):
+			v.int = x
+		elif c >= 0 and c < 4:
+			for k: String in ["color", "vector"]:
+				if _numbers(v.get(k), 4):
+					v[k][c] = x
+
+
 ## A material drawn by the spatial shader that includes each of `includes` in turn under `modes` and `defines`, its
-## uniforms set from `params`; materials with the same code share one shader. Safe on a worker while the main thread
-## waits for it: Godot 4.6 finishes an include that itself includes another only on a later main-thread frame, so no
-## include here includes another and a shader names every one it needs.
+## uniforms set from `params` and listed in its `PARAMS` meta; materials with the same code share one shader. Safe on
+## a worker while the main thread waits for it: Godot 4.6 finishes an include that itself includes another only on a
+## later main-thread frame, so no include here includes another and a shader names every one it needs.
 static func shader_material(includes: Array[String], modes: Array, defines: Array, params: Dictionary) -> ShaderMaterial:
 	_lock.lock()
 	var globals := "global uniform float %s;\n#define CLOCK %s\n" % [CLOCK_UNIFORM, CLOCK_UNIFORM] if _clock_set else "#define CLOCK TIME\n"
@@ -402,6 +447,7 @@ static func shader_material(includes: Array[String], modes: Array, defines: Arra
 	out.shader = shader
 	for k: String in params:
 		out.set_shader_parameter(k, params[k])
+	out.set_meta(PARAMS, params.keys())
 	return out
 
 

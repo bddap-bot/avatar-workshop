@@ -7,7 +7,7 @@ use std::sync::{LazyLock, Mutex};
 
 use avatar_core::audio_link::{self, AudioLink};
 use avatar_core::evaluate::{Evaluator, Input};
-use avatar_core::model::{material_channel, MaterialProperty, ShaderFamily};
+use avatar_core::model::material_channel;
 use avatar_core::particles::{Alignment, Look, RenderMode};
 use glam::{Quat, Vec3};
 use avatar_core::physbones::{HandCollider, Toucher, Transform};
@@ -201,34 +201,56 @@ struct Scene {
     plugs: Vec<Vec<Gd<ShaderMaterial>>>,
     markers: Vec<bool>,
     particles: Vec<Option<ParticleDraw>>,
+    /// Each renderer's own materials, for a renderer clips bind material values on.
+    restyled: Vec<Option<RendererDraw>>,
+    restyle: Callable,
 }
 
 struct ParticleDraw {
     instance: Gd<MultiMeshInstance3D>,
     material: Option<u32>,
+    restyled: Restyled,
+}
+
+struct RendererDraw {
+    restyled: Restyled,
+    /// The glTF material each slot draws a copy of.
+    shown: Vec<Option<u32>>,
+}
+
+/// What a renderer or particle system draws with: its own copy of each glTF material it has drawn, kept so a clip
+/// swapping materials back and forth copies none again, with the values bound on it the copy was last drawn with; or
+/// the material itself, shared, where no copy can be made.
+struct Restyled {
     /// Where `Output::materials`, which keeps the evaluator's binding order for its life, holds the values bound on
-    /// this system's renderer.
+    /// the renderer.
     bound: Vec<usize>,
-    written: Vec<f32>,
-    /// What it has drawn with, by glTF material, kept so a clip swapping materials back and forth copies none again.
-    copies: HashMap<u32, Copy>,
+    copies: HashMap<u32, (Gd<Material>, Option<Vec<f32>>)>,
 }
 
-/// What a particle system draws with: its own copy of a standard material, or of each pass of a shader material with
-/// whether that pass's shader declares `base_color` and `uv_transform`; or a material it shares.
-enum Copy {
-    Standard(Gd<BaseMaterial3D>),
-    Shader(Vec<(Gd<ShaderMaterial>, bool, bool)>),
-    Shared(Gd<Material>),
-}
+impl Restyled {
+    fn new(out: &avatar_core::evaluate::Output, node: u32) -> Restyled {
+        Restyled { bound: out.materials.iter().enumerate().filter(|(_, x)| x.0 == node).map(|(at, _)| at).collect(), copies: HashMap::new() }
+    }
 
-impl Copy {
-    fn material(&self) -> Gd<Material> {
-        match self {
-            Copy::Standard(m) => m.clone().upcast(),
-            Copy::Shader(passes) => passes[0].0.clone().upcast(),
-            Copy::Shared(m) => m.clone(),
+    /// What it draws glTF material `source` (index `i`) with: its copy, made by `make` the first time, drawn by
+    /// `restyle` with the values `out` binds whenever they differ from those it last drew with, or `source` where
+    /// `make` makes none.
+    fn drawn(&mut self, i: u32, source: &Gd<Material>, out: &avatar_core::evaluate::Output, restyle: &Callable, make: impl FnOnce() -> Option<Gd<Material>>) -> Gd<Material> {
+        let (copy, written) = self.copies.entry(i).or_insert_with(|| make().map_or_else(|| (source.clone(), None), |c| (c, Some(vec![]))));
+        let values: Vec<f32> = self.bound.iter().map(|&b| out.materials[b].2).collect();
+        if written.as_ref().is_some_and(|w| *w != values) {
+            let mut by_name = VarDictionary::new();
+            for &b in &self.bound {
+                let (name, channel) = material_channel(&out.materials[b].1);
+                let mut channels = by_name.get(name).and_then(|v| v.try_to::<VarDictionary>().ok()).unwrap_or_default();
+                channels.set(channel.map_or(-1, |c| c as i64), out.materials[b].2);
+                by_name.set(name, &channels.to_variant());
+            }
+            restyle.call(&[copy.to_variant(), (i as i64).to_variant(), by_name.to_variant()]);
+            *written = Some(values);
         }
+        copy.clone()
     }
 }
 
@@ -320,26 +342,19 @@ fn faced(look: &Look) -> bool {
 /// A particle system's copy of `source`: a standard material made to billboard as its renderer says, taking no
 /// particle's colour, as only Unity's particle shaders (`RenderState.particles`) do; a shader material with every pass drawn
 /// with its shader's `PARTICLE_BILLBOARD` or `PARTICLE_BILLBOARD_Y` variant where the shader honours it
-/// (`particle_billboard.gdshaderinc`); any other material shared as it is.
-fn particle_copy(source: &Gd<Material>, look: &Look) -> Copy {
-    if source.clone().try_cast::<ShaderMaterial>().is_ok() {
+/// (`particle_billboard.gdshaderinc`); none for any other material.
+fn particle_copy(source: &Gd<Material>, look: &Look) -> Option<Gd<Material>> {
+    if let Ok(m) = source.clone().try_cast::<ShaderMaterial>() {
         let define = billboard(look).map(|b| if b == Billboard::Vertical { "PARTICLE_BILLBOARD_Y" } else { "PARTICLE_BILLBOARD" });
-        let mut copies: Vec<Gd<ShaderMaterial>> = passes(source).iter().map(copy).collect();
-        for k in 0..copies.len() {
-            if let Some(v) = define.and_then(|d| variant(&copies[k].get_shader()?, d)) {
-                copies[k].set_shader(&v);
-            }
-            if let Some(next) = copies.get(k + 1).cloned() {
-                copies[k].set_next_pass(&next);
+        let copies = chain(&m);
+        for mut c in copies.iter().cloned() {
+            if let Some(v) = define.and_then(|d| variant(&c.get_shader()?, d)) {
+                c.set_shader(&v);
             }
         }
-        return Copy::Shader(copies.into_iter().map(|c| {
-            let (base, uv) = (declares(&c, "base_color"), declares(&c, "uv_transform"));
-            (c, base, uv)
-        }).collect());
+        return copies.into_iter().next().map(Gd::upcast);
     }
-    let Ok(m) = source.clone().try_cast::<BaseMaterial3D>() else { return Copy::Shared(source.clone()) };
-    let mut m = m.duplicate_resource();
+    let mut m = source.clone().try_cast::<BaseMaterial3D>().ok()?.duplicate_resource();
     m.set_flag(Flags::ALBEDO_FROM_VERTEX_COLOR, false);
     m.set_flag(Flags::BILLBOARD_KEEP_SCALE, true);
     match billboard(look) {
@@ -347,7 +362,25 @@ fn particle_copy(source: &Gd<Material>, look: &Look) -> Copy {
         Some(Billboard::Facing) => m.set_billboard_mode(BillboardMode::PARTICLES),
         None => {}
     }
-    Copy::Standard(m)
+    Some(m.upcast())
+}
+
+/// A renderer's own copy of `source`: each pass of a shader material copied, or a standard material duplicated; none
+/// for any other material.
+fn own_copy(source: &Gd<Material>) -> Option<Gd<Material>> {
+    match source.clone().try_cast::<ShaderMaterial>() {
+        Ok(m) => chain(&m).into_iter().next().map(Gd::upcast),
+        Err(source) => Some(source.try_cast::<BaseMaterial3D>().ok()?.duplicate_resource().upcast()),
+    }
+}
+
+/// A copy of `m` and of each pass drawn after it, each the next's pass.
+fn chain(m: &Gd<ShaderMaterial>) -> Vec<Gd<ShaderMaterial>> {
+    let copies: Vec<Gd<ShaderMaterial>> = passes(&m.clone().upcast()).iter().map(copy).collect();
+    for (mut c, next) in copies.iter().cloned().zip(copies.iter().skip(1)) {
+        c.set_next_pass(next);
+    }
+    copies
 }
 
 /// Each shader's billboard variant by the shader's code and the variant's define, none where the shader does not honour
@@ -378,11 +411,6 @@ fn variant(shader: &Gd<Shader>, define: &'static str) -> Option<Gd<Shader>> {
 /// Whether shader `code` or a file it includes reads a particle billboard define.
 fn honours_billboard(code: &str) -> bool {
     source(code).contains("PARTICLE_BILLBOARD")
-}
-
-/// Whether `m`'s shader declares `uniform`.
-fn declares(m: &Gd<ShaderMaterial>, uniform: &str) -> bool {
-    m.get_shader().is_some_and(|s| uniforms(&s.get_code().to_string()).iter().any(|u| u == uniform))
 }
 
 /// The uniforms shader `code` and the files it includes declare, read from their source: the renderer's uniform list,
@@ -423,115 +451,60 @@ fn source(code: &str) -> String {
     out
 }
 
-/// A shader material takes the record's `_Color` and `_MainTex` tiling and offset as `toon.gd` and `mtoon.gd` set them:
-/// `base_color` linear, `uv_transform` in Unity's UV space; a Unity particle shader's record as `RenderState.particles`
-/// sets them: a legacy shader's `_TintColor` doubled as `base_color`, and `_EmissionColor` linear as `emission` where
-/// that set one.
-fn paint<'a>(copy: &Copy, record: &avatar_core::model::Material, bound: impl Iterator<Item = (&'a str, f32)>) {
-    let mut st = match record.property("_MainTex") {
-        Some(MaterialProperty::Texture(t)) => Some([t.tiling[0], t.tiling[1], t.offset[0], t.offset[1]]),
-        _ => None,
-    };
-    let particles = record.shader == ShaderFamily::Particles;
-    let (tint, scale) = if particles && record.declared.contains_key("_TintColor") { ("_TintColor", 2.0) } else { ("_Color", 1.0) };
-    let mut base = match record.property(tint) {
-        Some(MaterialProperty::Color(c)) => Some(*c),
-        _ => None,
-    };
-    let mut glow = match record.property("_EmissionColor") {
-        Some(MaterialProperty::Color(c)) if particles => Some(*c),
-        _ if particles => Some([0.0, 0.0, 0.0, 1.0]),
-        _ => None,
-    };
-    let (mut st_bound, mut base_bound, mut glow_bound) = (false, false, false);
-    for (property, value) in bound {
-        let (name, channel) = material_channel(property);
-        let i = channel.unwrap_or(0);
-        match name {
-            "_Color" | "_TintColor" | "_BaseColor" if matches!(record.property(name), Some(MaterialProperty::Color(_))) => {
-                if let Copy::Standard(m) = copy {
-                    let mut m = m.clone();
-                    let c = m.get_albedo();
-                    let mut a = [c.r, c.g, c.b, c.a];
-                    a[i] = value;
-                    m.set_albedo(Color::from_rgba(a[0], a[1], a[2], a[3]));
-                }
-                if let (Some(c), true) = (&mut base, name == tint) {
-                    c[i] = value;
-                    base_bound = true;
-                }
+/// Has a plug's `bending` materials hold each pass of `copy`, a pass a restyle added baked as the copy's first.
+fn bend_with(bending: &mut Vec<Gd<ShaderMaterial>>, copy: &Gd<Material>) {
+    let all = passes(copy);
+    let Some(first) = all.first() else { return };
+    for mut pass in all.iter().cloned() {
+        if !bending.contains(&pass) {
+            for u in ["sps_bake", "sps_vertices"] {
+                pass.set_shader_parameter(u, &first.get_shader_parameter(u));
             }
-            "_EmissionColor" => {
-                if let Some(c) = &mut glow {
-                    c[i] = value;
-                    glow_bound = true;
-                }
-            }
-            "_MainTex_ST" => {
-                if let Some(st) = &mut st {
-                    st[i] = value;
-                    st_bound = true;
-                }
-            }
-            _ => {}
+            bending.push(pass);
         }
-    }
-    let st = st.filter(|_| st_bound);
-    match copy {
-        Copy::Standard(m) => {
-            if let Some([tx, ty, ox, oy]) = st {
-                let mut m = m.clone();
-                m.set_uv1_scale(Vector3::new(tx, ty, 1.0));
-                // The exporter writes Unity's V as 1 - V, which turns Unity's offset o into 1 - tiling - o.
-                m.set_uv1_offset(Vector3::new(ox, 1.0 - ty - oy, 0.0));
-            }
-        }
-        Copy::Shader(passes) => {
-            for (m, has_base, has_uv) in passes {
-                let mut m = m.clone();
-                if let (true, Some([r, g, b, a])) = (*has_base, base.filter(|_| base_bound)) {
-                    let c = Color::from_rgba(r, g, b, a).srgb_to_linear();
-                    m.set_shader_parameter("base_color", &(Vector4::new(c.r, c.g, c.b, c.a) * scale).to_variant());
-                }
-                if let (true, Some([tx, ty, ox, oy])) = (*has_uv, st) {
-                    m.set_shader_parameter("uv_transform", &Vector4::new(tx, ty, ox, oy).to_variant());
-                }
-                // `RenderState.particles` sets `emission` only on a record that emits.
-                if let Some([r, g, b, _]) = glow.filter(|_| glow_bound && !m.get_shader_parameter("emission").is_nil()) {
-                    let c = Color::from_rgba(r, g, b, 1.0).srgb_to_linear();
-                    m.set_shader_parameter("emission", &Vector3::new(c.r, c.g, c.b).to_variant());
-                }
-            }
-        }
-        Copy::Shared(_) => {}
     }
 }
 
-fn dress_particles(s: &mut Scene, e: &Evaluator, slots: &[Vec<u32>], records: &[avatar_core::model::Material]) {
+fn dress_particles(s: &mut Scene, e: &Evaluator, slots: &[Vec<u32>]) {
     let out = e.output();
     for (k, draw) in s.particles.iter_mut().enumerate() {
         let Some(draw) = draw else { continue };
         let node = e.particles().node(k) as u32;
         let authored = s.renderer_of.get(&node).and_then(|r| slots[*r].first().copied());
         let material = out.slots.iter().find(|(n, slot, _)| *n == node && *slot == 0).map(|x| x.2).or(authored);
-        let swapped = material != draw.material;
-        if swapped {
-            let drawn = material.and_then(|i| {
-                let source = s.materials.get(i as usize)?;
-                Some(draw.copies.entry(i).or_insert_with(|| particle_copy(source, &e.particles().look(k))).material())
-            });
+        let drawn = material.and_then(|i| {
+            let source = s.materials.get(i as usize)?;
+            Some(draw.restyled.drawn(i, source, out, &s.restyle, || particle_copy(source, &e.particles().look(k))))
+        });
+        if material != draw.material {
             draw.instance.set_material_override(drawn.as_ref());
             draw.material = material;
         }
-        let values = draw.bound.iter().map(|&i| out.materials[i].2);
-        if !swapped && values.clone().eq(draw.written.iter().copied()) {
-            continue;
+    }
+}
+
+/// Draws each restyled renderer's slots with its own copies of the materials its slots hold, as clips swap them, each
+/// drawn with the values clips bind on it; a copy of a material that bends a plug bends it too.
+fn dress_renderers(s: &mut Scene, e: &Evaluator, slots: &[Vec<u32>]) {
+    let out = e.output();
+    let nodes = e.renderer_nodes();
+    for (r, draw) in s.restyled.iter_mut().enumerate() {
+        let (Some(draw), Some(mesh)) = (draw, &mut s.renderers[r]) else { continue };
+        let count = mesh.get_surface_override_material_count().max(0) as usize;
+        for (slot, authored) in slots[r].iter().enumerate().take(count) {
+            let i = out.slots.iter().find(|(n, at, _)| *n == nodes[r] && *at as usize == slot).map_or(*authored, |x| x.2);
+            let Some(source) = s.materials.get(i as usize) else { continue };
+            let copy = draw.restyled.drawn(i, source, out, &s.restyle, || own_copy(source));
+            for (bending, plug) in s.plugs.iter_mut().zip(e.plugs()) {
+                if plug.materials.contains(&i) {
+                    bend_with(bending, &copy);
+                }
+            }
+            if draw.shown[slot] != Some(i) {
+                mesh.set_surface_override_material(slot as i32, &copy);
+                draw.shown[slot] = Some(i);
+            }
         }
-        draw.written.clear();
-        draw.written.extend(values);
-        let record = material.and_then(|i| records.get(i as usize));
-        let Some((copy, record)) = material.and_then(|i| draw.copies.get(&i)).zip(record) else { continue };
-        paint(copy, record, draw.bound.iter().map(|&i| (out.materials[i].1.as_str(), out.materials[i].2)));
     }
 }
 
@@ -566,9 +539,11 @@ impl AvatarEvaluator {
 
     /// Binds the scene `apply` writes, once, by glTF node: the skeleton holding it (null for none) and its bone there,
     /// or its own node; each model renderer's mesh instance; and the glTF materials by index. Each renderer takes its
-    /// own material slots.
+    /// own material slots. `restyle(material, index, values)` draws `values`, `{property: {channel: value}}` with
+    /// channel -1 for a number, the material values clips bind on a renderer, on `material`, the renderer's or particle
+    /// system's own copy of glTF material `index`.
     #[func]
-    fn bind(&mut self, skeletons: Array<Variant>, bones: PackedInt32Array, nodes: Array<Variant>, renderers: Array<Variant>, materials: Array<Gd<Material>>) {
+    fn bind(&mut self, skeletons: Array<Variant>, bones: PackedInt32Array, nodes: Array<Variant>, renderers: Array<Variant>, materials: Array<Gd<Material>>, restyle: Callable) {
         if self.scene.is_some() {
             godot_error!("avatar: a scene is already bound");
             return;
@@ -588,6 +563,11 @@ impl AvatarEvaluator {
             plugs: vec![],
             markers: (0..drawn).map(|r| self.evaluator.markers().any(|m| m == r)).collect(),
             particles: vec![],
+            restyled: self.evaluator.renderer_nodes().iter().enumerate().map(|(r, node)| {
+                let restyled = Restyled::new(self.evaluator.output(), *node);
+                (!restyled.bound.is_empty()).then(|| RendererDraw { restyled, shown: vec![None; self.slots[r].len()] })
+            }).collect(),
+            restyle,
         });
         let s = self.scene.as_mut().expect("bound");
         for (r, slots) in self.slots.iter().enumerate() {
@@ -608,6 +588,7 @@ impl AvatarEvaluator {
             }
             s.plugs.push(bending);
         }
+        dress_renderers(s, &self.evaluator, &self.slots);
     }
 
     /// The glTF materials whose vertex shader bends a plug: `AvatarScene` draws each with `sps.gdshaderinc`.
@@ -641,12 +622,11 @@ impl AvatarEvaluator {
         s.particles = (0..self.evaluator.particles().len())
             .map(|i| {
                 let instance = systems.get(i).and_then(|v| v.try_to::<Gd<MultiMeshInstance3D>>().ok())?;
-                let node = self.evaluator.particles().node(i) as u32;
-                let bound = self.evaluator.output().materials.iter().enumerate().filter(|(_, x)| x.0 == node).map(|(at, _)| at).collect();
-                Some(ParticleDraw { instance, material: None, bound, written: vec![], copies: HashMap::new() })
+                let restyled = Restyled::new(self.evaluator.output(), self.evaluator.particles().node(i) as u32);
+                Some(ParticleDraw { instance, material: None, restyled })
             })
             .collect();
-        dress_particles(s, &self.evaluator, &self.slots, &self.model.bind().avatar.model.materials);
+        dress_particles(s, &self.evaluator, &self.slots);
     }
 
     /// Particle system `system`'s renderer settings: `mode`, `alignment` (Unity's names), `mesh`, the glTF mesh a mesh
@@ -901,12 +881,13 @@ impl AvatarEvaluator {
             server.multimesh_set_buffer(mm.get_rid(), &PackedFloat32Array::from(buffer.as_slice()));
         }
         for (node, slot, material) in &out.slots {
-            let Some(m) = renderer(node).and_then(|r| s.renderers[r].as_mut()) else { continue };
+            let Some(m) = renderer(node).filter(|r| s.restyled[*r].is_none()).and_then(|r| s.renderers[r].as_mut()) else { continue };
             if let Some(mat) = s.materials.get(*material as usize).filter(|_| (*slot as i32) < m.get_surface_override_material_count()) {
                 m.set_surface_override_material(*slot as i32, mat);
             }
         }
-        dress_particles(s, e, &self.slots, &self.model.bind().avatar.model.materials);
+        dress_renderers(s, e, &self.slots);
+        dress_particles(s, e, &self.slots);
         for (bend, bending) in out.plugs.iter().zip(&s.plugs) {
             let at = bend.as_ref().map_or(Vector4::ZERO, |b| Vector4::new(b.weight, b.scale, b.span, b.shapes.len() as f32)).to_variant();
             let v = |x: Vec3, w: f32| Vector4::new(x.x, x.y, x.z, w);

@@ -7,6 +7,8 @@ const Sps = preload("res://addons/avatar_workshop/sps.gd")
 const RenderState = preload("res://addons/avatar_workshop/render_state.gd")
 const Toon = preload("res://addons/avatar_workshop/toon.gd")
 const KEPT := &"avatar_workshop_images"
+## The meta a restyled material keeps the passes after it in while the values bound on it draw none.
+const DETACHED := &"avatar_workshop_detached"
 
 
 ## Registered on load, ahead of every extension registered before it, so it sees each image before any of those fills
@@ -113,10 +115,9 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 	return {"scene": scene, "model": model, "json": json, "skeletons": skeletons, "bones": bones, "nodes": nodes, "renderers": renderers, "materials": state.get_materials(), "textures": textures, "cubemaps": cubemaps, "particle_meshes": particle_meshes}
 
 
-## A new instance of a packed scene with its own evaluator bound to it and its own materials, each MToon record's drawn
-## by `mtoon.gd`, each lilToon and Poiyomi record's by `toon.gd`, every other record's glTF fallback with the record's alpha mode, culling and order, and each material
-## that bends a plug by `sps.gd`: `{root, evaluator}`, or `{error}`. Safe off the main thread; the root is outside the
-## tree.
+## A new instance of a packed scene with its own evaluator bound to it and its own materials, each drawn as `_drawn`
+## draws its record, and the material values clips bind drawn as `_restyle` draws them: `{root, evaluator}`, or
+## `{error}`. Safe off the main thread; the root is outside the tree.
 static func instance(packed: Dictionary) -> Dictionary:
 	var evaluator: Variant = AvatarEvaluator.create(packed.model)
 	if evaluator is String:
@@ -131,31 +132,64 @@ static func instance(packed: Dictionary) -> Dictionary:
 		bones.append(sk.find_bone(packed.bones[i]) if sk else -1)
 		placed.append(root.get_node_or_null(packed.nodes[i]) if not (packed.nodes[i] as NodePath).is_empty() else null)
 	var renderers: Array = (packed.renderers as Array).map(func(p: NodePath) -> Variant: return root.get_node_or_null(p) if not p.is_empty() else null)
-	var materials: Array[Material] = []
 	var plugs: PackedInt32Array = evaluator.sps_materials()
 	var records: Array = packed.json.get("materials", [])
-	var mtoon := MToon.materials(records, packed.textures, plugs)
 	var priorities := RenderState.priorities(records)
+	var materials: Array[Material] = []
 	for i in (packed.materials as Array).size():
-		var gltf := packed.materials[i] as Material
-		var record: Variant = records[i] if i < records.size() else null
-		var toon := Toon.material(record, packed.textures, gltf, priorities[i] if i < priorities.size() else 0, i in plugs, packed.cubemaps)
-		var particles := RenderState.particles(record, packed.textures, priorities[i] if i < priorities.size() else 0)
-		if gltf is BaseMaterial3D and record is Dictionary:
-			gltf = RenderState.apply(record, gltf, priorities[i])
-		if i < mtoon.size() and mtoon[i] != null:
-			materials.append(mtoon[i])
-		elif toon != null:
-			materials.append(toon)
-		elif particles != null:
-			materials.append(particles)
-		elif i in plugs and gltf is BaseMaterial3D:
-			materials.append(Sps.standard(gltf))
-		else:
-			materials.append(gltf.duplicate())
-	evaluator.bind(held, bones, placed, renderers, materials)
+		materials.append(_drawn(packed, i, records[i] if i < records.size() else null, priorities, plugs))
+	var restyle := func(target: Material, i: int, values: Dictionary) -> void:
+		_restyle(packed, i, values, priorities, plugs, target)
+	evaluator.bind(held, bones, placed, renderers, materials, restyle)
 	evaluator.bind_particles(_particles(packed, evaluator, root))
 	return {"root": root, "evaluator": evaluator}
+
+
+## glTF material `i`'s own material as `record` draws it: an MToon record's by `mtoon.gd`, a lilToon or Poiyomi
+## record's by `toon.gd`, a Unity particle shader's by `RenderState.particles`, and any other record's glTF fallback as
+## `RenderState.apply` draws it; one that bends a plug by `sps.gd`.
+static func _drawn(packed: Dictionary, i: int, record: Variant, priorities: Array[int], plugs: PackedInt32Array) -> Material:
+	var gltf := packed.materials[i] as Material
+	var priority: int = priorities[i] if i < priorities.size() else 0
+	if MToon.mtoon(record):
+		return MToon.material(record, packed.textures, priority, i in plugs)
+	var toon := Toon.material(record, packed.textures, gltf, priority, i in plugs, packed.cubemaps)
+	if toon != null:
+		return toon
+	var particles := RenderState.particles(record, packed.textures, priority)
+	if particles != null:
+		return particles
+	if gltf is BaseMaterial3D and record is Dictionary:
+		gltf = RenderState.apply(record, gltf, priority)
+	if i in plugs and gltf is BaseMaterial3D:
+		return Sps.standard(gltf)
+	return gltf.duplicate()
+
+
+## Draws `values`, the material properties clips bind on a renderer (`RenderState.animated`), on `target`, that
+## renderer's own copy of glTF material `i`: the material `_drawn` makes of the record with those values gives each
+## pass of `target` the uniforms it sets, or a fallback copy its colour and UV scale and offset. `target` keeps its own
+## shaders, as Unity keeps a material's compiled keywords under animated values.
+static func _restyle(packed: Dictionary, i: int, values: Dictionary, priorities: Array[int], plugs: PackedInt32Array, target: Material) -> void:
+	var records: Array = packed.json.get("materials", [])
+	if i >= records.size() or not records[i] is Dictionary:
+		return
+	var drawn := _drawn(packed, i, RenderState.animated(records[i], values), priorities, plugs)
+	if target is BaseMaterial3D and drawn is BaseMaterial3D:
+		for p: StringName in [&"albedo_color", &"uv1_scale", &"uv1_offset"]:
+			target.set(p, drawn.get(p))
+		return
+	while target is ShaderMaterial and drawn is ShaderMaterial:
+		for u: String in drawn.get_meta(RenderState.PARAMS, []):
+			(target as ShaderMaterial).set_shader_parameter(u, (drawn as ShaderMaterial).get_shader_parameter(u))
+		if target.next_pass == null and drawn.next_pass != null:
+			target.next_pass = target.get_meta(DETACHED, drawn.next_pass)
+		elif target.next_pass != null and drawn.next_pass == null:
+			# A value that leaves the record no outline, a zero width, draws none.
+			target.set_meta(DETACHED, target.next_pass)
+			target.next_pass = null
+		target = target.next_pass
+		drawn = drawn.next_pass
 
 
 ## A multimesh under `root` for each particle system, which `bind_particles` gives its material. Each is top level:

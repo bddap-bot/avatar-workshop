@@ -16,15 +16,16 @@ static func materials(records: Array, textures: Array, plugs := PackedInt32Array
 	var priorities := RenderState.priorities(records)
 	var out := []
 	for i in records.size():
-		out.append(_material_of(records[i], textures, priorities[i], i in plugs) if _mtoon(records[i]) else null)
+		out.append(material(records[i], textures, priorities[i], i in plugs) if mtoon(records[i]) else null)
 	return out
 
 
-static func _mtoon(r: Variant) -> bool:
+static func mtoon(r: Variant) -> bool:
 	return r is Dictionary and str(r.get("shader", "")) == "mtoon"
 
 
-static func _material_of(record: Dictionary, textures: Array, priority: int, plug: bool) -> ShaderMaterial:
+## An MToon `record`'s material, blended at `priority` (`RenderState.priorities`), bending a plug if `plug` says.
+static func material(record: Dictionary, textures: Array, priority: int, plug: bool) -> ShaderMaterial:
 	var p: Dictionary = record.get("declared") if record.get("declared") is Dictionary else {}
 	var v0 := str(record.get("version", "")) == "0.x"
 	var state := RenderState.base_state(record, textures, _float(p, "_Cutoff", 0.5) if _float(p, "_BlendMode" if v0 else "_AlphaMode", 0.0) == 1.0 else -1.0)
