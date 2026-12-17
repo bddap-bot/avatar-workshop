@@ -5,6 +5,7 @@ Shader "Hidden/AvatarWorkshop/Lighting"
         _Columns ("Columns", Float) = 1
         _Rows ("Rows", Float) = 1
         _Lod ("Lod", Float) = 0
+        [NoScaleOffset]_Unassigned ("Cubemap", Cube) = "" { }
     }
     SubShader
     {
@@ -22,6 +23,11 @@ Shader "Hidden/AvatarWorkshop/Lighting"
             float _Columns;
             float _Rows;
             float _Lod;
+            // Declared as Poiyomi declares its reflection and clear coat fallbacks and its cube map, and read as each reads
+            // it: a material naming no cubemap leaves it unassigned.
+            UNITY_DECLARE_TEXCUBE(_Unassigned);
+            float4 _Unassigned_HDR;
+            SamplerState sampler_linear_clamp;
 
             struct v2f
             {
@@ -56,6 +62,19 @@ Shader "Hidden/AvatarWorkshop/Lighting"
                         float width, height, levels;
                         unity_SpecCube0.GetDimensions(0, width, height, levels);
                         return float4(width, height, levels, 0);
+                    }
+                    if (column == 9)
+                    {
+                        float width, height, levels;
+                        _Unassigned.GetDimensions(0, width, height, levels);
+                        return float4(width, height, levels, 0);
+                    }
+                    if (column == 10) return _Unassigned_HDR;
+                    if (column == 11) return UNITY_SAMPLE_TEXCUBE_LOD(_Unassigned, float3(0, 0, 1), 0);
+                    if (column == 12)
+                    {
+                        float3 read = lerp(_Unassigned.SampleLevel(sampler_linear_clamp, float3(0, 0, 1), 0).rgb, _Unassigned.SampleLevel(sampler_linear_clamp, float3(0, 0, 1), 1).rgb, 0.5);
+                        return float4(DecodeHDR(float4(read, 1), _Unassigned_HDR), 1);
                     }
                     return 0;
                 }

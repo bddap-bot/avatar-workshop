@@ -8,7 +8,7 @@ namespace AvatarWorkshop.Reference
 {
     // Reads back what Unity's forward base pass hands a shader drawn at a point: the main light's colour, the ambient
     // probe's coefficients, the reflection cubemap's size and each of its mip levels, decoded, as an equirectangular image
-    // (top row up, centre column +Z, longitude turning toward +X).
+    // (top row up, centre column +Z, longitude turning toward +X); and what Poiyomi reads from a cube it names none of.
     public static class Lighting
     {
         public const string EnvironmentMap = "environment.exr";
@@ -36,12 +36,22 @@ namespace AvatarWorkshop.Reference
             var coefficients = new Dictionary<string, object>();
             for (var i = 0; i < Coefficients.Length; i++) coefficients[Coefficients[i]] = Rgba(1 + i);
             var light = pixels[0];
+            var unassigned = pixels[9];
+            var decoded = pixels[12];
             return new Dictionary<string, object>
             {
                 ["light_color"] = new[] { light.r, light.g, light.b },
                 ["ambient_sh"] = coefficients,
                 ["environment"] = EnvironmentMap,
                 ["reflection"] = new Dictionary<string, object> { ["size"] = new[] { width, height }, ["levels"] = files },
+                ["unassigned_cube"] = new Dictionary<string, object>
+                {
+                    ["size"] = new[] { (int)unassigned.r, (int)unassigned.g },
+                    ["mip_levels"] = (int)unassigned.b,
+                    ["hdr"] = Rgba(10),
+                    ["sampled"] = Rgba(11),
+                    ["decoded"] = new[] { decoded.r, decoded.g, decoded.b },
+                },
             };
         }
 
