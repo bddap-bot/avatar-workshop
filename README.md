@@ -229,7 +229,7 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
   hold, as Unity's renderer hands every material it draws the values it binds: when the frame's values change,
   `bind`'s `restyle` callable (`AvatarScene._restyle`) builds the record again with them, through the builder that drew
   it (`toon.gd`, `mtoon.gd`, `RenderState.particles`, or `RenderState.apply` for the glTF fallback, which takes the
-  record's `_Color` sRGB-encoded and unclamped, as Unity's shaders do, `_MainTex`'s tiling and offset, and a Standard record's `_Glossiness` as its roughness where no texture holds its smoothness), and gives the copy every uniform that build set, keeping the copy's shaders as
+  record's `_Color` sRGB-encoded and unclamped, as Unity's shaders do, `_MainTex`'s tiling and offset, and a Standard record's `_Glossiness` as its roughness where no texture holds its smoothness, and a metallic-setup Standard record's linear colour times 0.96, the diffuse share Unity's dielectric keeps and Godot's does not), and gives the copy every uniform that build set, keeping the copy's shaders as
   Unity keeps a material's keywords; a value that leaves the record no outline draws none. `shown`, `space`, `local`,
   `parameters`, `saved`, `states`, `physbone_bones`, `parent` (a top node, -1, is the core's avatar root) and `materials` (the animated material properties)
   read the last frame. A node or PhysBone index out of range is refused
@@ -1063,7 +1063,9 @@ material its colour. Then `reference/compare.py RECORDING OUT` scores it. Its `c
 settle silhouettes cover, the mean CIE76 distance (D65) and the runtime's mean CIELAB lightness and chroma less the
 reference's; `records_rest` and `OUT/compare-records.tsv` hold the same over each material record's pixels in the id
 pass of the settle render, with their count and how many of them lie where the reference's settle silhouette is
-background. The renderer writes no `tips.tsv` or `menu.tsv`, so its tip and menu
+background. `reference/chroma.py RECORDING OUT [--within D] [--pixels N]` tables the chroma and lightness difference
+over the pixels both settle silhouettes cover and over each material record's share of them of N pixels or more
+(default 1000), and exits 1 when any chroma difference is past D (default 0.5), 2 when an input is missing or the silhouettes share no pixel. The renderer writes no `tips.tsv` or `menu.tsv`, so its tip and menu
 scores read as unmatched. `--split FRACTION` adds `rest_overlap_split`, the rest overlap above and within the frame's bottom
 FRACTION of rows, each silhouette taken whole. Where part of a frame is drawn by particles Unity lays out anew each play,
 the reference is one layout of many: `reference/seeds.py RECORDING FRACTION OUT...`, over replays drawn under different

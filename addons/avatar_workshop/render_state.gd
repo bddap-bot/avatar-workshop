@@ -26,6 +26,8 @@ const SRGB := &"avatar_srgb"
 const TERM_UNIFORM := &"avatar_term"
 ## The keywords under which Unity's Standard shaders read smoothness from a texture rather than `_Glossiness`.
 const SMOOTHNESS_MAPS := ["_METALLICGLOSSMAP", "_SPECGLOSSMAP", "_SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A"]
+## Unity's linear-space `unity_ColorSpaceDielectricSpec.a`: the share of light a non-metal's diffuse term keeps.
+const DIELECTRIC_DIFFUSE := 0.96
 ## The meta a texture holds how it samples in (`AvatarModel.texture_sampling`): `Vector3i(nearest, one_level,
 ## anisotropy)`. A shader samples it so where an include declares its uniform's filter as `FILTER_<uniform>` and reads
 ## it through `aw_sample(<uniform>, SAMPLING_<uniform>, uv)`, under the anisotropy the project gives its viewports
@@ -146,14 +148,19 @@ static func _queue(r: Dictionary) -> int:
 
 ## The glTF fallback `source` drawn as `record` says: its `_Color` as Unity's shaders take it, sRGB-encoded and
 ## unclamped, where glTF holds it clamped and linear, `_MainTex`'s tiling and offset in Godot's flipped V, which
-## glTF's import leaves out, and a Standard record's `_Glossiness` as its roughness where no texture holds its
-## smoothness, since Unity's diffuse term varies with that roughness too; an unknown shader without a blend or alpha
-## test keeps the fallback's alpha mode.
+## glTF's import leaves out, a Standard record's `_Glossiness` as its roughness where no texture holds its
+## smoothness, since Unity's diffuse term varies with that roughness too, and a metallic-setup Standard record's linear
+## colour times `DIELECTRIC_DIFFUSE`, which Unity's diffuse takes and Godot's does not; an unknown shader without a
+## blend or alpha test keeps the fallback's alpha mode.
 static func apply(record: Dictionary, source: BaseMaterial3D, priority: int) -> BaseMaterial3D:
 	var out := source.duplicate() as BaseMaterial3D
 	var c: Variant = saved_color(record, "_Color")
 	if c != null:
 		out.albedo_color = c
+	if record.get("shaderName") == "Standard":
+		var alpha := out.albedo_color.a
+		out.albedo_color = (out.albedo_color.srgb_to_linear() * DIELECTRIC_DIFFUSE).linear_to_srgb()
+		out.albedo_color.a = alpha
 	if texture(record, "_MainTex") != null:
 		var st := tiling(record, "_MainTex")
 		out.uv1_scale = Vector3(st.x, st.y, 1.0)
