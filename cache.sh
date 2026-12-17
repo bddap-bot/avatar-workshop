@@ -69,23 +69,20 @@ replay_key() {
   key replay "tree $t" "recording $r" "seed ${2-}" "terms ${AW_TERMS:-}" "godot $g" "vulkan $d" "cargo $c"
 }
 
-lock() {
-  exec {lock}>"$1/.lock"
-  flock "$2" "$lock"
-}
-
 get() {
   [ $# = 2 ] || usage
-  local dir entry
+  local dir
   dir=$(store)
-  entry=$dir/$1
   [ -z "${AW_CACHE_FORCE:-}" ] || return 1
-  lock "$dir" -s
-  [ -d "$entry" ] || return 1
+  { flock -s 9 && copy "$dir/$1" "$2"; } 9>"$dir/.lock"
+}
+
+copy() {
+  [ -d "$1" ] || return 1
   rm -rf "$2"
   mkdir -p "$(dirname "$2")"
-  cp -al "$entry" "$2" 2>/dev/null || { rm -rf "$2"; cp -a "$entry" "$2"; } || { rm -rf "$2"; return 1; }
-  touch "$entry"
+  cp -al "$1" "$2" 2>/dev/null || { rm -rf "$2"; cp -a "$1" "$2"; } || { rm -rf "$2"; return 1; }
+  touch "$1"
 }
 
 put() {
@@ -96,9 +93,7 @@ put() {
   rmdir "$tmp"
   cp -al "$2" "$tmp" 2>/dev/null || { rm -rf "$tmp"; cp -a "$2" "$tmp"; }
   find "$tmp" -type f -exec chmod a-w {} +
-  lock "$dir" -x
-  rm -rf "${dir:?}/$1"
-  mv -T "$tmp" "$dir/$1"
+  { flock -x 9 && rm -rf "${dir:?}/$1" && mv -T "$tmp" "$dir/$1"; } 9>"$dir/.lock"
 }
 
 replay() {

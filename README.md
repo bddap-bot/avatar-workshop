@@ -1071,6 +1071,8 @@ names, which a cached replay requires; and
 with the key, and on a miss builds the extension, renders and stores the result; a hit returns the stored files,
 byte for byte. For a recording, `cache.sh record-key PROJECT [SCENE] [AVATAR]`, `get KEY OUT` and `put KEY OUT` let a
 driver skip preparing a project whose recording is stored. `AW_CACHE_FORCE=1` redoes the run and replaces the entry.
+The store's lock is held only while an entry is copied in or out, so runs on other keys never wait on a long
+recording or render, and two puts of one key leave one whole entry; `tests/cache_lock.sh` checks both.
 
 ## License
 
