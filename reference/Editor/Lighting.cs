@@ -7,8 +7,8 @@ using Object = UnityEngine.Object;
 namespace AvatarWorkshop.Reference
 {
     // Reads back what Unity's forward base pass hands a shader drawn at a point: the main light's colour, the ambient
-    // probe's coefficients and the reflection cubemap, decoded, as an equirectangular image (top row up, centre column +Z,
-    // longitude turning toward +X).
+    // probe's coefficients, the reflection cubemap's size and each of its mip levels, decoded, as an equirectangular image
+    // (top row up, centre column +Z, longitude turning toward +X).
     public static class Lighting
     {
         public const string EnvironmentMap = "environment.exr";
@@ -20,10 +20,38 @@ namespace AvatarWorkshop.Reference
         {
             if (QualitySettings.activeColorSpace != ColorSpace.Linear) throw new Exception("the project draws in gamma space; the lighting record holds linear light");
             var shader = Shader.Find("Hidden/AvatarWorkshop/Lighting") ?? throw new Exception("the lighting capture shader is missing");
+            var pixels = Draw(shader, at, 0);
+            var cube = pixels[8];
+            int width = (int)cube.r, height = (int)cube.g, levels = (int)cube.b;
+            if (levels < 1) throw new Exception($"the reflection cubemap reports {levels} mip levels");
+            var files = new List<string> { EnvironmentMap };
+            Save(pixels, Path.Combine(output, EnvironmentMap));
+            for (var lod = 1; lod < levels; lod++)
+            {
+                var file = $"environment.{lod}.exr";
+                Save(Draw(shader, at, lod), Path.Combine(output, file));
+                files.Add(file);
+            }
+            float[] Rgba(int column) { var c = pixels[column]; return new[] { c.r, c.g, c.b, c.a }; }
+            var coefficients = new Dictionary<string, object>();
+            for (var i = 0; i < Coefficients.Length; i++) coefficients[Coefficients[i]] = Rgba(1 + i);
+            var light = pixels[0];
+            return new Dictionary<string, object>
+            {
+                ["light_color"] = new[] { light.r, light.g, light.b },
+                ["ambient_sh"] = coefficients,
+                ["environment"] = EnvironmentMap,
+                ["reflection"] = new Dictionary<string, object> { ["size"] = new[] { width, height }, ["levels"] = files },
+            };
+        }
+
+        static Color[] Draw(Shader shader, Vector3 at, int lod)
+        {
             var rows = EnvironmentHeight + 1;
             var material = new Material(shader);
             material.SetFloat("_Columns", EnvironmentWidth);
             material.SetFloat("_Rows", rows);
+            material.SetFloat("_Lod", lod);
             var quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
             Object.DestroyImmediate(quad.GetComponent<Collider>());
             quad.layer = Layer;
@@ -45,18 +73,23 @@ namespace AvatarWorkshop.Reference
             var target = new RenderTexture(EnvironmentWidth, rows, 24, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
             camera.targetTexture = target;
             camera.aspect = 2;
-            Color[] pixels;
             try
             {
                 camera.Render();
                 var prev = RenderTexture.active;
                 RenderTexture.active = target;
                 var read = new Texture2D(EnvironmentWidth, rows, TextureFormat.RGBAFloat, false, true);
-                read.ReadPixels(new Rect(0, 0, EnvironmentWidth, rows), 0, 0);
-                read.Apply();
-                RenderTexture.active = prev;
-                pixels = read.GetPixels();
-                Object.DestroyImmediate(read);
+                try
+                {
+                    read.ReadPixels(new Rect(0, 0, EnvironmentWidth, rows), 0, 0);
+                    read.Apply();
+                    return read.GetPixels();
+                }
+                finally
+                {
+                    RenderTexture.active = prev;
+                    Object.DestroyImmediate(read);
+                }
             }
             finally
             {
@@ -67,23 +100,23 @@ namespace AvatarWorkshop.Reference
                 target.Release();
                 Object.DestroyImmediate(target);
             }
+        }
+
+        static void Save(Color[] pixels, string path)
+        {
             var environment = new Texture2D(EnvironmentWidth, EnvironmentHeight, TextureFormat.RGBAFloat, false, true);
             var image = new Color[EnvironmentWidth * EnvironmentHeight];
             Array.Copy(pixels, EnvironmentWidth, image, 0, image.Length);
-            environment.SetPixels(image);
-            environment.Apply();
-            File.WriteAllBytes(Path.Combine(output, EnvironmentMap), environment.EncodeToEXR(Texture2D.EXRFlags.OutputAsFloat));
-            Object.DestroyImmediate(environment);
-            float[] Rgba(int column) { var c = pixels[column]; return new[] { c.r, c.g, c.b, c.a }; }
-            var coefficients = new Dictionary<string, object>();
-            for (var i = 0; i < Coefficients.Length; i++) coefficients[Coefficients[i]] = Rgba(1 + i);
-            var light = pixels[0];
-            return new Dictionary<string, object>
+            try
             {
-                ["light_color"] = new[] { light.r, light.g, light.b },
-                ["ambient_sh"] = coefficients,
-                ["environment"] = EnvironmentMap,
-            };
+                environment.SetPixels(image);
+                environment.Apply();
+                File.WriteAllBytes(path, environment.EncodeToEXR(Texture2D.EXRFlags.OutputAsFloat));
+            }
+            finally
+            {
+                Object.DestroyImmediate(environment);
+            }
         }
     }
 }

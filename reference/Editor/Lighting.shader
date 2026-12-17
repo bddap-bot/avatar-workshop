@@ -4,6 +4,7 @@ Shader "Hidden/AvatarWorkshop/Lighting"
     {
         _Columns ("Columns", Float) = 1
         _Rows ("Rows", Float) = 1
+        _Lod ("Lod", Float) = 0
     }
     SubShader
     {
@@ -20,6 +21,7 @@ Shader "Hidden/AvatarWorkshop/Lighting"
 
             float _Columns;
             float _Rows;
+            float _Lod;
 
             struct v2f
             {
@@ -49,12 +51,18 @@ Shader "Hidden/AvatarWorkshop/Lighting"
                     if (column == 5) return unity_SHBg;
                     if (column == 6) return unity_SHBb;
                     if (column == 7) return unity_SHC;
+                    if (column == 8)
+                    {
+                        float width, height, levels;
+                        unity_SpecCube0.GetDimensions(0, width, height, levels);
+                        return float4(width, height, levels, 0);
+                    }
                     return 0;
                 }
                 float longitude = ((column + 0.5) / _Columns - 0.5) * UNITY_TWO_PI;
                 float latitude = ((row - 0.5) / (_Rows - 1) - 0.5) * UNITY_PI;
                 float3 dir = float3(sin(longitude) * cos(latitude), sin(latitude), cos(longitude) * cos(latitude));
-                half4 c = UNITY_SAMPLE_TEXCUBE_LOD(unity_SpecCube0, dir, 0);
+                half4 c = UNITY_SAMPLE_TEXCUBE_LOD(unity_SpecCube0, dir, _Lod);
                 return float4(DecodeHDR(c, unity_SpecCube0_HDR), 1);
             }
             ENDCG

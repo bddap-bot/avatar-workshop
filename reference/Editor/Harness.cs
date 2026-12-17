@@ -1658,6 +1658,7 @@ namespace AvatarWorkshop.Reference
         void SetupCamera()
         {
             foreach (var l in UnityEngine.Object.FindObjectsOfType<Light>()) l.enabled = false;
+            foreach (var p in UnityEngine.Object.FindObjectsOfType<ReflectionProbe>()) p.enabled = false;
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
             RenderSettings.ambientLight = new Color(0.35f, 0.35f, 0.35f);
             RenderSettings.skybox = null;
