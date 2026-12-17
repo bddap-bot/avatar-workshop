@@ -168,7 +168,7 @@ static func _drawn(packed: Dictionary, i: int, record: Variant, priorities: Arra
 
 ## Draws `values`, the material properties clips bind on a renderer (`RenderState.animated`), on `target`, that
 ## renderer's own copy of glTF material `i`: the material `_drawn` makes of the record with those values gives each
-## pass of `target` the uniforms it sets, or a fallback copy its colour and UV scale and offset. `target` keeps its own
+## pass of `target` the uniforms it sets, or a fallback copy its colour, UV scale and offset and roughness. `target` keeps its own
 ## shaders, as Unity keeps a material's compiled keywords under animated values.
 static func _restyle(packed: Dictionary, i: int, values: Dictionary, priorities: Array[int], plugs: PackedInt32Array, target: Material) -> void:
 	var records: Array = packed.json.get("materials", [])
@@ -176,7 +176,7 @@ static func _restyle(packed: Dictionary, i: int, values: Dictionary, priorities:
 		return
 	var drawn := _drawn(packed, i, RenderState.animated(records[i], values), priorities, plugs)
 	if target is BaseMaterial3D and drawn is BaseMaterial3D:
-		for p: StringName in [&"albedo_color", &"uv1_scale", &"uv1_offset"]:
+		for p: StringName in [&"albedo_color", &"uv1_scale", &"uv1_offset", &"roughness"]:
 			target.set(p, drawn.get(p))
 		return
 	while target is ShaderMaterial and drawn is ShaderMaterial:

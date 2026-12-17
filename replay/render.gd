@@ -22,11 +22,6 @@ const ENVIRONMENT_SKY := "shader_type sky;\nuniform sampler2D map : filter_linea
 ## Where a blended surface's own alpha reaches this, its slot names the pixel.
 const BLENDED_CUTOFF := 0.5
 
-## The colour pass draws with the harness's sample count; the id pass without, as a mix of two slots' colours names
-## neither.
-const MSAA := {1: Viewport.MSAA_DISABLED, 2: Viewport.MSAA_2X, 4: Viewport.MSAA_4X, 8: Viewport.MSAA_8X}
-
-
 func _init() -> void:
 	Engine.time_scale = 0.0
 	_run.call_deferred(Array(OS.get_cmdline_user_args()))
@@ -74,12 +69,17 @@ func _run(args: Array) -> void:
 			return
 		terms = int(OS.get_environment("AW_TERMS"))
 		RenderState.record_terms()
+	# The id pass draws without multisampling, as a mix of two slots' colours names neither.
 	if not id_pass:
 		var samples: Variant = spec.get("msaa")
-		if not (samples is float and MSAA.has(int(samples)) and samples == int(samples)):
+		if not (samples is float and Draw.MSAA.has(int(samples)) and samples == int(samples)):
 			_fail("the recording's camera.json records no sample count Godot draws (msaa %s): record it again" % samples)
 			return
-		root.msaa_3d = MSAA[int(samples)]
+		var drawn: int = await Draw.drawn_samples(self, int(samples))
+		if drawn == 0:
+			_fail("this device draws no %d-sample image, nor one with more samples" % samples)
+			return
+		root.msaa_3d = Draw.MSAA[drawn]
 	else:
 		if (packed.materials as Array).size() > Draw.SLOTS:
 			_fail("%d materials: the id pass names at most %d" % [(packed.materials as Array).size(), Draw.SLOTS])

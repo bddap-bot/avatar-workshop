@@ -145,6 +145,7 @@ func run() -> void:
 		check(same.x < apart.x / 20.0, "%s: the animated colour draws as the record saving it does: %.5f, against %.5f unbound" % [shader_name, same.x, apart.x])
 		print("%s: animated against saved %.5f, unbound against saved %.5f, cover %.3f" % [shader_name, same.x, apart.x, same.y])
 	outlines()
+	smoothness()
 	print("animated_material_render: %s" % ("ok" if failures == 0 else "%d failed" % failures))
 	quit(1 if failures else 0)
 
@@ -174,3 +175,20 @@ func outlines() -> void:
 		else:
 			check(drawn != null and outline == null, "a bound outline width of 0 draws no outline")
 		body.free()
+
+
+## A bound `_Glossiness` reaches the roughness the fallback draws a Standard record with, over the smoothness it saves.
+func smoothness() -> void:
+	var edits := family(4, "Standard", SAVED)
+	edits["\"declared\":{\"_Color\":{\"color\":%s}}" % SAVED] = "\"declared\":{\"_Color\":{\"color\":%s},\"_Glossiness\":{\"float\":0.5}}" % SAVED
+	edits["\"property\":\"_Color.r\"},\"curve\":{\"keys\":[{\"time\":0.0,\"value\":0.5,"] = "\"property\":\"_Glossiness\"},\"curve\":{\"keys\":[{\"time\":0.0,\"value\":0.25,"
+	var opened := AvatarScene.instance(AvatarScene.pack(edited(edits)))
+	var body: Node = opened.root
+	root.add_child(body)
+	var ev: AvatarEvaluator = opened.evaluator
+	ev.evaluate(1.0 / 60.0, Transform3D.IDENTITY, [])
+	ev.apply()
+	var meshes := body.find_children("Body", "MeshInstance3D", true, false)
+	var drawn := (meshes[0] as MeshInstance3D).get_surface_override_material(0) as BaseMaterial3D if meshes.size() == 1 else null
+	check(drawn != null and is_equal_approx(drawn.roughness, 0.75), "a bound smoothness of 0.25 over a saved 0.5 draws the Standard fallback at roughness 0.75: %s" % [drawn.roughness if drawn else null])
+	body.free()

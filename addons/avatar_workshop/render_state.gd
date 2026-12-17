@@ -21,6 +21,8 @@ const SRGB := &"avatar_srgb"
 ## The global uniform materials built after `record_terms` read: 0 draws their colour, K their Kth term
 ## (README.md, "Reference harness").
 const TERM_UNIFORM := &"avatar_term"
+## The keywords under which Unity's Standard shaders read smoothness from a texture rather than `_Glossiness`.
+const SMOOTHNESS_MAPS := ["_METALLICGLOSSMAP", "_SPECGLOSSMAP", "_SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A"]
 ## The meta a texture holds how it samples in (`AvatarModel.texture_sampling`): `Vector3i(nearest, one_level,
 ## anisotropy)`. A shader samples it so where an include declares its uniform's filter as `FILTER_<uniform>` and reads
 ## it through `aw_sample(<uniform>, SAMPLING_<uniform>, uv)`, under the anisotropy the project gives its viewports
@@ -141,8 +143,10 @@ static func _queue(r: Dictionary) -> int:
 
 
 ## The glTF fallback `source` drawn as `record` says: its `_Color` as Unity's shaders take it, sRGB-encoded and
-## unclamped, where glTF holds it clamped and linear, and `_MainTex`'s tiling and offset in Godot's flipped V, which
-## glTF's import leaves out; an unknown shader without a blend or alpha test keeps the fallback's alpha mode.
+## unclamped, where glTF holds it clamped and linear, `_MainTex`'s tiling and offset in Godot's flipped V, which
+## glTF's import leaves out, and a Standard record's `_Glossiness` as its roughness where no texture holds its
+## smoothness, since Unity's diffuse term varies with that roughness too; an unknown shader without a blend or alpha
+## test keeps the fallback's alpha mode.
 static func apply(record: Dictionary, source: BaseMaterial3D, priority: int) -> BaseMaterial3D:
 	var out := source.duplicate() as BaseMaterial3D
 	var c: Variant = saved_color(record, "_Color")
@@ -153,6 +157,9 @@ static func apply(record: Dictionary, source: BaseMaterial3D, priority: int) -> 
 		out.uv1_scale = Vector3(st.x, st.y, 1.0)
 		# The exporter writes Unity's V as 1 - V, which turns Unity's offset o into 1 - tiling - o.
 		out.uv1_offset = Vector3(st.z, 1.0 - st.y - st.w, 0.0)
+	var smoothness: Variant = number(record, "_Glossiness")
+	if record.get("shader") == "standard" and smoothness != null and not SMOOTHNESS_MAPS.any(func(k: String) -> bool: return keyword(record, k)):
+		out.roughness = 1.0 - clampf(smoothness, 0.0, 1.0)
 	out.cull_mode = _cull(record)
 	var pair := blend(record)
 	var cut: Variant = cutoff(record)

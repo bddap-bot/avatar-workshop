@@ -42,6 +42,11 @@ func _init() -> void:
 	var standard := RenderState.apply({"shader": "standard", "declared": {"_Color": {"color": [1.5, 0.5, 0.25, 1.0]}, "_MainTex": {"texture": {"texture": 0, "tiling": [2, 3], "offset": [0.25, 0.5]}}}}, StandardMaterial3D.new(), 0)
 	check(standard.albedo_color == Color(1.5, 0.5, 0.25, 1.0), "the fallback draws the record's colour as Unity holds it, sRGB-encoded, past glTF's 0 to 1: %s" % standard.albedo_color)
 	check(standard.uv1_scale == Vector3(2, 3, 1) and standard.uv1_offset == Vector3(0.25, -2.5, 0), "the fallback takes the main texture's tiling and offset, V flipped: %s %s" % [standard.uv1_scale, standard.uv1_offset])
+	check(is_equal_approx(RenderState.apply({"shader": "standard", "declared": {"_Glossiness": f(0.75)}}, StandardMaterial3D.new(), 0).roughness, 0.25), "a Standard record's smoothness sets the fallback's roughness")
+	for k in ["_METALLICGLOSSMAP", "_SPECGLOSSMAP", "_SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A"]:
+		check(RenderState.apply({"shader": "standard", "keywords": [k], "declared": {"_Glossiness": f(0.75)}}, source, 0).roughness == source.roughness, "smoothness read from a texture under %s leaves the fallback's roughness" % k)
+	check(RenderState.apply({"shader": "standard", "declared": {"_Glossiness": f(1.5)}}, source, 0).roughness == 0.0, "a smoothness past 1 draws as 1")
+	check(RenderState.apply({"shader": "unknown", "declared": {"_Glossiness": f(0.75)}}, source, 0).roughness == source.roughness, "another shader's _Glossiness leaves the fallback's roughness")
 	var bare := RenderState.apply({"shader": "unknown"}, source, 0)
 	check(bare.albedo_color == source.albedo_color and bare.uv1_scale == source.uv1_scale, "a record saving neither keeps the fallback's colour and UVs")
 	var bright := {"shader": "particles", "shaderName": "Particles/Standard Unlit", "declared": {"_Color": {"color": [1.5, 3.0, 0.5, 1.0]}, "_EmissionColor": {"color": [0.25, 0.5, 4.0, 1.0]}}}

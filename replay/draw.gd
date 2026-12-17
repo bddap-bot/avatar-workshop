@@ -4,6 +4,7 @@
 const SLOTS := 256
 const SLOT := "shader_type spatial;\nrender_mode unshaded, %s;\nuniform vec4 code : source_color;\nuniform sampler2D tex : hint_default_white;\nuniform vec4 st = vec4(1.0, 1.0, 0.0, 0.0);\nuniform float cutoff = -1.0;\nuniform float alpha = 1.0;\nvoid fragment() {\n\tALBEDO = code.rgb;\n\tif (texture(tex, UV * st.xy + st.zw).a * alpha < cutoff) discard;\n}\n"
 const STILL_MS := 2000
+const MSAA := {1: Viewport.MSAA_DISABLED, 2: Viewport.MSAA_2X, 4: Viewport.MSAA_4X, 8: Viewport.MSAA_8X}
 
 static var _shaders := {}
 
@@ -52,6 +53,45 @@ static func settled(tree: SceneTree) -> void:
 				still = Time.get_ticks_msec()
 	for _i in 3:
 		await tree.process_frame
+
+
+## The count, `samples` or the next, at which this device draws a tilted edge with partly covered pixels; 0 where
+## none up to 8 does. Godot asked for a count the device lacks draws with one sample, silently, where the harness's
+## Unity drew lavapipe's next (it has 1, 4 and 8).
+static func drawn_samples(tree: SceneTree, samples: int) -> int:
+	if samples == 1:
+		return 1
+	var before := tree.root.msaa_3d
+	var probe := Node3D.new()
+	var camera := Camera3D.new()
+	camera.position.z = 2.0
+	probe.add_child(camera)
+	var quad := MeshInstance3D.new()
+	quad.mesh = QuadMesh.new()
+	quad.rotation.z = 0.3
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	quad.material_override = m
+	probe.add_child(quad)
+	tree.root.add_child(probe)
+	camera.make_current()
+	var drawn := 0
+	for n: int in [2, 4, 8]:
+		if n < samples:
+			continue
+		tree.root.msaa_3d = MSAA[n]
+		await settled(tree)
+		var image := tree.root.get_texture().get_image()
+		image.convert(Image.FORMAT_L8)
+		var levels := {}
+		for v in image.get_data():
+			levels[v] = true
+		if levels.size() > 2:
+			drawn = n
+			break
+	tree.root.msaa_3d = before
+	probe.free()
+	return drawn
 
 
 ## Whether this engine's scene buffer mixes square roots: white at alpha 0.5 over black reads sRGB 137 there, 188 in

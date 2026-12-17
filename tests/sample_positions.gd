@@ -1,6 +1,7 @@
 extends SceneTree
 
-## Checks the replay's colour pass (`replay/draw.gd`'s `rows_up`): a thin strip drawn with four samples per pixel faces
+## Checks the replay's colour pass (`replay/draw.gd`'s `drawn_samples` and `rows_up`): two samples per pixel, which
+## lavapipe lacks, draw as four, its next count, as the reference harness's do; a thin strip drawn with four samples per pixel faces
 ## the camera and covers, in each pixel along its edges, as many samples as it holds of OpenGL's four positions, which
 ## mirror Vulkan's top to bottom; a dithered Poiyomi surface keeps its Bayer cells counted up from the image's bottom;
 ## and `reversed` swaps each triangle's corners in 16- and 32-bit, unindexed and level-of-detail indices, keeping blend
@@ -41,6 +42,9 @@ static func covered(p: Vector2i, samples: Array) -> int:
 
 func run() -> void:
 	root.size = Vector2i(W, H)
+	var samples: int = await Draw.drawn_samples(self, 2)
+	check(samples == 4, "a recording's two samples per pixel draw at lavapipe's next count, four, as the harness's do: %d" % samples)
+	check(await Draw.drawn_samples(self, 8) == 8 and await Draw.drawn_samples(self, 1) == 1, "a count lavapipe has draws as itself")
 	root.msaa_3d = Viewport.MSAA_4X
 	var scene := Node3D.new()
 	var camera := Camera3D.new()

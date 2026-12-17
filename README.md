@@ -222,7 +222,7 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
   hold, as Unity's renderer hands every material it draws the values it binds: when the frame's values change,
   `bind`'s `restyle` callable (`AvatarScene._restyle`) builds the record again with them, through the builder that drew
   it (`toon.gd`, `mtoon.gd`, `RenderState.particles`, or `RenderState.apply` for the glTF fallback, which takes the
-  record's `_Color` sRGB-encoded and unclamped, as Unity's shaders do, and `_MainTex`'s tiling and offset), and gives the copy every uniform that build set, keeping the copy's shaders as
+  record's `_Color` sRGB-encoded and unclamped, as Unity's shaders do, `_MainTex`'s tiling and offset, and a Standard record's `_Glossiness` as its roughness where no texture holds its smoothness), and gives the copy every uniform that build set, keeping the copy's shaders as
   Unity keeps a material's keywords; a value that leaves the record no outline draws none. `shown`, `space`, `local`,
   `parameters`, `saved`, `states`, `physbone_bones`, `parent` (a top node, -1, is the core's avatar root) and `materials` (the animated material properties)
   read the last frame. A node or PhysBone index out of range is refused
@@ -495,7 +495,7 @@ and, drawing a texture whose every mip level is one colour in 3D, requires a one
 level llvmpipe's nearest-level sampler takes under isotropic and anisotropic gradients, a blend to mix the two levels
 llvmpipe's blending sampler mixes at the anisotropy asked, and an anisotropic sampler to read a sharper level than an
 isotropic one.
-`tests/render.sh sample_positions.gd` draws a thin strip with four samples per pixel as the replay draws its colour
+`tests/render.sh sample_positions.gd` requires the replay to draw two samples per pixel as four on lavapipe, draws a thin strip with four samples per pixel as the replay draws its colour
 pass and requires it to face the camera and each edge pixel to cover the strip's share of OpenGL's sample positions,
 and a dithered Poiyomi surface drawn that way to keep its Bayer cells counted from the image's bottom; it checks the
 turned meshes' 16- and 32-bit, unindexed and level-of-detail indices, blend shapes and lines.
@@ -1004,7 +1004,7 @@ swept step's to `compare-steps.tsv` in `RUNTIME`. Where `RUNTIME/id` holds the r
 
 `replay/render.sh RECORDING OUT` is that runtime for an export: it plays `RECORDING`'s script on `RECORDING/avatar.glb`
 through `AvatarScene` and the core's `Replay` (`AvatarEvaluator.replay`, above) and, at each frame `renders.tsv` names,
-draws it from `camera.json`'s camera, with its `msaa` samples per pixel at the positions the harness's OpenGL takes them (an avatar recorded through Vulkan and through OpenGL scores within 0.1 CIE76 per material record of the other), lit as its `lighting` records: the light at its recorded colour, the ambient probe's constant term as Godot's ambient light, given `RenderState.set_ambient` too, and `environment.exr` as the sky Godot reflects, which no background shows, its rougher levels filtered as Godot filters a sky rather than as Unity holds them (a recording without samples or lighting, or whose ambient probe varies with direction, is refused), into `OUT/render/`, under the same names,
+draws it from `camera.json`'s camera, with its `msaa` samples per pixel, or the device's next count where it lacks that one, as the harness's Unity drew on lavapipe, which draws 1, 4 or 8 (a recording's 2 draws as 4), at the positions the harness's OpenGL takes them (an avatar recorded through Vulkan and through OpenGL scores within 0.1 CIE76 per material record of the other), lit as its `lighting` records: the light at its recorded colour, the ambient probe's constant term as Godot's ambient light, given `RenderState.set_ambient` too, and `environment.exr` as the sky Godot reflects, which no background shows, its rougher levels filtered as Godot filters a sky rather than as Unity holds them (a recording without samples or lighting, or whose ambient probe varies with direction, is refused), into `OUT/render/`, under the same names,
 then draws it again without multisampling, with each
 glTF material unlit in a colour naming its index (red and green the index, blue 200; cut-out and blended materials keep
 their texture's holes) into `OUT/id/render/`, with the model's material records in `OUT/id/materials.json`. The camera
