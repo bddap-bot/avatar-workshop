@@ -19,9 +19,9 @@ namespace AvatarWorkshop.Exporter
     // Unity's space except the vertex streams, which follow the documented glTF mapping so they compare exactly.
     public static class Census
     {
-        public static void Write(GameObject avatar, string path)
+        internal static void Write(GameObject avatar, string path, ReadableMeshes readable)
         {
-            var census = new Writer(avatar);
+            var census = new Writer(avatar, readable);
             using var bin = new FileStream(path + ".bin", FileMode.Create, FileAccess.Write);
             File.WriteAllText(path, Json.Write(census.Run(new BinaryWriter(bin))));
         }
@@ -32,11 +32,13 @@ namespace AvatarWorkshop.Exporter
             readonly VRCAvatarDescriptor descriptor;
             readonly List<Transform> nodes = new List<Transform>();
             readonly Dictionary<Transform, int> index = new Dictionary<Transform, int>();
+            readonly ReadableMeshes readable;
             BinaryWriter bin;
             long offset;
 
-            public Writer(GameObject avatar)
+            public Writer(GameObject avatar, ReadableMeshes readable)
             {
+                this.readable = readable;
                 root = avatar.transform;
                 descriptor = avatar.GetComponent<VRCAvatarDescriptor>();
                 void Collect(Transform t)
@@ -193,7 +195,7 @@ namespace AvatarWorkshop.Exporter
             {
                 var o = new Obj { { "node", index[r.transform] }, { "enabled", r.enabled }, { "materials", r.sharedMaterials.Select(m => (object)(m == null ? null : m.name)).ToList() } };
                 var filter = r.GetComponent<MeshFilter>();
-                var mesh = r is SkinnedMeshRenderer s ? s.sharedMesh : filter != null ? filter.sharedMesh : null;
+                var mesh = readable.Get(r is SkinnedMeshRenderer s ? s.sharedMesh : filter != null ? filter.sharedMesh : null);
                 if (mesh == null) return o;
                 o.Add("mesh", mesh.name);
                 o.Add("vertices", mesh.vertexCount);

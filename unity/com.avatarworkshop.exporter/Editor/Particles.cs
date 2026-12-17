@@ -135,7 +135,7 @@ namespace AvatarWorkshop.Exporter
         {
             var material = renderer != null ? renderer.sharedMaterial : null;
             if (particleMeshes.TryGetValue((mesh, material), out int i)) return i;
-            i = WriteMesh(mesh, Enumerable.Repeat(material, Math.Max(mesh.subMeshCount, 1)).ToArray(), null);
+            i = WriteMesh(readable.Get(mesh), Enumerable.Repeat(material, Math.Max(mesh.subMeshCount, 1)).ToArray(), null);
             particleMeshes[(mesh, material)] = i;
             return i;
         }

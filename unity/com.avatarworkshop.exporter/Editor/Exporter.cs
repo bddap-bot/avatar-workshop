@@ -101,10 +101,13 @@ namespace AvatarWorkshop.Exporter
 
         public static ExportReport Write(GameObject preprocessed, string path, string censusPath, bool migratedDynamicBones)
         {
-            if (censusPath != null) Census.Write(preprocessed, censusPath);
-            var export = new Export(preprocessed);
-            export.Run(path);
-            return new ExportReport { Path = path, Name = preprocessed.name, Nodes = export.NodeCount, Unsupported = export.Unsupported, MigratedDynamicBones = migratedDynamicBones };
+            using (var readable = new ReadableMeshes())
+            {
+                if (censusPath != null) Census.Write(preprocessed, censusPath, readable);
+                var export = new Export(preprocessed, readable);
+                export.Run(path);
+                return new ExportReport { Path = path, Name = preprocessed.name, Nodes = export.NodeCount, Unsupported = export.Unsupported, MigratedDynamicBones = migratedDynamicBones };
+            }
         }
 
         // Play-mode helpers the SDK's uploader removes without a word.
@@ -118,6 +121,30 @@ namespace AvatarWorkshop.Exporter
                 ?? throw new Exception("the SDK has no DynamicBone conversion");
             convert.Invoke(null, new object[] { avatar });
             return true;
+        }
+    }
+
+    // Scripts may not read a mesh asset imported with Read/Write off, which VRChat accepts and many avatars ship; an
+    // in-editor copy reads in full. Reads go through copies, leaving the avatar as the caller's build goes on using it.
+    sealed class ReadableMeshes : IDisposable
+    {
+        readonly Dictionary<Mesh, Mesh> copies = new Dictionary<Mesh, Mesh>();
+
+        public Mesh Get(Mesh mesh)
+        {
+            if (mesh == null || mesh.isReadable || !UnityEditor.EditorUtility.IsPersistent(mesh)) return mesh;
+            if (!copies.TryGetValue(mesh, out var copy))
+            {
+                copy = Object.Instantiate(mesh);
+                copy.name = mesh.name;
+                copies[mesh] = copy;
+            }
+            return copy;
+        }
+
+        public void Dispose()
+        {
+            foreach (var copy in copies.Values) Object.DestroyImmediate(copy);
         }
     }
 
@@ -145,9 +172,12 @@ namespace AvatarWorkshop.Exporter
         public readonly SortedDictionary<string, int> Unsupported = new SortedDictionary<string, int>(StringComparer.Ordinal);
         public int NodeCount => nodes.Count;
 
-        public Export(GameObject avatar)
+        readonly ReadableMeshes readable;
+
+        public Export(GameObject avatar, ReadableMeshes readable)
         {
             this.avatar = avatar;
+            this.readable = readable;
             root = avatar.transform;
             descriptor = avatar.GetComponent<VRCAvatarDescriptor>();
         }
@@ -250,8 +280,8 @@ namespace AvatarWorkshop.Exporter
                 var children = t.Cast<Transform>().Select(c => nodeIndex[c]).ToArray();
                 if (children.Length > 0) node.Add("children", children);
                 var renderer = t.GetComponent<Renderer>();
-                Mesh mesh = renderer is SkinnedMeshRenderer smr ? smr.sharedMesh
-                    : renderer is MeshRenderer ? t.GetComponent<MeshFilter>()?.sharedMesh : null;
+                Mesh mesh = readable.Get(renderer is SkinnedMeshRenderer smr ? smr.sharedMesh
+                    : renderer is MeshRenderer ? t.GetComponent<MeshFilter>()?.sharedMesh : null);
                 if (mesh != null && renderers.Contains(renderer))
                 {
                     var skin = renderer is SkinnedMeshRenderer sk && mesh.bindposes.Length > 0 ? Joints(sk, mesh) : null;
