@@ -118,6 +118,11 @@ static func cutoff(record: Dictionary) -> Variant:
 	return float(c) if cut and c != null else -1.0
 
 
+## Whether `record`'s depth test always passes. Godot draws every other test as its default less-or-equal.
+static func always_passes(record: Dictionary) -> bool:
+	return record.get("depthTest") == "always"
+
+
 static func _cull(record: Dictionary) -> BaseMaterial3D.CullMode:
 	match str(record.get("cull", "back")):
 		"off":
@@ -150,8 +155,8 @@ static func _queue(r: Dictionary) -> int:
 ## unclamped, where glTF holds it clamped and linear, `_MainTex`'s tiling and offset in Godot's flipped V, which
 ## glTF's import leaves out, a Standard record's `_Glossiness` as its roughness where no texture holds its
 ## smoothness, since Unity's diffuse term varies with that roughness too, and a metallic-setup Standard record's linear
-## colour times `DIELECTRIC_DIFFUSE`, which Unity's diffuse takes and Godot's does not; an unknown shader without a
-## blend or alpha test keeps the fallback's alpha mode.
+## colour times `DIELECTRIC_DIFFUSE`, which Unity's diffuse takes and Godot's does not, and its depth test
+## (`always_passes`); an unknown shader without a blend or alpha test keeps the fallback's alpha mode.
 static func apply(record: Dictionary, source: BaseMaterial3D, priority: int) -> BaseMaterial3D:
 	var out := source.duplicate() as BaseMaterial3D
 	var c: Variant = saved_color(record, "_Color")
@@ -170,6 +175,7 @@ static func apply(record: Dictionary, source: BaseMaterial3D, priority: int) -> 
 	if smoothness != null and not SMOOTHNESS_MAPS.any(func(k: String) -> bool: return keyword(record, k)):
 		out.roughness = 1.0 - clampf(smoothness, 0.0, 1.0)
 	out.cull_mode = _cull(record)
+	out.no_depth_test = always_passes(record)
 	var pair := blend(record)
 	var cut: Variant = cutoff(record)
 	if not pair.is_empty():
@@ -185,14 +191,16 @@ static func apply(record: Dictionary, source: BaseMaterial3D, priority: int) -> 
 	return out
 
 
-## The state the toon, MToon and particle shaders share (`toon.gd`, `mtoon.gd`, `particles`): `record`'s culling;
-## its blend, mixing fitted to linear light over a square-root scene buffer (`SQUARE_ROOT_SCENE_BUFFER`), with its depth
-## writes, or else its alpha cutout at `cut` where that is 0 or more; `tint` linear times `scale` as `base_color`
-## (white where the record saved none), and `_MainTex` from `textures` by index as `base_texture` with its Unity tiling
-## and offset as `uv_transform`. {modes, defines, uniforms, blended}.
+## The state the toon, MToon and particle shaders share (`toon.gd`, `mtoon.gd`, `particles`): `record`'s culling and
+## depth test; its blend, mixing fitted to linear light over a square-root scene buffer (`SQUARE_ROOT_SCENE_BUFFER`),
+## with its depth writes, or else its alpha cutout at `cut` where that is 0 or more; `tint` linear times `scale` as
+## `base_color` (white where the record saved none), and `_MainTex` from `textures` by index as `base_texture` with its
+## Unity tiling and offset as `uv_transform`. {modes, defines, uniforms, blended}.
 static func base_state(record: Dictionary, textures: Array, cut: float, tint := "_Color", scale := 1.0) -> Dictionary:
 	var cull := str(record.get("cull", "back"))
 	var modes: Array[String] = ["cull_disabled" if cull == "off" else "cull_front" if cull == "front" else "cull_back"]
+	if always_passes(record):
+		modes.append("depth_test_disabled")
 	var defines: Array[String] = []
 	var u := {}
 	var pair := blend(record)

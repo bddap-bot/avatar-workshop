@@ -15,10 +15,12 @@ static func defines() -> Array[String]:
 
 ## `base`, a material Godot's glTF importer made, drawn by a shader that bends a plug: its colour, metallic, roughness,
 ## normal, occlusion and emission textures and factors, UV scale and offset, vertex colour, alpha blend or scissor,
-## culling and unshaded mode. Safe off the main thread.
+## culling, depth test and unshaded mode. Safe off the main thread.
 static func standard(base: BaseMaterial3D) -> ShaderMaterial:
 	var defines := defines()
 	var modes: Array[String] = ["cull_disabled" if base.cull_mode == BaseMaterial3D.CULL_DISABLED else "cull_front" if base.cull_mode == BaseMaterial3D.CULL_FRONT else "cull_back"]
+	if base.no_depth_test:
+		modes.append("depth_test_disabled")
 	if base.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED:
 		modes.append("unshaded")
 	match base.transparency:
