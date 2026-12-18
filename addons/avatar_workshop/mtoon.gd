@@ -24,7 +24,7 @@ static func mtoon(r: Variant) -> bool:
 	return r is Dictionary and str(r.get("shader", "")) == "mtoon"
 
 
-## An MToon `record`'s material, blended at `priority` (`RenderState.priorities`), bending a plug if `plug` says.
+## An MToon `record`'s material, sorted at `priority` (`RenderState.priorities`), bending a plug if `plug` says.
 static func material(record: Dictionary, textures: Array, priority: int, plug: bool) -> ShaderMaterial:
 	var p: Dictionary = record.get("declared") if record.get("declared") is Dictionary else {}
 	var v0 := str(record.get("version", "")) == "0.x"
@@ -74,7 +74,7 @@ static func material(record: Dictionary, textures: Array, priority: int, plug: b
 			u.outline_width_texture = tex
 			outline.append("OUTLINE_TEXTURE")
 		out.next_pass = RenderState.shader_material(INCLUDES, ["cull_front"] + modes.slice(1), outline, u)
-		out.next_pass.render_priority = out.render_priority + (1 if state.blended else 0)
+		out.next_pass.render_priority = out.render_priority + (1 if state.sorted else 0)
 	return out
 
 

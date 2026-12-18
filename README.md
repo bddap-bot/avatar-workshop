@@ -509,7 +509,8 @@ each rule of the nearest port and the report of what it leaves undrawn. `godot4 
 particle shader billboard variants and an unlit particle record's emission, and `tests/render.sh toon_render.gd` Poiyomi's colour adjustment, alpha dithering and rim lights and Poiyomi 6 and 7's ramp lighting and rim light, with Vulkan
 (`VK_ICD_FILENAMES` naming lavapipe draws them on any host; without a `DISPLAY` it starts a private Xvfb).
 `tests/render.sh depth_test_render.gd` draws, under each shader family's record and the glTF fallback, a quad
-recording depth test `always` over a nearer one and one recording `lessEqual` behind it.
+recording depth test `always` over a nearer one and one recording `lessEqual` behind it, and requires the `always`
+one to write depth and sort in its render queue's order, and Poiyomi's outline to test depth by its own `_OutlineZTest`.
 `tests/mobile_render.sh` replays one frame of the Unity fixture's recording at its rest pose
 (`avatar-core/fixtures/reference/mobile`, the frames up to it kept) and requires its Toon Standard and
 Particles/Multiply records to cover 1,000 pixels or more each and to differ from Unity's render over their pixels by a

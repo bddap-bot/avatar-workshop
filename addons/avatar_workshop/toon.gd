@@ -34,7 +34,7 @@ static func toon(record: Variant) -> bool:
 
 ## `record`'s material, or null for a record that is neither lilToon nor Poiyomi. `textures` holds the model's textures
 ## by index and `cubemaps` its cube textures, `fallback` is glTF's material for the record, `priority` its order among
-## blended materials, and `plug` whether it bends a plug (`sps.gdshaderinc`). Asks the renderer nothing back, so it is
+## sorted materials (`RenderState.sorted`), and `plug` whether it bends a plug (`sps.gdshaderinc`). Asks the renderer nothing back, so it is
 ## safe on a worker.
 static func material(record: Variant, textures: Array, fallback: Material, priority: int, plug: bool, cubemaps: Array = []) -> ShaderMaterial:
 	if not toon(record):
@@ -61,7 +61,7 @@ static func material(record: Variant, textures: Array, fallback: Material, prior
 	if str(record.shader) == "poiyomi":
 		out.next_pass = _outline(record, textures, u, defines, modes)
 		if out.next_pass != null:
-			out.next_pass.render_priority = out.render_priority + (1 if state.blended else 0)
+			out.next_pass.render_priority = out.render_priority + (1 if state.sorted else 0)
 	return out
 
 
@@ -91,10 +91,15 @@ static func _outline(record: Dictionary, textures: Array, base: Dictionary, defi
 	var cull := int(RenderState.number_or(record, "_OutlineCull", 1.0))
 	var m: Array[String] = ["cull_disabled" if cull == 0 else "cull_back" if cull == 2 else "cull_front"]
 	for x in modes.slice(1):
-		if x != "depth_draw_always":
+		if x != "depth_draw_always" and x != "depth_test_disabled":
 			m.append(x)
-	# An opaque outline stays in the opaque pass, depth written whatever it records, so it draws before transparents.
-	if "BLEND" in defines and RenderState.number_or(record, "_OutlineZWrite", 1.0) == 1.0:
+	# Unity's compare function 0 (disabled) passes always, as 8 does.
+	var always := RenderState.number_or(record, "_OutlineZTest", 4.0) in [0.0, 8.0]
+	if always:
+		m.append("depth_test_disabled")
+	# An opaque outline stays in the opaque pass, depth written whatever it records, so it draws before transparents;
+	# one testing depth always draws in the transparent pass, as a blended one does.
+	if ("BLEND" in defines or always) and RenderState.number_or(record, "_OutlineZWrite", 1.0) == 1.0:
 		m.append("depth_draw_always")
 	if RenderState.number_or(record, "_OutlineLit", 1.0) != 1.0:
 		m.append("unshaded")

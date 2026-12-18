@@ -1,6 +1,6 @@
 extends RefCounted
 
-## How a material record draws: its blend, alpha clip, culling and order among blended materials, from the render
+## How a material record draws: its blend, alpha clip, culling, depth test and order in Godot's transparent pass, from the render
 ## state the exporter read and the properties its shader saved.
 
 const SQUARE_ROOT_BLEND := "res://addons/avatar_workshop/square_root_blend.gdshaderinc"
@@ -95,8 +95,10 @@ static func blend(record: Dictionary) -> Array:
 	return [] if pair.is_empty() or pair == ["one", "zero"] else pair
 
 
-static func blended(record: Variant) -> bool:
-	return record is Dictionary and not blend(record).is_empty()
+## Whether `record` draws in Godot's transparent pass, in render-queue order there: blended, or testing depth always,
+## which Godot draws in that pass whatever its blend.
+static func sorted(record: Variant) -> bool:
+	return record is Dictionary and (not blend(record).is_empty() or depth_always(record))
 
 
 ## The alpha below which the shader discards a fragment, -1 where it discards none, or null for a shader whose modes
@@ -119,7 +121,7 @@ static func cutoff(record: Dictionary) -> Variant:
 
 
 ## Whether `record`'s depth test always passes. Godot draws every other test as its default less-or-equal.
-static func always_passes(record: Dictionary) -> bool:
+static func depth_always(record: Dictionary) -> bool:
 	return record.get("depthTest") == "always"
 
 
@@ -132,17 +134,17 @@ static func _cull(record: Dictionary) -> BaseMaterial3D.CullMode:
 	return BaseMaterial3D.CULL_BACK
 
 
-## Each record's Godot render priority: blended materials in their render queues' order, two steps apart so each may
+## Each record's Godot render priority: `sorted` materials in their render queues' order, two steps apart so each may
 ## draw a pass right after itself; 0 for the rest.
 static func priorities(records: Array) -> Array[int]:
 	var queues := []
 	for r: Variant in records:
-		if blended(r) and not queues.has(_queue(r)):
+		if sorted(r) and not queues.has(_queue(r)):
 			queues.append(_queue(r))
 	queues.sort()
 	var out: Array[int] = []
 	for r: Variant in records:
-		out.append(maxi(2 * queues.find(_queue(r)) - 2 * queues.size(), -128) if blended(r) else 0)
+		out.append(maxi(2 * queues.find(_queue(r)) - 2 * queues.size(), -128) if sorted(r) else 0)
 	return out
 
 
@@ -156,7 +158,8 @@ static func _queue(r: Dictionary) -> int:
 ## glTF's import leaves out, a Standard record's `_Glossiness` as its roughness where no texture holds its
 ## smoothness, since Unity's diffuse term varies with that roughness too, and a metallic-setup Standard record's linear
 ## colour times `DIELECTRIC_DIFFUSE`, which Unity's diffuse takes and Godot's does not, and its depth test
-## (`always_passes`); an unknown shader without a blend or alpha test keeps the fallback's alpha mode.
+## (`depth_always`), each `sorted` one at `priority`; an unknown shader without a blend or alpha test keeps the
+## fallback's alpha mode.
 static func apply(record: Dictionary, source: BaseMaterial3D, priority: int) -> BaseMaterial3D:
 	var out := source.duplicate() as BaseMaterial3D
 	var c: Variant = saved_color(record, "_Color")
@@ -175,7 +178,7 @@ static func apply(record: Dictionary, source: BaseMaterial3D, priority: int) -> 
 	if smoothness != null and not SMOOTHNESS_MAPS.any(func(k: String) -> bool: return keyword(record, k)):
 		out.roughness = 1.0 - clampf(smoothness, 0.0, 1.0)
 	out.cull_mode = _cull(record)
-	out.no_depth_test = always_passes(record)
+	out.no_depth_test = depth_always(record)
 	var pair := blend(record)
 	var cut: Variant = cutoff(record)
 	if not pair.is_empty():
@@ -188,6 +191,9 @@ static func apply(record: Dictionary, source: BaseMaterial3D, priority: int) -> 
 		out.alpha_scissor_threshold = cut
 	elif cut is float:
 		out.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+	if out.no_depth_test:
+		out.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_ALWAYS if record.get("depthWrite") == true else BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY
+		out.render_priority = priority
 	return out
 
 
@@ -195,11 +201,11 @@ static func apply(record: Dictionary, source: BaseMaterial3D, priority: int) -> 
 ## depth test; its blend, mixing fitted to linear light over a square-root scene buffer (`SQUARE_ROOT_SCENE_BUFFER`),
 ## with its depth writes, or else its alpha cutout at `cut` where that is 0 or more; `tint` linear times `scale` as
 ## `base_color` (white where the record saved none), and `_MainTex` from `textures` by index as `base_texture` with its
-## Unity tiling and offset as `uv_transform`. {modes, defines, uniforms, blended}.
+## Unity tiling and offset as `uv_transform`. {modes, defines, uniforms, sorted}.
 static func base_state(record: Dictionary, textures: Array, cut: float, tint := "_Color", scale := 1.0) -> Dictionary:
 	var cull := str(record.get("cull", "back"))
 	var modes: Array[String] = ["cull_disabled" if cull == "off" else "cull_front" if cull == "front" else "cull_back"]
-	if always_passes(record):
+	if depth_always(record):
 		modes.append("depth_test_disabled")
 	var defines: Array[String] = []
 	var u := {}
@@ -211,11 +217,11 @@ static func base_state(record: Dictionary, textures: Array, cut: float, tint := 
 			defines.append("SQUARE_ROOT_BLEND")
 			mode = "blend_premul_alpha"
 		modes.append(mode)
-		if record.get("depthWrite") == true:
-			modes.append("depth_draw_always")
 	elif cut >= 0.0:
 		defines.append("CUTOUT")
 		u.alpha_cutoff = cut
+	if sorted(record) and record.get("depthWrite") == true:
+		modes.append("depth_draw_always")
 	var c: Variant = color(record, tint)
 	var base: Color = c if c != null else Color.WHITE
 	u.base_color = Vector4(base.r, base.g, base.b, base.a) * scale
@@ -223,7 +229,7 @@ static func base_state(record: Dictionary, textures: Array, cut: float, tint := 
 	var main: Variant = bound_texture(record, textures, "_MainTex")
 	if main != null:
 		u.base_texture = main
-	return {"modes": modes, "defines": defines, "uniforms": u, "blended": not pair.is_empty()}
+	return {"modes": modes, "defines": defines, "uniforms": u, "sorted": sorted(record)}
 
 
 ## Whether a multiplying blend draws half the product: Godot's Mobile renderer keeps its 3D buffer at half scale
@@ -234,10 +240,10 @@ static func halved_multiply() -> bool:
 	return RenderingServer.get_current_rendering_method() == "mobile" and not ProjectSettings.get_setting("rendering/viewport/hdr_2d", false)
 
 
-## A material drawing `state` (`base_state`) with `includes`, blended ones at `priority`.
+## A material drawing `state` (`base_state`) with `includes`, `sorted` ones at `priority`.
 static func state_material(includes: Array[String], state: Dictionary, priority: int) -> ShaderMaterial:
 	var out := shader_material(includes, state.modes, state.defines, state.uniforms)
-	if state.blended:
+	if state.sorted:
 		out.render_priority = priority
 	return out
 

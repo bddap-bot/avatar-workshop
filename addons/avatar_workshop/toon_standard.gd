@@ -15,7 +15,7 @@ static func toon_standard(record: Variant) -> bool:
 
 
 ## `record`'s material, or null for a record of another shader. `textures` holds the model's textures by index,
-## `priority` is its order among blended materials and `plug` whether it bends a plug (`sps.gdshaderinc`). Asks the
+## `priority` is its order among sorted materials (`RenderState.sorted`) and `plug` whether it bends a plug (`sps.gdshaderinc`). Asks the
 ## renderer nothing back, so it is safe on a worker.
 static func material(record: Variant, textures: Array, priority: int, plug: bool) -> ShaderMaterial:
 	if not toon_standard(record):
