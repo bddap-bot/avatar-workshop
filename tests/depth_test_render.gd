@@ -3,11 +3,12 @@ extends SceneTree
 ## Draws, behind a nearer opaque quad, two quads side by side under each shader family's record and the glTF fallback,
 ## the left recording depth test `always` and the right `lessEqual`, and checks that the left one draws over the nearer
 ## quad and the right one does not; each record testing always writes depth where it records so and sorts in its
-## render queue's order, and Poiyomi's outline tests depth by its own `_OutlineZTest`.
+## render queue's order, a plug's shader keeps that test and write, and Poiyomi's outline tests depth by its own `_OutlineZTest`.
 
 const AvatarScene = preload("res://addons/avatar_workshop/avatar_scene.gd")
 const RenderState = preload("res://addons/avatar_workshop/render_state.gd")
 const Toon = preload("res://addons/avatar_workshop/toon.gd")
+const Sps = preload("res://addons/avatar_workshop/sps.gd")
 const SIZE := 32
 const RED := Color(1, 0, 0)
 var failures := 0
@@ -110,6 +111,8 @@ func run() -> void:
 		check(right.is_equal_approx(RED), "%s: a record that tests less-or-equal stays behind it (%s)" % [name, right])
 		check(writes_depth(drawn[0]), "%s: a record that always passes writes the depth it records" % name)
 		check(drawn[0].render_priority == priorities[0] and priorities[0] < 0, "%s: and sorts by its render queue (%d)" % [name, drawn[0].render_priority])
+	var plug := Sps.standard(RenderState.apply(record("unknown", "Test/Plain", {}, "always"), StandardMaterial3D.new(), -2))
+	check(plug.shader.code.contains("depth_test_disabled") and writes_depth(plug), "a plug's shader keeps its record's depth test and depth write")
 	check(not outline_tests_always(4) and outline_tests_always(8) and outline_tests_always(0), "Poiyomi's outline tests depth by its own _OutlineZTest")
 	if failures > 0:
 		printerr("%d failures" % failures)

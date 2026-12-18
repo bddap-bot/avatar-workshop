@@ -21,6 +21,8 @@ static func standard(base: BaseMaterial3D) -> ShaderMaterial:
 	var modes: Array[String] = ["cull_disabled" if base.cull_mode == BaseMaterial3D.CULL_DISABLED else "cull_front" if base.cull_mode == BaseMaterial3D.CULL_FRONT else "cull_back"]
 	if base.no_depth_test:
 		modes.append("depth_test_disabled")
+		if base.depth_draw_mode == BaseMaterial3D.DEPTH_DRAW_ALWAYS:
+			modes.append("depth_draw_always")
 	if base.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED:
 		modes.append("unshaded")
 	match base.transparency:
