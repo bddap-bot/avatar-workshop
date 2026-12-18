@@ -1065,7 +1065,7 @@ reference's; `records_rest` and `OUT/compare-records.tsv` hold the same over eac
 pass of the settle render, with their count and how many of them lie where the reference's settle silhouette is
 background. `reference/chroma.py RECORDING OUT [--within D] [--pixels N]` tables the chroma and lightness difference
 over the pixels both settle silhouettes cover and over each material record's share of them of N pixels or more
-(default 1000), and exits 1 when any chroma difference is past D (default 0.5), 2 when an input is missing or the silhouettes share no pixel. The renderer writes no `tips.tsv` or `menu.tsv`, so its tip and menu
+(default 1000), and exits 1 when any chroma difference is past D (default 0.5), 2 when an input is missing or the silhouettes share no pixel. `reference/regions.py RECORDING OUT [--pixels N]` lists the regions of the settle render that one silhouette covers and the other does not, of N pixels or more (default 200) after a one-pixel opening, each named by the render that covers it and with the runtime's material record indices over it, and exits 1 when it lists any, 2 when an input is missing, 3 on any other failure (`tests/regions.sh` checks it). The renderer writes no `tips.tsv` or `menu.tsv`, so its tip and menu
 scores read as unmatched. `--split FRACTION` adds `rest_overlap_split`, the rest overlap above and within the frame's bottom
 FRACTION of rows, each silhouette taken whole. Where part of a frame is drawn by particles Unity lays out anew each play,
 the reference is one layout of many: `reference/seeds.py RECORDING FRACTION OUT...`, over replays drawn under different
