@@ -4,9 +4,12 @@
 const SLOTS := 256
 const SLOT := "shader_type spatial;\nrender_mode unshaded, %s;\nuniform vec4 code : source_color;\nuniform sampler2D tex : hint_default_white;\nuniform vec4 st = vec4(1.0, 1.0, 0.0, 0.0);\nuniform float cutoff = -1.0;\nuniform float alpha = 1.0;\nvoid fragment() {\n\tALBEDO = code.rgb;\n\tif (texture(tex, UV * st.xy + st.zw).a * alpha < cutoff) discard;\n}\n"
 const STILL_MS := 2000
+const QUIET_MS := 30000
 const MSAA := {1: Viewport.MSAA_DISABLED, 2: Viewport.MSAA_2X, 4: Viewport.MSAA_4X, 8: Viewport.MSAA_8X}
 
 static var _shaders := {}
+static var _compilations_when_still := -1
+static var _compiled_since := 0
 
 
 ## Slot `index` drawn flat: red and green its index, blue 200. With `tex`, discarding where its alpha in Godot's UV
@@ -27,32 +30,44 @@ static func slot(index: int, two_sided: bool, tex: Texture2D = null, st := Vecto
 	return m
 
 
-## Godot compiles a surface's pipeline on its first draw and leaves the surface out until it is ready: an engine that
-## counts the draws it skipped is waited on until there are none, another until the image holds still for STILL_MS.
+## Until a surface's pipeline is built, Godot draws it with its ubershader, whose pixels can differ, and the count of
+## compilations asked for is all a script sees of them: the image holding still for STILL_MS with none asked for is taken
+## as every pipeline built, and each render keeps that hold until no compilation has been seen asked for in QUIET_MS,
+## for one still running. After that, the second frame after a pose is final, the first to draw a skinned mesh whole:
+## Godot moves its culling bounds a frame after its skeleton.
 ## The caller holds the engine's clock at 0 from its first frame: a shader turning with TIME would otherwise change
 ## every frame, never holding still, and draw as far as the host had run.
 static func settled(tree: SceneTree) -> void:
 	assert(Engine.time_scale == 0.0, "Draw.settled draws with the engine's clock held at 0 from the first frame")
-	for _i in 3:
+	for _i in 2:
 		await tree.process_frame
-	var viewport := tree.root.get_viewport_rid()
-	if ClassDB.class_has_integer_constant("RenderingServer", "VIEWPORT_RENDER_INFO_SKIPPED_DRAWS_IN_FRAME"):
-		var skipped: int = ClassDB.class_get_integer_constant("RenderingServer", "VIEWPORT_RENDER_INFO_SKIPPED_DRAWS_IN_FRAME")
-		var waited := 0
-		while waited < 600 and RenderingServer.viewport_get_render_info(viewport, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, skipped) > 0:
-			await tree.process_frame
-			waited += 1
-	else:
-		var last := PackedByteArray()
-		var still := Time.get_ticks_msec()
-		while Time.get_ticks_msec() - still < STILL_MS:
-			await tree.process_frame
-			var now := tree.root.get_texture().get_image().get_data()
-			if now != last:
-				last = now
-				still = Time.get_ticks_msec()
-	for _i in 3:
+	var asked := _compilations()
+	if asked != _compilations_when_still:
+		_compiled_since = Time.get_ticks_msec()
+	elif Time.get_ticks_msec() - _compiled_since >= QUIET_MS:
+		return
+	var last := PackedByteArray()
+	var still := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - still < STILL_MS:
 		await tree.process_frame
+		var now := tree.root.get_texture().get_image().get_data()
+		var n := _compilations()
+		if now != last or n != asked:
+			last = now
+			still = Time.get_ticks_msec()
+		if n != asked:
+			asked = n
+			_compiled_since = still
+	_compilations_when_still = asked
+
+
+static func _compilations() -> int:
+	var n := 0
+	for source in [RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_CANVAS, RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_MESH,
+			RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_SURFACE, RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW,
+			RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION]:
+		n += RenderingServer.get_rendering_info(source)
+	return n
 
 
 ## The count, `samples` or the next, at which this device draws a tilted edge with partly covered pixels; 0 where

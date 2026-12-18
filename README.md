@@ -1048,8 +1048,10 @@ follows `track.tsv`. Both passes draw the rows up from the bottom, as OpenGL dra
 one-view XR interface whose projection negates its rows, so the view and every lookup a shader makes in it stay the
 camera's while screen positions turn with the rows, with every triangle's corners reversed so it faces and culls as
 authored, and the image turned upright; a node drawing geometry other than meshes and multimeshes is refused. It sets `avatar_workshop/rendering/square_root_scene_buffer` from a probe of how its engine mixes
-blended layers, as `vrm-reference/mtoon/godot.gd` does. A render waits until Godot has compiled every pipeline it draws: on an engine that counts the draws
-it skipped until there are none, on another until the image has held still for two seconds. The engine's clock is
+blended layers, as `vrm-reference/mtoon/godot.gd` does. A render is the second frame after its pose, the first whose skinned meshes' culling bounds follow it (Godot moves
+them a frame after their skeletons). Until thirty seconds have passed with no pipeline compilation asked for, a render
+instead waits until the image holds still for two seconds with none asked for, since Godot draws with its ubershader
+until a pipeline is built and a script sees only how many compilations it has asked for. The engine's clock is
 held at 0, so the image holds still, and a material that changes with time (a hue shift's speed, a decal's spin, MToon's
 UV animation) draws each render at the shader time `renders.tsv` records for it, reading the time `RenderState.set_clock`
 gives in place of `TIME` when built after its first call (a later first call reports an error); a recording without
