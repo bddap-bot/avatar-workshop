@@ -630,6 +630,48 @@ fn a_humanoid_clip_writes_a_whole_pose() {
     assert_eq!((value(&a, "LeftHand.Index.1 Stretched"), value(&a, "LeftHand.Ring.1 Stretched")), (1.0, 0.0));
 }
 
+/// A controller's human pose is whole: while its right hand's layer plays a humanoid clip, its left hand's layer
+/// playing a clip with no muscle curves rests the left fingers, over the gesture beneath and by the controller's
+/// playable weight, as a corpus recording's FX hand layers show. A controller whose layers all stand in states playing
+/// no humanoid clip leaves them be.
+#[test]
+fn a_controller_rests_the_muscles_no_layer_poses() {
+    use avatar_core::model::{Behaviour, BehaviourIndex, BodyPart, ClipIndex, ControlledLayer, LayerContent, Motion, PlayableLayerType};
+    let mut avatar = fingered();
+    let mut faces = avatar.model.clips.iter().find(|c| c.name == "Empty").unwrap().clone();
+    faces.curves = vec![blend_shape("Smile", 1.0)];
+    avatar.model.clips.push(faces);
+    let faces = Some(Motion::Clip(ClipIndex(avatar.model.clips.len() as u32 - 1)));
+    let mut fx = avatar.model.layers[&PlayableLayerType::Gesture].clone();
+    fx.mask.as_mut().unwrap().body_parts = [BodyPart::LeftFingers, BodyPart::RightFingers].into();
+    let hands = |fx: &mut avatar_core::model::PlayableLayer, layers: usize, states: &[&str]| {
+        for layer in &mut fx.controller.as_mut().unwrap().layers[..layers] {
+            let LayerContent::StateMachine { state_machine } = &mut layer.content else { panic!() };
+            state_machine.states.iter_mut().filter(|s| states.contains(&s.name.as_str())).for_each(|s| s.motion = faces.clone());
+        }
+    };
+    let left_index = |avatar: &avatar_core::Avatar| {
+        let mut a = Animator::new(avatar);
+        run(&mut a, 10);
+        value(&a, "LeftHand.Index.1 Stretched")
+    };
+    assert_eq!(left_index(&avatar), 1.0);
+    let mut posing = fx.clone();
+    hands(&mut posing, 1, &["Open", "Fist"]);
+    let mut silent = fx;
+    hands(&mut silent, 2, &["Open"]);
+    avatar.model.layers.insert(PlayableLayerType::Fx, silent);
+    assert_eq!(left_index(&avatar), 1.0);
+    avatar.model.layers.insert(PlayableLayerType::Fx, posing);
+    assert_eq!(left_index(&avatar), 0.0);
+    avatar.model.behaviours.push(Behaviour::PlayableLayerControl { layer: ControlledLayer::Fx, goal_weight: 0.5, blend_duration: 0.0 });
+    let half = BehaviourIndex(avatar.model.behaviours.len() as u32 - 1);
+    let base = avatar.model.layers.get_mut(&PlayableLayerType::Base).unwrap();
+    let LayerContent::StateMachine { state_machine } = &mut base.controller.as_mut().unwrap().layers[0].content else { panic!() };
+    state_machine.states.iter_mut().for_each(|s| s.behaviours.push(half));
+    assert_eq!(left_index(&avatar), 0.5);
+}
+
 /// A layer covers the muscles its controller binds with what it last wrote while a motionless state writes nothing.
 #[test]
 fn a_layer_holds_what_a_motionless_state_leaves() {

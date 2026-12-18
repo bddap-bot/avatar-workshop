@@ -1472,6 +1472,7 @@ impl Animator {
         let holds: &[u32] = if self.humanoid { &p.bound } else { &p.reach };
         // What the playable repeats, as held this frame, which every layer without write defaults says alike.
         let mut repeated: Option<Rc<Vec<(u32, f32)>>> = None;
+        let mut gave_pose = false;
         for li in 0..p.rt.layers.len() {
             let lw = if li == 0 { 1.0 } else { p.rt.layers[li].weight };
             if lw * p.weight <= 0.0 {
@@ -1653,6 +1654,7 @@ impl Animator {
                 None => l.current.as_ref().is_some_and(|c| posing.contains(&c.state)),
             };
             if gives_pose {
+                gave_pose = true;
                 let last = &mut layer_human[li];
                 for x in pose.iter_mut().filter(|x| p.whole[x.0 as usize]) {
                     let kept = last.get(&x.0).copied().unwrap_or(self.defaults[x.0 as usize]);
@@ -1706,6 +1708,15 @@ impl Animator {
                 written[i] |= a > 0.0;
                 if a > 0.0 {
                     acc.overridden[i] = Some(acc.sum[i] + (1.0 - acc.cov[i]) * self.defaults[i]);
+                }
+            }
+        }
+        // A controller giving a human pose gives it whole: a muscle its masks admit that no layer posed stands at rest.
+        // Its whole muscles accumulate here at the controller's own scale; `mix` weighs them by the playable's weight.
+        if gave_pose {
+            for i in 0..self.targets.len() {
+                if p.whole[i] && !written[i] {
+                    (acc.sum[i], acc.cov[i]) = (self.defaults[i], 1.0);
                 }
             }
         }
