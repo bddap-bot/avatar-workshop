@@ -236,6 +236,25 @@ func run() -> void:
 	var global := decal.merged({"_Decal2GlobalMask": f(7), "_Decal2GlobalMaskBlendType": f(2), "_GlobalMaskTexture1": {"texture": {"texture": 0, "tiling": [1, 1], "offset": [0, 0]}}})
 	check(close(centre(await draw(global, false, masks, null, Basis(), ["GEOM_TYPE_FROND", "POI_GLOBALMASK_TEXTURES"])), base.lerp(times(base, tint.srgb_to_linear()), 0.75 * 0.75)), "multiplied by global mask 7, the second mask texture's blue")
 	check(close(centre(await draw(decal.merged({"_Decal2FaceMask": f(2)}), false, [], null, Basis(), ["GEOM_TYPE_FROND"])), base), "a decal on back faces only leaves the front")
+	var hued := {"_DecalColor2": {"color": [0.25, 0.5, 1.0, 1.0]}, "_DecalHueShiftEnabled2": f(1), "_DecalHueShift2": f(0.1), "_Decal2HueAngleStrength": f(0.15), "_DecalHueShiftColorSpace2": f(1)}
+	var turned_tint := tint.srgb_to_linear()
+	turned_tint.h = fposmod(turned_tint.h + 0.25, 1.0)
+	check(close(centre(await draw(hued, false, [], null, Basis(), ["GEOM_TYPE_FROND"])), turned_tint), "a decal's HSV hue shift of 0.1 turn, and 0.15 more facing the view")
+	var set_tint := tint.srgb_to_linear()
+	set_tint.h = 0.25
+	check(close(centre(await draw(hued.merged({"_DecalHueShiftSelectOrShift2": f(0)}, true), false, [], null, Basis(), ["GEOM_TYPE_FROND"])), set_tint), "a decal's HSV hue set to 0.25 turn facing the view")
+	check(close(centre(await draw(hued.merged({"_DecalHueShiftEnabled2": f(0)}, true), false, [], null, Basis(), ["GEOM_TYPE_FROND"])), tint.srgb_to_linear()), "a decal's hue shift left off leaves its colour")
+	var by_facing := {"_DecalColor2": {"color": [0.25, 0.5, 1.0, 1.0]}, "_DecalHueShiftEnabled2": f(1), "_Decal2HueAngleStrength": f(0.5), "_DecalHueShiftColorSpace2": f(1)}
+	var at_60 := tint.srgb_to_linear()
+	at_60.h = fposmod(at_60.h + 0.25, 1.0)
+	check(close(centre(await draw(by_facing, false, [], null, Basis(), ["GEOM_TYPE_FROND"], [], Basis(Vector3.UP, PI / 3))), at_60), "turned 60° from the view, half its angle strength turns the hue")
+	var tilt := solid(Color(0.99, 0.5, 1.0))
+	var nx := roundf(0.99 * 255.0) / 255.0 * 2.0 - 1.0
+	var at_bump := tint.srgb_to_linear()
+	at_bump.h = fposmod(at_bump.h + sqrt(1.0 - nx * nx), 1.0)
+	var bumped_decal := by_facing.merged({"_Decal2HueAngleStrength": f(1), "_BumpMap": {"texture": {"texture": 0, "tiling": [1, 1], "offset": [0, 0]}}}, true)
+	var got := centre(await draw(bumped_decal, false, [tilt], null, Basis(), ["GEOM_TYPE_FROND"]))
+	check(absf(got.h - at_bump.h) < 0.02, "the facing is the normal map's normal's: hue %.4f, %.4f by the normal map's texel" % [got.h, at_bump.h])
 	var reds := [solid(Color.RED)]
 	var placed := {"_DecalTexture": {"texture": {"texture": 0, "tiling": [1, 1], "offset": [0, 0]}}, "_DecalPosition": {"vector": [0.25, 0.75, 0, 0]}, "_DecalScale": {"vector": [0.5, 0.5, 1, 0]}}
 	var at := await draw(placed, false, reds, null, Basis(), ["GEOM_TYPE_BRANCH"])

@@ -389,7 +389,8 @@ else as it declares the one property named it, `_` and more (a locked shader ren
 its name, `_` and a suffix), else as the material saved it, which a locked shader bakes in. Its four decals mix into the base
 colour first: each placed, scaled, side-offset, turned, tiled or clipped and mirrored by its symmetry mode on its UV
 set, limited to front or back faces, cut by its mask channel and global mask, blended by its blend type at its alpha
-and intensity, with its alpha override and emission; a decal without a texture draws its colour alone. Then its two
+and intensity, with its alpha override and emission, its colour first turned by its hue shift (in OKLab or HSV, set or
+shifted, plus its angle strength times the view's facing on the normal map's normal, and its speed over time); a decal without a texture draws its colour alone. Then its two
 matcaps, one implementation for both, mix in by replace, multiply, add, screen and mixed shares, colour, intensity,
 border, rotation, base colour share, mask, circle mask, global mask and alpha override, in the normal, top-pinch or
 reflected UV mode, turned toward the normal map's normal by their normal strength and blurred by smoothness through
@@ -1096,7 +1097,9 @@ Original code is available under either [MIT](LICENSE-MIT) or
 retains its original license notices. The MToon shader follows three-vrm's MToon 1.0 shader and
 its v0 conversion, under the retained [MIT notice](addons/avatar_workshop/LICENSE-three-vrm), and its screen outline
 UniVRM's MToon shaders, under [theirs](addons/avatar_workshop/LICENSE-UniVRM). `avatar_core::audio_link` ports
-AudioLink's passes, under [its MIT notice](addons/avatar_workshop/LICENSE-AudioLink).
+AudioLink's passes, under [its MIT notice](addons/avatar_workshop/LICENSE-AudioLink). The toon port (`toon.gd`,
+`toon.gdshaderinc`) follows Poiyomi Toon's and lilToon's shaders, under [Poiyomi's](addons/avatar_workshop/LICENSE-Poiyomi)
+and [lilToon's](addons/avatar_workshop/LICENSE-lilToon) MIT notices.
 
 ## Skin bindings
 

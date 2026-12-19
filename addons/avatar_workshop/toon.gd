@@ -142,7 +142,7 @@ static func _poiyomi(record: Dictionary, textures: Array, cubemaps: Array, u: Di
 	_rims(record, textures, u, defines, legacy)
 	_emissions(record, textures, u, defines)
 	u.emission_post = RenderState.number_or(record, "_PPEmissionMultiplier", 1.0)
-	if defines.any(func(x: String) -> bool: return x.begins_with("MATCAP") or x.begins_with("RIM")) and RenderState.bind(record, textures, u, "_BumpMap", "normal_map"):
+	if defines.any(func(x: String) -> bool: return x.begins_with("MATCAP") or x.begins_with("RIM") or x == "DECAL_HUE") and RenderState.bind(record, textures, u, "_BumpMap", "normal_map"):
 		defines.append("NORMAL_MAPPED")
 		u.normal_scale = RenderState.number_or(record, "_BumpScale", 1.0)
 	_clearcoat(record, textures, cubemaps, u, defines)
@@ -220,8 +220,7 @@ static func _color_adjust(record: Dictionary, textures: Array, u: Dictionary, de
 		u.hue_shift = RenderState.number_or(record, "_MainHueShift", 0.0)
 		u.hue_shift_speed = RenderState.number_or(record, "_MainHueShiftSpeed", 0.0)
 		u.hue_space = RenderState.number_or(record, "_MainHueShiftColorSpace", 0.0)
-		if RenderState.number_or(record, "_MainHueShiftSelectOrShift", 1.0) == 0.0:
-			defines.append("HUE_SET")
+		u.hue_select_or_shift = RenderState.number_or(record, "_MainHueShiftSelectOrShift", 1.0)
 		if RenderState.number_or(record, "_MainHueShiftReplace", 1.0) == 0.0:
 			defines.append("HUE_OFFSET")
 	u.gamma = RenderState.number_or(record, "_MainGamma", 1.0)
@@ -242,6 +241,9 @@ static func _decals(record: Dictionary, textures: Array, u: Dictionary, defines:
 	var ints := {"tiled": PackedInt32Array(), "faces": PackedInt32Array(), "symmetry": PackedInt32Array(), "uv": PackedInt32Array(), "override": PackedInt32Array(), "override_bounds": PackedInt32Array(), "global": PackedInt32Array(), "global_blend": PackedInt32Array()}
 	var vectors := {"color": PackedVector4Array(), "st": PackedVector4Array(), "place": PackedVector4Array(), "side": PackedVector4Array(), "mask_channel": PackedVector4Array()}
 	var spins := PackedVector2Array()
+	var hues := PackedVector4Array()
+	var hue_on := PackedInt32Array()
+	var hue_angle := PackedFloat32Array()
 	var any := false
 	for i in 4:
 		var n := "" if i == 0 else str(i)
@@ -274,6 +276,12 @@ static func _decals(record: Dictionary, textures: Array, u: Dictionary, defines:
 		ints.override_bounds.append(int(RenderState.number_or(record, "_Decal%dOverrideAlphaMode" % i, 0.0)))
 		ints.global.append(int(RenderState.number_or(record, "_Decal%dGlobalMask" % i, 0.0)))
 		ints.global_blend.append(int(RenderState.number_or(record, "_Decal%dGlobalMaskBlendType" % i, 2.0)))
+		var hued := on and RenderState.number_or(record, "_DecalHueShiftEnabled" + n, 0.0) != 0.0
+		hue_on.append(int(hued))
+		hues.append(Vector4(RenderState.number_or(record, "_DecalHueShift" + n, 0.0), RenderState.number_or(record, "_DecalHueShiftSpeed" + n, 0.0), RenderState.number_or(record, "_DecalHueShiftColorSpace" + n, 0.0), RenderState.number_or(record, "_DecalHueShiftSelectOrShift" + n, 1.0)))
+		hue_angle.append(RenderState.number_or(record, "_Decal%dHueAngleStrength" % i, 0.0))
+		if hued and not defines.has("DECAL_HUE"):
+			defines.append("DECAL_HUE")
 	if not any:
 		return
 	RenderState.bind(record, textures, u, "_DecalMask", "decal_mask")
@@ -281,6 +289,9 @@ static func _decals(record: Dictionary, textures: Array, u: Dictionary, defines:
 		for k: String in table:
 			u["decal_" + k] = table[k]
 	u.decal_spin = spins
+	u.decal_hue_on = hue_on
+	u.decal_hue = hues
+	u.decal_hue_angle = hue_angle
 
 
 ## Poiyomi's first two matcaps (README.md, "lilToon and Poiyomi"), each where `_compiled` compiles it in: MATCAP0 and MATCAP1.

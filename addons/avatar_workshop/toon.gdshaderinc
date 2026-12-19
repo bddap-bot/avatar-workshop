@@ -73,6 +73,7 @@ uniform float hue_shift = 0.0;
 uniform float hue_shift_speed = 0.0;
 // 0: OKLab, 1: HSV, between: a mix of the two.
 uniform float hue_space = 0.0;
+uniform float hue_select_or_shift = 1.0;
 uniform float gamma = 1.0;
 uniform float saturation = 0.0;
 uniform float brightness = 0.0;
@@ -164,6 +165,10 @@ uniform int decal_override[4];
 uniform int decal_override_bounds[4];
 uniform int decal_global[4];
 uniform int decal_global_blend[4];
+// Each decal's hue shift where decal_hue_on: its shift, speed, colour space and select-or-shift, as hue_shifted takes them.
+uniform int decal_hue_on[4];
+uniform vec4 decal_hue[4];
+uniform float decal_hue_angle[4];
 uniform sampler2D global_mask0 : hint_default_white, FILTER_global_mask0, repeat_enable;
 uniform sampler2D global_mask1 : hint_default_white, FILTER_global_mask1, repeat_enable;
 uniform sampler2D global_mask2 : hint_default_white, FILTER_global_mask2, repeat_enable;
@@ -295,17 +300,14 @@ const float BAYER[64] = float[](
 	0.671875, 0.421875, 0.609375, 0.359375, 0.65625, 0.40625, 0.59375, 0.34375);
 #endif
 
-#ifdef HUE_SHIFT
-// HUE_SET sets the hue to the shift instead of turning it.
-vec3 hue_shifted(vec3 c, float shift) {
+#if defined(HUE_SHIFT) || defined(DECAL_HUE)
+// Poiyomi's hueShift: `space` mixes OKLab (0) and HSV (1); `select` 1 turns the hue by `shift`, 0 sets it to `shift`.
+vec3 hue_shifted(vec3 c, float shift, float space, float select) {
 	vec3 lms = pow(max(mat3(vec3(0.4122214708, 0.2119034982, 0.0883024619), vec3(0.5363325363, 0.6806995451, 0.2817188376), vec3(0.0514459929, 0.1073969566, 0.6299787005)) * c, vec3(0.0)), vec3(1.0 / 3.0));
 	vec3 lab = mat3(vec3(0.2104542553, 1.9779984951, 0.0259040371), vec3(0.7936177850, -2.4285922050, 0.7827717662), vec3(-0.0040720468, 0.4505937099, -0.8086757660)) * lms;
-#ifdef HUE_SET
-	lab.yz = vec2(length(lab.yz), 0.0);
-	float select = 0.0;
-#else
-	float select = 1.0;
-#endif
+	if (select < 0.5) {
+		lab.yz = vec2(length(lab.yz), 0.0);
+	}
 	float s = sin(shift * TAU);
 	float co = cos(shift * TAU);
 	lab.yz = vec2(co * lab.y - s * lab.z, s * lab.y + co * lab.z);
@@ -317,7 +319,7 @@ vec3 hue_shifted(vec3 c, float shift) {
 	float d = q.x - min(q.w, q.y);
 	vec3 hsv = vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)) * select + shift, d / (q.x + 1e-10), q.x);
 	vec3 rgb = hsv.z * mix(vec3(1.0), clamp(abs(fract(hsv.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0), hsv.y);
-	return mix(from_oklab, rgb, clamp(hue_space, 0.0, 1.0));
+	return mix(from_oklab, rgb, clamp(space, 0.0, 1.0));
 }
 #endif
 
@@ -400,8 +402,13 @@ vec2 decal_space(int i, vec2 uv, float time) {
 }
 
 // Mixes decal `i`, its texture sample `colour` at `uv`, into the base colour and emission by Poiyomi's Apply.
-void decal(int i, vec4 colour, vec2 uv, vec4 masks, vec2 mesh_uv, bool front, inout vec4 base, inout vec3 glow) {
+void decal(int i, vec4 colour, vec2 uv, vec4 masks, vec2 mesh_uv, bool front, float facing, float time, inout vec4 base, inout vec3 glow) {
 	vec4 c = colour * decal_color[i];
+#ifdef DECAL_HUE
+	if (decal_hue_on[i] != 0) {
+		c.rgb = hue_shifted(c.rgb, decal_hue[i].x + facing * decal_hue_angle[i] + time / 20.0 * decal_hue[i].y, decal_hue[i].z, decal_hue[i].w);
+	}
+#endif
 	float m = dot(masks, decal_mask_channel[i]);
 	bool outside = uv.x > 1.0 || uv.y > 1.0 || uv.x < 0.0 || uv.y < 0.0;
 	c.a *= m * (decal_tiled[i] == 0 && outside ? 0.0 : 1.0);
@@ -437,7 +444,7 @@ void decal(int i, vec4 colour, vec2 uv, vec4 masks, vec2 mesh_uv, bool front, in
 	vec2 tuv = duv * decal_st[I].xy + decal_st[I].zw; \
 	tuv.y = 1.0 - tuv.y; \
 	bool seam = any(greaterThan(fwidth(duv), vec2(0.5))); \
-	decal(I, aw_sample_grad(TEX, TEX_SAMPLING, tuv, seam ? vec2(0.001) : dFdx(tuv), seam ? vec2(0.001) : dFdy(tuv)), duv, decal_masks, UV, FRONT_FACING, base, EMISSION); \
+	decal(I, aw_sample_grad(TEX, TEX_SAMPLING, tuv, seam ? vec2(0.001) : dFdx(tuv), seam ? vec2(0.001) : dFdy(tuv)), duv, decal_masks, UV, FRONT_FACING, decal_facing, CLOCK, base, EMISSION); \
 }
 #endif
 
@@ -604,9 +611,9 @@ void fragment() {
 	// Unity's _Time.x is seconds over 20.
 	float turn = hue_shift + hue_shift_speed * CLOCK / 20.0;
 #ifdef HUE_OFFSET
-	base.rgb = hue_shifted(base.rgb, fract(turn - (1.0 - adjust.r)));
+	base.rgb = hue_shifted(base.rgb, fract(turn - (1.0 - adjust.r)), hue_space, hue_select_or_shift);
 #else
-	base.rgb = mix(base.rgb, hue_shifted(base.rgb, turn), adjust.r);
+	base.rgb = mix(base.rgb, hue_shifted(base.rgb, turn, hue_space, hue_select_or_shift), adjust.r);
 #endif
 #endif
 	base.rgb = mix(base.rgb, pow(abs(base.rgb), vec3(gamma)), adjust.a);
@@ -629,9 +636,23 @@ void fragment() {
 #ifdef FALLBACK_EMISSION
 	EMISSION = emission * aw_sample(emission_texture, SAMPLING_emission_texture, UV * emission_uv.xy + emission_uv.zw).rgb;
 #endif
+#if defined(MATCAP0) || defined(MATCAP1) || defined(RIM0) || defined(RIM1) || defined(DECAL_HUE)
+	vec3 mapped = NORMAL;
+#ifdef NORMAL_MAPPED
+	// Unity's UnpackScaleNormal: x and y scaled, z rebuilt.
+	vec2 bump = (aw_sample(normal_map, SAMPLING_normal_map, unity_space(UV, normal_map_st)).xy * 2.0 - 1.0) * normal_scale;
+	vec3 bent = TANGENT * bump.x + BINORMAL * bump.y + NORMAL * sqrt(clamp(1.0 - dot(bump, bump), 0.0, 1.0));
+	mapped = dot(TANGENT, TANGENT) > 0.0 ? normalize(bent) : NORMAL;
+#endif
+#endif
 #if defined(DECAL0) || defined(DECAL1) || defined(DECAL2) || defined(DECAL3)
 	vec4 decal_masks = aw_sample(decal_mask, SAMPLING_decal_mask, unity_space(UV, decal_mask_st));
 	vec2 decal_uvs[2] = vec2[](vec2(UV.x, 1.0 - UV.y), vec2(UV2.x, 1.0 - UV2.y));
+#ifdef DECAL_HUE
+	float decal_facing = abs(dot(mapped, VIEW));
+#else
+	float decal_facing = 0.0;
+#endif
 #endif
 #ifdef DECAL0
 	DECAL(0, decal0_texture, SAMPLING_decal0_texture)
@@ -644,15 +665,6 @@ void fragment() {
 #endif
 #ifdef DECAL3
 	DECAL(3, decal3_texture, SAMPLING_decal3_texture)
-#endif
-#if defined(MATCAP0) || defined(MATCAP1) || defined(RIM0) || defined(RIM1)
-	vec3 mapped = NORMAL;
-#ifdef NORMAL_MAPPED
-	// Unity's UnpackScaleNormal: x and y scaled, z rebuilt.
-	vec2 bump = (aw_sample(normal_map, SAMPLING_normal_map, unity_space(UV, normal_map_st)).xy * 2.0 - 1.0) * normal_scale;
-	vec3 bent = TANGENT * bump.x + BINORMAL * bump.y + NORMAL * sqrt(clamp(1.0 - dot(bump, bump), 0.0, 1.0));
-	mapped = dot(TANGENT, TANGENT) > 0.0 ? normalize(bent) : NORMAL;
-#endif
 #endif
 #if defined(MATCAP0) || defined(MATCAP1)
 	vec3 world_view = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz);
