@@ -15,6 +15,8 @@ const POIYOMI_REALISTIC := 6
 const POIYOMI_SHADEMAP := 4
 ## Poiyomi 6 and 7's `_LightingType` that lights as Unity's Standard shader does.
 const POIYOMI_RAMP_REALISTIC := 2
+## Poiyomi declares these HDR without a Gamma flag, so its locker bakes their saved values in unconverted.
+const POIYOMI_UNCONVERTED: Array[String] = ["_EmissionColor", "_EmissionColor1", "_EmissionColor2", "_EmissionColor3", "_GlobalThemeColor0", "_GlobalThemeColor1", "_GlobalThemeColor2", "_GlobalThemeColor3"]
 ## The keyword that compiles in each of Poiyomi's decal slots and its first two matcaps, and the toggle that sets it.
 const DECAL_KEYWORDS: Array[String] = ["GEOM_TYPE_BRANCH", "GEOM_TYPE_BRANCH_DETAIL", "GEOM_TYPE_FROND", "DEPTH_OF_FIELD_COC_VIEW"]
 const DECAL_TOGGLES: Array[String] = ["_DecalEnabled", "_DecalEnabled1", "_DecalEnabled2", "_DecalEnabled3"]
@@ -72,9 +74,9 @@ static func _outline(record: Dictionary, textures: Array, base: Dictionary, defi
 		return null
 	var u := base.duplicate()
 	var d: Array[String] = ["OUTLINE"]
-	# Poiyomi's outline pass draws no matcap, rim light, decal, emission or clear coat.
+	# Poiyomi's outline pass draws no matcap, rim light, decal, CubeMap, emission or clear coat.
 	for x in defines:
-		if not (x.begins_with("MATCAP") or x.begins_with("RIM") or x.begins_with("DECAL") or x.begins_with("EMISSION") or x == "FALLBACK_EMISSION" or x == "CLEARCOAT" or x == "OCCLUSION"):
+		if not (x.begins_with("MATCAP") or x.begins_with("RIM") or x.begins_with("DECAL") or x.begins_with("CUBEMAP") or x.begins_with("EMISSION") or x == "FALLBACK_EMISSION" or x == "CLEARCOAT" or x == "OCCLUSION"):
 			d.append(x)
 	if RenderState.number_or(record, "_OutlineSpace", 0.0) == 1.0:
 		d.append("OUTLINE_WORLD")
@@ -137,12 +139,13 @@ static func _poiyomi(record: Dictionary, textures: Array, cubemaps: Array, u: Di
 				st[i] = mask.texture_st
 		u.global_mask_st = st
 	_decals(record, textures, u, defines)
+	_cubemap(record, textures, cubemaps, u, defines)
 	_matcaps(record, textures, u, defines)
 	var legacy := _saves_lighting_type(record)
 	_rims(record, textures, u, defines, legacy)
 	_emissions(record, textures, u, defines)
 	u.emission_post = RenderState.number_or(record, "_PPEmissionMultiplier", 1.0)
-	if defines.any(func(x: String) -> bool: return x.begins_with("MATCAP") or x.begins_with("RIM") or x == "DECAL_HUE") and RenderState.bind(record, textures, u, "_BumpMap", "normal_map"):
+	if defines.any(func(x: String) -> bool: return x.begins_with("MATCAP") or x.begins_with("RIM") or x == "DECAL_HUE" or x == "CUBEMAP") and RenderState.bind(record, textures, u, "_BumpMap", "normal_map"):
 		defines.append("NORMAL_MAPPED")
 		u.normal_scale = RenderState.number_or(record, "_BumpScale", 1.0)
 	_clearcoat(record, textures, cubemaps, u, defines)
@@ -343,6 +346,26 @@ static func _matcaps(record: Dictionary, textures: Array, u: Dictionary, defines
 	u.matcap_circle = circles
 
 
+## Poiyomi's CubeMap (README.md, "lilToon and Poiyomi"): its cube texture, sampled along the reflection, view or
+## normal, blended into the base colour and added to the emission, as applyCubemap does.
+static func _cubemap(record: Dictionary, textures: Array, cubemaps: Array, u: Dictionary, defines: Array[String]) -> void:
+	if not _compiled(record, "_CUBEMAP", "_CubeMapEnabled"):
+		return
+	defines.append("CUBEMAP")
+	var cube := RenderState.cubemap(record, "_CubeMap")
+	if cube >= 0 and cube < cubemaps.size() and cubemaps[cube] is Cubemap:
+		defines.append("CUBEMAP_TEXTURE")
+		u.cubemap_texture = cubemaps[cube]
+	RenderState.bind(record, textures, u, "_CubeMapMask", "cubemap_mask")
+	var c := _themed(record, "_CubeMapColor", "_CubeMapColorThemeIndex") * RenderState.number_or(record, "_CubeMapIntensity", 1.0)
+	u.cubemap_color = Vector3(c.r, c.g, c.b)
+	var smooth := RenderState.number_or(record, "_CubeMapSmoothness", 1.0)
+	u.cubemap_strengths = Vector4(RenderState.number_or(record, "_CubeMapBlendAmount", 1.0), RenderState.number_or(record, "_CubeMapEmissionStrength", 0.0), (1.0 - smooth) * (1.0 - smooth) * 8.0, RenderState.number_or(record, "_CubeMapWorldNormalsStrength", 1.0))
+	u.cubemap_modes = Vector4i(int(RenderState.number_or(record, "_CubeMapUVMode", 1.0)), int(RenderState.number_or(record, "_CubemapBlendType", 0.0)), int(RenderState.number_or(record, "_CubeMapMaskUV", 0.0)), int(RenderState.number_or(record, "_CubeMapMaskInvert", 0.0) != 0.0))
+	u.cubemap_mask_channel = RenderState.channel(record, "_CubeMapMaskChannel")
+	u.cubemap_global = Vector2i(int(RenderState.number_or(record, "_CubeMapMaskGlobalMask", 0.0)), int(RenderState.number_or(record, "_CubeMapMaskGlobalMaskBlendType", 2.0)))
+
+
 ## Poiyomi's clear coat (README.md, "lilToon and Poiyomi"), reflecting its fallback cube texture.
 static func _clearcoat(record: Dictionary, textures: Array, cubemaps: Array, u: Dictionary, defines: Array[String]) -> void:
 	if not _compiled(record, "POI_CLEARCOAT", "_ClearCoatBRDF"):
@@ -501,13 +524,30 @@ static func _emissions(record: Dictionary, textures: Array, u: Dictionary, defin
 ## The linear colour `name`, or the theme colour its `theme` index picks (1 to 4, as poiThemeColor reads it).
 static func _themed(record: Dictionary, name: String, theme: String) -> Color:
 	var i := int(RenderState.number_or(record, theme, 0.0))
-	return _theme(record, i - 1) if i >= 1 and i <= 4 else RenderState.color_or(record, name, Color.WHITE)
+	return _theme(record, i - 1) if i >= 1 and i <= 4 else _color(record, name)
+
+
+## The colour `name` as Poiyomi's shader receives it, linear unless its locker baked it in unconverted.
+static func _color(record: Dictionary, name: String) -> Color:
+	if name in POIYOMI_UNCONVERTED and _baked(record, name):
+		var saved: Variant = RenderState.saved_color(record, name)
+		if saved is Color:
+			return saved
+	return RenderState.color_or(record, name, Color.WHITE)
+
+
+## Whether Poiyomi's locker wrote `name` into `record`'s shader as a constant: it keeps a property live, under its own
+## name or another, only where animation sets it, and Unity hands a live colour over linear.
+static func _baked(record: Dictionary, name: String) -> bool:
+	var renamed: Variant = record.get(RenderState.RENAMED)
+	var animated: Variant = record.get(RenderState.ANIMATED)
+	return str(record.get("shaderName", "")).begins_with("Hidden/Locked/") and not (renamed is Dictionary and renamed.has(name)) and not (animated is Array and name in animated)
 
 
 ## Poiyomi's theme colour `i` in linear light, turned by its saved hue, saturation and value at its HDR exposure, as
 ## its calculateGlobalThemes turns it.
 static func _theme(record: Dictionary, i: int) -> Color:
-	var c: Color = RenderState.color_or(record, "_GlobalThemeColor%d" % i, Color.WHITE)
+	var c := _color(record, "_GlobalThemeColor%d" % i)
 	var scale := maxf(1.0, maxf(c.r, maxf(c.g, c.b)))
 	var sdr := Color(c.r / scale, c.g / scale, c.b / scale)
 	var turned := Color.from_hsv(fposmod(sdr.h + RenderState.number_or(record, "_GlobalThemeHue%d" % i, 0.0), 1.0), clampf(sdr.s + RenderState.number_or(record, "_GlobalThemeSaturation%d" % i, 0.0), 0.0, 1.0), clampf(sdr.v + RenderState.number_or(record, "_GlobalThemeValue%d" % i, 0.0), 0.0, 1.0))

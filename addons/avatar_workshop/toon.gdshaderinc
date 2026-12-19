@@ -174,6 +174,18 @@ uniform sampler2D global_mask1 : hint_default_white, FILTER_global_mask1, repeat
 uniform sampler2D global_mask2 : hint_default_white, FILTER_global_mask2, repeat_enable;
 uniform sampler2D global_mask3 : hint_default_white, FILTER_global_mask3, repeat_enable;
 uniform vec4 global_mask_st[4];
+uniform samplerCube cubemap_texture : hint_default_black, filter_linear_mipmap;
+uniform sampler2D cubemap_mask : hint_default_white, FILTER_cubemap_mask, repeat_enable;
+uniform vec4 cubemap_mask_st = vec4(1.0, 1.0, 0.0, 0.0);
+uniform vec4 cubemap_mask_channel = vec4(1.0, 0.0, 0.0, 0.0);
+// The cube's colour times its brightness.
+uniform vec3 cubemap_color = vec3(1.0);
+// Its blend alpha, emission strength, mip level, and the pixel normal's share in the world normal direction.
+uniform vec4 cubemap_strengths = vec4(1.0, 0.0, 0.0, 1.0);
+// Its direction (0 skybox, 1 reflection, 2 world normal, 3 local normal), blend (0 replace, 1 multiply, 2 add), the
+// mask's UV set and whether it is inverted.
+uniform ivec4 cubemap_modes = ivec4(1, 0, 0, 0);
+uniform ivec2 cubemap_global = ivec2(0, 2);
 uniform samplerCube clearcoat_fallback : hint_default_black, filter_linear_mipmap;
 uniform sampler2D clearcoat_maps : hint_default_white, FILTER_clearcoat_maps, repeat_enable;
 uniform vec4 clearcoat_maps_st = vec4(1.0, 1.0, 0.0, 0.0);
@@ -329,7 +341,7 @@ float channel(vec4 mask, vec4 pick, int invert) {
 	return invert != 0 ? 1.0 - m : m;
 }
 
-#if defined(DECAL0) || defined(DECAL1) || defined(DECAL2) || defined(DECAL3) || defined(MATCAP0) || defined(MATCAP1) || defined(CLEARCOAT) || defined(EMITS)
+#if defined(DECAL0) || defined(DECAL1) || defined(DECAL2) || defined(DECAL3) || defined(MATCAP0) || defined(MATCAP1) || defined(CLEARCOAT) || defined(EMITS) || defined(CUBEMAP)
 // Poiyomi's global mask `index` (from 1; 0 is none) at `uv`, one channel of four textures, white where none is bound.
 float global_mask(int index, vec2 uv) {
 	int i = clamp(index - 1, 0, 15);
@@ -636,7 +648,7 @@ void fragment() {
 #ifdef FALLBACK_EMISSION
 	EMISSION = emission * aw_sample(emission_texture, SAMPLING_emission_texture, UV * emission_uv.xy + emission_uv.zw).rgb;
 #endif
-#if defined(MATCAP0) || defined(MATCAP1) || defined(RIM0) || defined(RIM1) || defined(DECAL_HUE)
+#if defined(MATCAP0) || defined(MATCAP1) || defined(RIM0) || defined(RIM1) || defined(DECAL_HUE) || defined(CUBEMAP)
 	vec3 mapped = NORMAL;
 #ifdef NORMAL_MAPPED
 	// Unity's UnpackScaleNormal: x and y scaled, z rebuilt.
@@ -665,6 +677,37 @@ void fragment() {
 #endif
 #ifdef DECAL3
 	DECAL(3, decal3_texture, SAMPLING_decal3_texture)
+#endif
+#ifdef CUBEMAP
+	{
+		// Unity's world X is glTF's negated.
+		vec3 view_world = (INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz;
+		vec3 along = reflect(-view_world, (INV_VIEW_MATRIX * vec4(mapped, 0.0)).xyz);
+		if (cubemap_modes.x == 0) {
+			along = -view_world;
+		} else if (cubemap_modes.x == 2) {
+			along = (INV_VIEW_MATRIX * vec4(mix(NORMAL, mapped, cubemap_strengths.w), 0.0)).xyz;
+		} else if (cubemap_modes.x == 3) {
+			along = inverse(mat3(MODEL_MATRIX)) * (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz;
+		}
+#ifdef CUBEMAP_TEXTURE
+		vec4 cube = textureLod(cubemap_texture, vec3(-along.x, along.yz), cubemap_strengths.z);
+#else
+		vec4 cube = vec4(0.21763764082, 0.21763764082, 0.21763764082, 0.5);
+#endif
+		cube.rgb *= cubemap_color;
+		float cube_mask = masked(channel(aw_sample(cubemap_mask, SAMPLING_cubemap_mask, unity_space(cubemap_modes.z == 1 ? UV2 : UV, cubemap_mask_st)), cubemap_mask_channel, 0), cubemap_global.x, cubemap_global.y, UV);
+		cube_mask = cubemap_modes.w != 0 ? 1.0 - cube_mask : cube_mask;
+		float cube_alpha = cube_mask * cube.a * cubemap_strengths.x;
+		if (cubemap_modes.y == 0) {
+			base.rgb = mix(base.rgb, cube.rgb, cube_alpha);
+		} else if (cubemap_modes.y == 1) {
+			base.rgb *= mix(vec3(1.0), cube.rgb, cube_alpha);
+		} else if (cubemap_modes.y == 2) {
+			base.rgb += cube.rgb * cube_alpha;
+		}
+		EMISSION += cube.rgb * cubemap_strengths.y * cube_mask * cube.a;
+	}
 #endif
 #if defined(MATCAP0) || defined(MATCAP1)
 	vec3 world_view = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz);

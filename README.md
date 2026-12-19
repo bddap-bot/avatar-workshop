@@ -400,7 +400,10 @@ width and sharpness, scaled by its mask and bias), in its colour,
 texture, base colour share and brightness, added, replacing, multiplying, mixed or screened at its blend alpha,
 with its emission. Its four emissions then each glow by their strength, map (on its UV set, panned, or read by
 facing in centre-out mode) and its alpha, mask channel (inverted, then blended with its global mask), colour or theme
-colour (the theme colour turned by its saved hue, saturation and value at its HDR exposure), base colour share,
+colour (the theme colour turned by its saved hue, saturation and value at its HDR exposure; a locked shader's
+emission and theme colours keep their saved values, unconverted, as Poiyomi's locker bakes an HDR colour without a
+Gamma flag, unless the record renames them for animation or a clip sets them, which leave them live and linear; one
+the locker kept live for animation under its own name reads as baked until a clip sets it, #24), base colour share,
 scrolling over the mesh's position or vertex colour and blinking at their speeds; the share of them each replaces moves
 the lit colour toward their clamped sum by its greatest channel, and then all of them add past it. Past a greatest
 channel of one, Poiyomi's lerp overshoots and clamps the lit colour at zero before they add; here none of the lit
@@ -418,7 +421,11 @@ mesh's space, or the world's when the record picks world space), scaled by the o
 term (its share of the camera distance up to its maximum), culled as the record's outline sets, blended as the base
 and, when blended, depth-written as its outline sets, in the line colour tinted by the colour-adjusted base colour by
 its tint share, its back faces lit by their own normals as the base is lit, or unshaded, without matcaps, rim lights or
-emission. Poiyomi's clear coat adds, past the lit colour, its GGX highlight and its fallback cube texture's reflection
+emission. Poiyomi's CubeMap, after the decals, reads its cube texture (Poiyomi's constant grey where none is bound)
+along the reflected view, the view, the world normal or the mesh's normal at the mip level its smoothness picks, in
+its colour and brightness, and by its mask (one channel on UV0 or UV1, blended with its global mask, then inverted)
+and blend alpha replaces, multiplies or adds to the base colour, and adds to the emission by its emission strength;
+its rotation, mask panning and other mask UV modes, hue shift, colour adjustment and hiding in shadow are not drawn. Poiyomi's clear coat adds, past the lit colour, its GGX highlight and its fallback cube texture's reflection
 at the mip level its roughness picks (raised by geometric specular anti-aliasing), at its fresnel's reflectance, by
 its strength, smoothness, reflection and specular maps, masks and tints, both darkened by its ambient occlusion maps
 (the least of their channels, each weighed by its strength, read from UV0 or UV1, unpanned) and their global mask, lit by each light or unlit by its lit-fallback

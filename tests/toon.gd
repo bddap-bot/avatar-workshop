@@ -167,6 +167,16 @@ func _init() -> void:
 	check(emitting.get_shader_parameter("emission0_mask") == textures[1] and near(emitting.get_shader_parameter("emission_mask_st")[0], Vector4(2, 1, 0, 0)) and near(emitting.get_shader_parameter("emission_mask_channel")[0], Vector4(0, 1, 0, 0)) and emitting.get_shader_parameter("emission_mask_invert") == PackedInt32Array([1, 0, 0, 0]), "the first's mask with its tiling, channel and invert")
 	check(near(emitting.get_shader_parameter("emission_blink")[0], Vector4(0.5, 1, 4, 0)) and near(emitting.get_shader_parameter("emission_blink")[1], Vector4(1, 1, 0, 0)), "a blinking slot's least and greatest strength and speed; a steady one's are one")
 	check(near(emitting.get_shader_parameter("emission_color")[1], Vector3(1, 1, 1)) and emitting.get_shader_parameter("emission1_map") == textures[0] and emitting.get_shader_parameter("emission_map_uv") == PackedInt32Array([0, 1, 0, 0]), "the second takes theme colour 0, its saturation taken away, and its map on the second UV set")
+	var themed := {"_EnableEmission": f(1), "_EmissionColorThemeIndex": f(1), "_GlobalThemeColor0": c(0, 0.5, 1), "_CubeMapColor": c(0.5, 0.5, 0.5)}
+	var unlocked := Toon.material({"shader": "poiyomi", "keywords": ["_CUBEMAP"], "declared": themed}, textures, null, 0, false)
+	var locked := Toon.material({"shader": "poiyomi", "shaderName": "Hidden/Locked/.poiyomi/Poiyomi Toon/0", "keywords": ["_CUBEMAP"], "declared": themed.merged({"_EmissionColor1": c(0.5, 0.5, 0.5), "_EnableEmission1": f(1)})}, textures, null, 0, false)
+	check(near(unlocked.get_shader_parameter("emission_color")[0], Vector3(0, half, 1)) and near(locked.get_shader_parameter("emission_color")[0], Vector3(0, 0.5, 1)) and near(locked.get_shader_parameter("emission_color")[1], Vector3(0.5, 0.5, 0.5)), "a locked shader's HDR colours hold their saved values, as its locker writes them; an unlocked shader's are linear")
+	var locked_record := {"shader": "poiyomi", "shaderName": "Hidden/Locked/.poiyomi/Poiyomi Toon/0", "declared": themed}
+	var renamed := Toon.material(locked_record.merged({RenderState.RENAMED: {"_GlobalThemeColor0": "_GlobalThemeColor0_Part"}}), textures, null, 0, false)
+	var clip_set := Toon.material(RenderState.animated(locked_record, {"_GlobalThemeColor0": {1: 0.25}}), textures, null, 0, false)
+	check(near(renamed.get_shader_parameter("emission_color")[0], Vector3(0, half, 1)) and near(clip_set.get_shader_parameter("emission_color")[0], Vector3(0, Color(0.25, 0.25, 0.25).srgb_to_linear().r, 1)), "one the locker leaves live, renamed for animation or set by a clip, is linear")
+	check(near(locked.get_shader_parameter("cubemap_color"), Vector3(half, half, half)), "and its other colours are linear")
+	check(code(locked).contains("#define CUBEMAP") and not code(locked).contains("CUBEMAP_TEXTURE"), "its CubeMap draws by its keyword, Poiyomi's constant grey where no cube is bound")
 	var lined_glow := Toon.material({"shader": "poiyomi", "declared": {"_EnableEmission": f(1), "_EnableOutlines": f(1)}}, textures, null, 0, false).next_pass as ShaderMaterial
 	check(lined_glow != null and not code(lined_glow).contains("EMISSION0"), "the outline draws no emission")
 

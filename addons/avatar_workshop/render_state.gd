@@ -19,6 +19,8 @@ const RENAMED := "renamed"
 ## Where a record collects the property and keyword names its builder reads, which `AvatarScene.nearest_ports`
 ## reports the rest of as undrawn.
 const READ := "avatar_workshop_read"
+## The key under which `animated` lists the properties clips set on its record.
+const ANIMATED := "avatar_workshop_animated"
 ## The meta a texture holds whether its image is sRGB-encoded colour in (`AvatarModel.image_srgb`).
 const SRGB := &"avatar_srgb"
 ## The global uniform materials built after `record_terms` read: 0 draws their colour, K their Kth term
@@ -467,9 +469,12 @@ static func _numbers(v: Variant, n: int) -> bool:
 ## keeps its value, as a locked shader's does.
 static func animated(record: Dictionary, values: Dictionary) -> Dictionary:
 	var out := record.duplicate(true)
+	var set_by_clips: Array[String] = []
+	out[ANIMATED] = set_by_clips
 	for name: String in values:
 		var st := name.ends_with("_ST")
 		var key := name.trim_suffix("_ST") if st else name
+		set_by_clips.append(key)
 		for at: String in ["declared", "properties"]:
 			var held: Variant = out.get(at)
 			var v: Variant = held.get(key) if held is Dictionary else null

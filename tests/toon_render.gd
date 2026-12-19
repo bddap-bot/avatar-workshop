@@ -1,7 +1,7 @@
 extends SceneTree
 
 ## Draws a quad facing the camera under Poiyomi Flat materials from `toon.gd`, one white light at its cap and no ambient
-## light, and checks the drawn colours against Poiyomi's light colour, colour adjustment, alpha dithering, rim light,
+## light, and checks the drawn colours against Poiyomi's light colour, colour adjustment, alpha dithering, rim light, CubeMap,
 ## Poiyomi 6 and 7's ramp lighting and rim, a locked shader's renamed decal alpha, and outline worked here.
 
 const Toon = preload("res://addons/avatar_workshop/toon.gd")
@@ -300,6 +300,26 @@ func run() -> void:
 	check(close(centre(await draw(occluded.merged({"_LightDataAOStrengthG": f(1)}, true), false, shaded, null, aside, ["POI_CLEARCOAT"], [bright])), plus(base, Color(0, 0, 2), f0 * 0.25)), "with the green channel weighed in, the darker channel sets it")
 	var occluded_shine := await draw({"_ClearCoatSmoothness": f(0.5), "_ClearCoatGSAAEnabled": f(0)}.merged(ao), false, shaded, null, Basis(), ["POI_CLEARCOAT"], [])
 	check(close(centre(occluded_shine), plus(base, Color(1, 1, 1), spec * 0.5)), "and halves the highlight: %s" % centre(occluded_shine))
+
+	# Poiyomi's CubeMap, worked from its applyCubemap: the cube seen in the mirrored view times its brightness, blended into
+	# the base colour by its mask and blend alpha, and added to the emission by its emission strength and mask.
+	var cubed := {"_CubeMap": {"texture": {"cubemap": 0, "tiling": [1, 1], "offset": [0, 0]}}, "_CubeMapIntensity": f(0.5), "_CubeMapEmissionStrength": f(2)}
+	var lit := plus(Color(0, 0, 0.25), Color(0, 0, 0.25), 2.0)
+	check(close(centre(await draw(cubed, false, [], null, Basis(), ["_CUBEMAP"], [blue])), lit), "a surface facing the view replaces its colour by the cube's +Z face and glows by it")
+	check(close(centre(await draw(cubed, false, [], null, Basis(), [], [blue])), base), "the cube draws only by its keyword")
+	check(close(centre(await draw(cubed, false, [], null, Basis(), ["_CUBEMAP"], [sides], Basis(Vector3.UP, PI / 4))), Color(0.75, 0, 0)), "turned toward +X it shows Unity's -X face")
+	var white := cube([Color(0.5, 0.5, 0.5), Color(0.5, 0.5, 0.5), Color(0.5, 0.5, 0.5), Color(0.5, 0.5, 0.5), Color(0.5, 0.5, 0.5), Color(0.5, 0.5, 0.5)])
+	var half_blend := cubed.merged({"_CubeMapIntensity": f(1), "_CubeMapEmissionStrength": f(0), "_CubeMapBlendAmount": f(0.5)}, true)
+	check(close(centre(await draw(half_blend.merged({"_CubemapBlendType": f(1)}, true), false, [], null, Basis(), ["_CUBEMAP"], [white])), base * 0.75), "multiplied, it darkens the base by its blend alpha")
+	check(close(centre(await draw(half_blend.merged({"_CubemapBlendType": f(2)}, true), false, [], null, Basis(), ["_CUBEMAP"], [white])), plus(base, Color(0.5, 0.5, 0.5), 0.5)), "added, it brightens the base by its blend alpha")
+	var faint := [solid(Color(0.25, 0.25, 0.25, 1))]
+	var cube_mask := {"_CubeMapMask": {"texture": {"texture": 0, "tiling": [1, 1], "offset": [0, 0]}}}
+	var gray := Color(0.5, 0.5, 0.5)
+	check(close(centre(await draw(cubed.merged(cube_mask), false, faint, null, Basis(), ["_CUBEMAP"], [white])), plus(base.lerp(gray * 0.5, 0.25), gray * 0.5, 2.0 * 0.25)), "its mask weighs both the blend and the glow")
+	check(close(centre(await draw(cubed.merged(cube_mask).merged({"_CubeMapMaskInvert": f(1)}), false, faint, null, Basis(), ["_CUBEMAP"], [white])), plus(base.lerp(gray * 0.5, 0.75), gray * 0.5, 2.0 * 0.75)), "inverted, the mask weighs them by its complement")
+	# With no cube texture bound Poiyomi draws a constant grey at alpha one half.
+	var constant := Color(0.21763764082, 0.21763764082, 0.21763764082) * 0.5
+	check(close(centre(await draw(cubed, false, [], null, Basis(), ["_CUBEMAP"], [])), plus(base.lerp(constant, 0.5), constant, 2.0 * 0.5)), "with no cube bound it blends Poiyomi's constant grey")
 
 	var ball := SphereMesh.new()
 	ball.radius = 0.25
