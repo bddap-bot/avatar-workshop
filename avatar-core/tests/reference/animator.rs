@@ -239,10 +239,20 @@ impl Report {
     /// Each menu control the recording swept and whether its effect matched the reference: every frame from its
     /// step to the next, on every parameter, state and value, within the tolerance.
     pub fn controls(&self, dir: &Path) -> Vec<(String, bool)> {
+        self.swept(dir, false)
+    }
+
+    /// Each built-in parameter the recording stepped (`builtin/<name>`), matched as [`Report::controls`] matches a
+    /// menu control.
+    pub fn builtins(&self, dir: &Path) -> Vec<(String, bool)> {
+        self.swept(dir, true)
+    }
+
+    fn swept(&self, dir: &Path, builtin: bool) -> Vec<(String, bool)> {
         let steps = steps(dir);
         let mut out = Vec::new();
         for (i, s) in steps.iter().enumerate() {
-            if s.control == "-" || s.control.is_empty() || s.control.starts_with("builtin") {
+            if s.control == "-" || s.control.is_empty() || s.control.starts_with("builtin/") != builtin {
                 continue;
             }
             let end = steps.get(i + 1).map_or(usize::MAX, |n| n.frame);

@@ -29,6 +29,8 @@ fn fixture_follows_the_reference() {
     assert_eq!(rep.values.wrong, 0, "values: {}", rep.values.summary(20));
     let controls = rep.controls(&dir);
     assert!(controls.len() >= 9 && controls.iter().all(|c| c.1), "{controls:?}");
+    let builtins = rep.builtins(&dir);
+    assert!(builtins.len() == 15 && builtins.iter().all(|c| c.1), "{builtins:?}");
     // Only the transform components the animator binds are scored.
     assert!(rep.values.compared > 1_250_000, "{} values compared", rep.values.compared);
     assert!(rep.clocks.compared > 150_000, "{} state times compared", rep.clocks.compared);

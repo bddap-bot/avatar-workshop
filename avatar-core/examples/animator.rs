@@ -2,7 +2,7 @@
 //! states and values differ from the recording's.
 //!
 //! usage: animator RECORDING AVATAR.glb [--frames N] [--limit N] [--names]
-//! Each differing key and menu control prints as a number, and with `--names` as that number and its name.
+//! Each differing key, menu control and built-in input prints as a number, and with `--names` as that number and its name.
 //! With `--names`, AW_TRACE=<part of a key> prints each wrong sample of matching keys and
 //! AW_CLOCK=<playable>:<layer> that layer's states and clocks every frame. AW_DUMP=<part of a key> prints every
 //! compared value or binding sample of matching keys, right or wrong, as `D frame key core reference`.
@@ -35,10 +35,11 @@ fn main() {
         rep.worst_hips,
         if causes.is_empty() { "none".into() } else { causes.join(", ") }
     );
-    let controls = rep.controls(Path::new(&args[1]));
-    let matched = controls.iter().filter(|c| c.1).count();
-    println!("menu controls: {matched} of {} match", controls.len());
-    for (i, (c, _)) in controls.iter().enumerate().filter(|(_, c)| !c.1).take(limit) {
-        println!("  {i}{}", if names { format!(" {c}") } else { String::new() });
+    for (kind, swept) in [("menu controls", rep.controls(Path::new(&args[1]))), ("built-in inputs", rep.builtins(Path::new(&args[1])))] {
+        let matched = swept.iter().filter(|c| c.1).count();
+        println!("{kind}: {matched} of {} match", swept.len());
+        for (i, (c, _)) in swept.iter().enumerate().filter(|(_, c)| !c.1).take(limit) {
+            println!("  {i}{}", if names { format!(" {c}") } else { String::new() });
+        }
     }
 }
