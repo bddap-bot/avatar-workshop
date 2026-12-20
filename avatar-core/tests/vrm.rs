@@ -285,6 +285,53 @@ fn faces_map_to_the_descriptor_and_clips() {
 }
 
 #[test]
+fn custom_names_cannot_supply_or_displace_gaze() {
+    use avatar_core::animator::{motion::Target, Animator};
+
+    let weights = [false, true].map(|has_preset| {
+        let (mut src, bin) = source("godette-0.x");
+        let groups = src["extensions"]["VRM"]["blendShapeMaster"]["blendShapeGroups"].as_array_mut().unwrap();
+        if !has_preset {
+            groups.retain(|g| g["presetName"] != "lookup");
+        }
+        groups.insert(0, serde_json::json!({
+            "name": "lookUp", "presetName": "unknown", "binds": [{"mesh": 0, "index": 5, "weight": 100}]
+        }));
+        let avatar = importer::import(&glb_of(&src, &bin)).unwrap();
+        assert_eq!(avatar.model.clips.iter().filter(|c| c.name == "lookUp").count(), 1);
+        let names = &avatar.gltf["meshes"][0]["extras"]["targetNames"];
+        let mut animator = Animator::new(&avatar);
+        animator.set_eyes(0., 0., 1.);
+        animator.step(1.0 / 60.0);
+        let weight = |i: usize| animator.targets().iter().position(|t| matches!(t, Target::BlendShape(_, name) if names[i] == *name))
+            .map_or(0., |slot| animator.values()[slot]);
+        (weight(5), weight(10))
+    });
+    assert_eq!(weights, [(0., 0.), (0., 100.)]);
+}
+
+#[test]
+fn vrm1_custom_expressions_are_not_eye_presets() {
+    let (mut src, bin) = source("twist-1.0");
+    let vrm = &mut src["extensions"]["VRMC_vrm"];
+    vrm["lookAt"]["type"] = Value::from("expression");
+    let custom = vrm["expressions"]["preset"]["aa"].clone();
+    vrm["expressions"] = serde_json::json!({"custom": {"lookUp": custom, "blink": custom}});
+    let avatar = importer::import(&glb_of(&src, &bin)).unwrap();
+    assert_eq!(avatar.model.clips.len(), 2);
+    assert!(matches!(avatar.model.descriptor.eyes.eyelids, avatar_core::model::Eyelids::None {}));
+
+    let mut preset = custom;
+    preset["morphTargetBinds"][0]["weight"] = Value::from(0.25);
+    src["extensions"]["VRMC_vrm"]["expressions"]["preset"] = serde_json::json!({"lookUp": preset});
+    let avatar = importer::import(&glb_of(&src, &bin)).unwrap();
+    let avatar_core::model::Eyelids::Expressions { up: Some(up), blink: None, .. } = avatar.model.descriptor.eyes.eyelids else {
+        panic!("only the authored gaze should bind");
+    };
+    assert_eq!(avatar.model.clips[up.0 as usize].curves[0].curve.keys[0].value, 25.);
+}
+
+#[test]
 fn eye_inputs_mix_authored_weights_and_release() {
     use avatar_core::animator::{motion::Target, Animator};
 

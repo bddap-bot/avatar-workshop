@@ -148,8 +148,9 @@ pub fn import(bytes: &[u8]) -> Result<Avatar, Error> {
 
     let humanoid = humanoid(&doc)?;
     let materials = materials::materials(&mut doc)?;
-    let clips = expressions(&mut doc, &materials)?;
+    let (mut clips, custom) = expressions(&mut doc, &materials)?;
     let descriptor = descriptor(&mut doc, &humanoid, &clips)?;
+    clips.extend(custom);
     let (physbones, colliders) = springs::springs(&mut doc, &exts)?;
     first_person(&mut doc);
     let constraints: Vec<String> = doc
@@ -500,18 +501,20 @@ fn clip(name: String, curves: Vec<Curve>) -> Clip {
 
 /// Each expression as a clip that holds its full effect: blendshapes on Unity's 0 to 100 scale and material
 /// properties at their target values.
-fn expressions(doc: &mut Doc, materials: &[crate::model::Material]) -> Result<Vec<Clip>, Error> {
-    let mut clips = vec![];
+/// Only presets supply descriptor bindings, even when a custom clip has a preset's name.
+fn expressions(doc: &mut Doc, materials: &[crate::model::Material]) -> Result<(Vec<Clip>, Vec<Clip>), Error> {
+    let mut presets = vec![];
+    let mut custom = vec![];
     match doc.version {
         Version::V1 => {
-            let Some(groups) = doc.vrm.get("expressions") else { return Ok(clips) };
+            let Some(groups) = doc.vrm.get("expressions") else { return Ok((presets, custom)) };
             let mut all = vec![];
             for kind in ["preset", "custom"] {
                 for (name, e) in groups.get(kind).and_then(Value::as_object).into_iter().flatten() {
-                    all.push((name.clone(), e.clone()));
+                    all.push((kind, name.clone(), e.clone()));
                 }
             }
-            for (name, e) in all {
+            for (kind, name, e) in all {
                 let mut curves = vec![];
                 for b in e.get("morphTargetBinds").and_then(Value::as_array).into_iter().flatten() {
                     let node = doc.node(b.get("node"), &format!("expression {name}"))?;
@@ -544,6 +547,7 @@ fn expressions(doc: &mut Doc, materials: &[crate::model::Material]) -> Result<Ve
                         doc.report.add(format!("vrm expression {o}"));
                     }
                 }
+                let clips = if kind == "preset" { &mut presets } else { &mut custom };
                 clips.push(clip(name, curves));
             }
         }
@@ -553,7 +557,10 @@ fn expressions(doc: &mut Doc, materials: &[crate::model::Material]) -> Result<Ve
             for g in groups {
                 let preset = g.get("presetName").and_then(Value::as_str).unwrap_or("unknown");
                 let given = g.get("name").and_then(Value::as_str).unwrap_or_default();
-                let name = preset_v0(preset).map_or_else(|| given.to_owned(), str::to_owned);
+                let (clips, name) = match preset_v0(preset) {
+                    Some(name) => (&mut presets, name.to_owned()),
+                    None => (&mut custom, given.to_owned()),
+                };
                 let mut curves = vec![];
                 for b in g.get("binds").and_then(Value::as_array).into_iter().flatten() {
                     let mesh = b.get("mesh").and_then(Value::as_u64).ok_or_else(|| malformed(format!("blendshape group {name} binds no mesh")))?;
@@ -596,12 +603,16 @@ fn expressions(doc: &mut Doc, materials: &[crate::model::Material]) -> Result<Ve
         }
     }
     let mut seen = std::collections::BTreeSet::new();
-    let before = clips.len();
-    clips.retain(|c| seen.insert(c.name.clone()));
-    for _ in clips.len()..before {
-        doc.report.add("vrm expression whose name another already has, left out");
+    for clips in [&mut presets, &mut custom] {
+        clips.retain(|c| {
+            let unique = seen.insert(c.name.clone());
+            if !unique {
+                doc.report.add("vrm expression whose name another already has, left out");
+            }
+            unique
+        });
     }
-    Ok(clips)
+    Ok((presets, custom))
 }
 
 /// One curve per component of `property` on every renderer drawing `material`. A renderer's property curve
