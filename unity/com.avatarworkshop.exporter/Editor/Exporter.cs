@@ -99,14 +99,14 @@ namespace AvatarWorkshop.Exporter
             }
         }
 
-        public static ExportReport Write(GameObject preprocessed, string path, string censusPath, bool migratedDynamicBones)
+        public static ExportReport Write(GameObject preprocessed, string path, string censusPath, bool converted)
         {
             using (var readable = new ReadableMeshes())
             {
                 if (censusPath != null) Census.Write(preprocessed, censusPath, readable);
                 var export = new Export(preprocessed, readable);
                 export.Run(path);
-                return new ExportReport { Path = path, Name = preprocessed.name, Nodes = export.NodeCount, Unsupported = export.Unsupported, MigratedDynamicBones = migratedDynamicBones };
+                return new ExportReport { Path = path, Name = preprocessed.name, Nodes = export.NodeCount, Unsupported = export.Unsupported, MigratedDynamicBones = converted, Shaders = export.Shaders };
             }
         }
 
@@ -162,9 +162,15 @@ namespace AvatarWorkshop.Exporter
         public bool MigratedDynamicBones;
         public SortedDictionary<string, int> Unsupported;
 
+        public SortedSet<string> Shaders;
+
+        public IEnumerable<string> Warnings() =>
+            Shaders.Select(shader => $"approximate shader: {shader}")
+                .Concat(Unsupported.Select(kv => $"unsupported {kv.Value} × {kv.Key}"));
+
         public IEnumerable<string> Lines(TimeSpan took) =>
             new[] { $"[aw] exported {Name} to {Path}: {Nodes} nodes in {took.TotalSeconds:F1} s" + (MigratedDynamicBones ? ", DynamicBones migrated" : "") }
-                .Concat(Unsupported.Select(kv => $"[aw] unsupported {kv.Value} × {kv.Key}"));
+                .Concat(Warnings().Select(line => "[aw] " + line));
     }
 
     sealed partial class Export
@@ -176,6 +182,7 @@ namespace AvatarWorkshop.Exporter
         readonly List<Transform> nodes = new List<Transform>();
         readonly Dictionary<Transform, int> nodeIndex = new Dictionary<Transform, int>();
         public readonly SortedDictionary<string, int> Unsupported = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        public readonly SortedSet<string> Shaders = new SortedSet<string>(StringComparer.Ordinal);
         public int NodeCount => nodes.Count;
 
         readonly ReadableMeshes readable;
@@ -536,7 +543,7 @@ namespace AvatarWorkshop.Exporter
             {
                 foreach (var c in t.GetComponents<Component>())
                 {
-                    if (c == null) { Drop("missing script"); continue; }
+                    if (c == null) throw new InvalidOperationException($"Missing script on {t.name}. Install the avatar's required packages or remove the missing component.");
                     if (Represented(c) || Exporter.StrippedOnUpload(c)) continue;
                     Drop(c.GetType().Name);
                 }

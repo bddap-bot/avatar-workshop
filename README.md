@@ -249,16 +249,54 @@ Run `godot4 --headless --path . --script tests/core.gd` after `avatar-godot/inst
 package for projects with the VRChat Avatars SDK. It writes an avatar, as the SDK would upload it, to a
 `.glb` with `AW_avatar`. It exports a copy of the avatar: legacy DynamicBones converted by the SDK, then
 the SDK's build preprocess run, which applies build-time tools and strips EditorOnly objects. The scene
-is left unchanged. Add the package to the project's `Packages/manifest.json` as
-`"com.avatarworkshop.exporter": "file:<path to the package>"`. Then export the selected avatar with
-**Tools ▸ Avatar Workshop ▸ Export Avatar**, or in batch mode:
+is left unchanged.
+
+### From an empty project to a wearable file
+
+Have the creator's Unity avatar package and its installation instructions ready. Use the shader
+versions the creator specifies. The following steps start with an empty project.
+
+1. Create a **3D (Built-In Render Pipeline)** project in Unity 2022.3.22f1. Close Unity.
+   In `Packages/manifest.json`, inside `"dependencies"`, include `"com.unity.test-framework": "1.1.33"`
+   if absent. The SDK's editor tests use NUnit even in an empty project.
+2. Get the VRChat Avatars SDK (3.7.0 or newer) from the [official VPM listing](https://vrchat.github.io/packages/index.json). Find each package version and download its `url`.
+   Use the Base and Avatars ZIPs of the same version (tested with 3.10.6).
+   For each ZIP, read the `name` field in its `package.json`. Create a folder of exactly
+   that name inside the project's `Packages` folder. Extract the ZIP there so the folder
+   contains `package.json` directly.
+3. Install the shader packages and other tools the avatar requires before importing the avatar.
+   For example, unpack the VPM package ZIP for [Poiyomi Toon](https://github.com/poiyomi/PoiyomiToonShader/releases)
+   9.2.43 or [lilToon](https://github.com/lilxyzw/lilToon/releases) 2.4.1 the same way.
+   The SDK includes VRChat Mobile shaders.
+4. Download and extract this repository outside the Unity project. Add the following entry inside
+   `"dependencies"`, replacing the example with the absolute path to the folder containing the exporter's
+   `package.json`. Use forward slashes even on Windows and a comma between entries.
+
+   ```json
+   "com.avatarworkshop.exporter": "file:/projects/avatar-workshop/unity/com.avatarworkshop.exporter"
+   ```
+
+5. Open the project, let Unity update APIs if prompted and wait for compilation to finish. Resolve any
+   missing packages in the Console. Import the avatar via **Assets → Import Package → Custom Package**
+   and open the supplied scene, or drag the prefab into a new scene and save it as `Assets/Avatar.unity`.
+6. Select the object with the **VRC Avatar Descriptor** in the Hierarchy. Choose **Tools → Avatar Workshop →
+   Export Avatar** and save as `avatar.glb` outside the project. Check the completion dialog for approximate shaders
+   and unsupported features. The runtime recreates selected shader effects from material properties.
+   The runtime can use a compatible shader or the glTF fallback for unknown shaders. Restore missing scripts or shaders before retrying a failed export.
+7. Copy the finished file into the `avatars` folder under `~/.local/share/godot/app_userdata/Cairnfold`
+   on Linux or `%APPDATA%\Godot\app_userdata\Cairnfold` on Windows. Create the folder if needed.
+   Cairnfold checks this folder at startup and periodically while running. It wears the newest file automatically. Select an older one on the inventory wheel.
+
+For batch export, close the editor after saving the scene. Replace `Unity` below with the path to the editor executable. Supply the project's
+absolute path, a scene path relative to the project and an absolute output filename. Read the `[aw]`
+lines in `export.log`. The command exits on completion.
 
 ```sh
-Unity -batchmode -projectPath <project> -executeMethod AvatarWorkshop.Exporter.Batch.Run \
-  -awOut <avatar.glb> [-awScene <scene path>] [-awAvatar <avatar object name>]
+Unity -batchmode -projectPath "/projects/AvatarProject" -executeMethod AvatarWorkshop.Exporter.Batch.Run \
+  -logFile "/projects/export.log" -awOut "/projects/avatar.glb" -awScene Assets/Avatar.unity
 ```
 
-Without `-awAvatar`, the scene must hold exactly one active avatar.
+For multiple avatars add `-awAvatar "name of the root object"`. Otherwise leave exactly one avatar active.
 Each texture is written at its imported size for the active build target; a PNG or JPEG source is copied
 unchanged only when the import keeps its size. Any other texture that is readable 8-bit RGBA and no normal map is
 stored as its own bytes, as a plug's bake needs them; the rest are drawn into an 8-bit target first.

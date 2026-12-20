@@ -1,3 +1,6 @@
+#if !AW_AVATARS_SDK
+#error Avatar Workshop requires the VRChat Avatars SDK (com.vrchat.avatars 3.7.0 or newer). Install the Base and Avatars packages.
+#endif
 using System;
 using System.Linq;
 using UnityEditor;
@@ -50,9 +53,16 @@ namespace AvatarWorkshop.Exporter
             }
             var path = EditorUtility.SaveFilePanel("Export Avatar", "", avatar.name + ".glb", "glb");
             if (string.IsNullOrEmpty(path)) return;
-            var report = Exporter.Export(avatar, path);
-            var lines = report.Unsupported.Select(kv => $"{kv.Value} × {kv.Key}");
-            EditorUtility.DisplayDialog("Export Avatar", $"Wrote {path}.\n\nNot represented:\n" + (report.Unsupported.Count == 0 ? "nothing" : string.Join("\n", lines)), "OK");
+            try
+            {
+                var report = Exporter.Export(avatar, path);
+                EditorUtility.DisplayDialog("Export Avatar", $"Wrote {path}.\n\n" + string.Join("\n", report.Warnings()), "OK");
+            }
+            catch (Exception failure)
+            {
+                Debug.LogException(failure);
+                EditorUtility.DisplayDialog("Export failed", failure.Message, "OK");
+            }
         }
 
         static GameObject Find(string name)

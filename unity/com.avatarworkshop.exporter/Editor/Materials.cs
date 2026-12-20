@@ -65,7 +65,10 @@ namespace AvatarWorkshop.Exporter
         {
             var shader = m.shader;
             var shaderName = shader != null ? shader.name : "";
+            if (shader == null || shaderName == "Hidden/InternalErrorShader")
+                throw new InvalidOperationException($"Missing shader on material {m.name}. Install its shader package before exporting.");
             var family = Family(shaderName);
+            Shaders.Add($"{shaderName} ({family})");
             if (family == "unknown") Drop("unknown shader " + shaderName);
             var saved = new SerializedObject(m).FindProperty("m_SavedProperties");
             var found = new Dictionary<string, List<(ShaderPropertyType[] types, Obj value, float? number)>>();
@@ -103,7 +106,7 @@ namespace AvatarWorkshop.Exporter
                 if (kv.Value.Count > 1)
                 {
                     Drop("material property saved under several types, kept the one the shader declares");
-                    if (shader != null && shader.FindPropertyIndex(kv.Key) is int declared && declared >= 0)
+                    if (shader.FindPropertyIndex(kv.Key) is int declared && declared >= 0)
                         foreach (var c in kv.Value) if (Array.IndexOf(c.types, shader.GetPropertyType(declared)) >= 0) kept = c;
                 }
                 props[kv.Key] = kept.value;
@@ -117,7 +120,7 @@ namespace AvatarWorkshop.Exporter
             if (ShaderVersion(shader, m) is string version) record.Add("version", version);
             record.Add("properties", properties);
             var resolved = new SortedDictionary<string, object>(StringComparer.Ordinal);
-            for (int i = 0; shader != null && i < shader.GetPropertyCount(); i++)
+            for (int i = 0; i < shader.GetPropertyCount(); i++)
             {
                 var n = shader.GetPropertyName(i);
                 if (resolved.ContainsKey(n)) continue;
