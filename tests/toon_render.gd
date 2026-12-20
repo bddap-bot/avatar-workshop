@@ -1,6 +1,6 @@
 extends SceneTree
 
-## Draws a quad facing the camera under Poiyomi Flat materials from `toon.gd`, one white light at its cap and no ambient
+## Draws a quad facing the camera under lilToon and Poiyomi materials from `toon.gd`, one white light at its cap and no ambient
 ## light, and checks the drawn colours against Poiyomi's light colour, colour adjustment, alpha dithering, rim light, CubeMap,
 ## Poiyomi 6 and 7's ramp lighting and rim, a locked shader's renamed decal alpha, and outline worked here.
 
@@ -37,7 +37,7 @@ func _initialize() -> void:
 ## shader compiled with `keywords`, turned by `turn`. `energy` scales the light, and `ambient` is the scene's linear ambient light.
 ## `extra` adds to the record.
 func draw(declared: Dictionary, blended := false, textures: Array = [], mesh: Mesh = null, light := Basis(), keywords: Array = [], cubemaps: Array = [], turn := Basis(), energy := 1.0, ambient := 0.0, extra := {}) -> Image:
-	var record := {"shader": "poiyomi", "keywords": keywords, "declared": declared.merged({"_LightingMode": f(5), "_Color": {"color": [0.8, 0.4, 0.2, 1.0]}})}.merged(extra)
+	var record := {"shader": "poiyomi", "keywords": keywords, "declared": declared.merged({"_LightingMode": f(5), "_Color": {"color": [0.8, 0.4, 0.2, 1.0]}})}.merged(extra, true)
 	if blended:
 		record.blend = {"srcColor": "srcAlpha", "dstColor": "oneMinusSrcAlpha", "srcAlpha": "one", "dstAlpha": "one", "colorOp": "add", "alphaOp": "add"}
 	var view := SubViewport.new()
@@ -125,6 +125,17 @@ func centre(image: Image) -> Color:
 
 func run() -> void:
 	var base := Color(0.8, 0.4, 0.2).srgb_to_linear()
+	var lil := {"shader": "liltoon"}
+	var add := {"_UseEmission": f(1), "_EmissionBlendMode": f(1), "_EmissionColor": {"color": [0, 0.5, 1, 0.6]}, "_EmissionBlend": f(0.75), "_EmissionMap": {"texture": {"texture": 0, "tiling": [1, 1], "offset": [0, 0.25]}}}
+	var stripes := Image.create(8, 8, false, Image.FORMAT_RGBA8)
+	stripes.fill(Color.BLACK)
+	stripes.fill_rect(Rect2i(0, 1, 8, 2), Color(1, 1, 0.8, 0.5))
+	var map := ImageTexture.create_from_image(stripes)
+	var glow := times(Color(0, 0.5, 1).srgb_to_linear(), Color(1, 1, 0.8).srgb_to_linear())
+	check(close(centre(await draw(add, false, [map], null, Basis(), [], [], Basis(), 0.5, 0.0, lil)), plus(base * 0.5, glow, 0.6 * 0.75 * 0.5)), "lilToon adds the linear tint times its map, weighted by both alphas and blend")
+	add._UseEmission = f(0)
+	check(close(centre(await draw(add, false, [map], null, Basis(), [], [], Basis(), 1.0, 0.0, lil)), base), "a disabled lilToon layer adds nothing")
+
 	check(close(centre(await draw({})), base), "a Flat quad at its cap draws its base colour")
 	check(close(centre(await draw({}, false, [], null, Basis(), [], [], Basis(), 1.0, 0.1)), base), "ambient light under a light at its cap leaves it there")
 	# Poiyomi's own light colour: the light and the ambient probe, (L + 2A) times (A² + (L + A)²) over (L + 2A)², in luminance.

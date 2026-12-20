@@ -367,8 +367,12 @@ values fall back to MToon's defaults. [`vrm-reference/mtoon`](vrm-reference/mtoo
 ## lilToon and Poiyomi
 
 `AvatarScene.instance` draws each `liltoon` and `poiyomi` material record with `toon.gd`, lit as the shader lights
-it from the record's saved properties (`toon.gdshaderinc`) in the record's render state, lilToon with the glTF
-fallback's emission. The base colour and texture, with Unity's tiling and offset, are lit by each light's colour clamped to the
+it from the record's saved properties (`toon.gdshaderinc`) in the record's render state.
+When lilToon's first emission layer is enabled and additive, it adds the linear tint times the map to the lit
+surface, weighted by the blend amount and both alphas. The map uses its own tiling and offset on UV0 and defaults
+to white. Otherwise the material keeps the glTF fallback's emission. The second layer, other UV sets, scrolling, rotation, parallax, blend masks,
+gradients, blinking, fluorescence, main colour mixing and transparent surface alpha in this term are omitted.
+The base colour and texture, with Unity's tiling and offset, are lit by each light's colour clamped to the
 shader's minimum and maximum, as both shaders clamp theirs, so a flat-lit surface lit past the maximum keeps its texture's
 colour, whichever way it faces. lilToon with shadows on darkens toward its shadow colour (with its shadow colour
 texture and main colour share) by its border, blur and strength over the half-Lambert term, then toward its second

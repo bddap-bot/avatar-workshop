@@ -9,7 +9,7 @@ uniform float dither_gradient = 0.1;
 uniform float dither_bias = 0.0;
 uniform vec3 emission = vec3(0.0);
 uniform sampler2D emission_texture : source_color, hint_default_white, FILTER_emission_texture, repeat_enable;
-// Godot's UV scale (xy) and offset (zw) of the emission texture.
+// Unity tiling and offset for lilToon, Godot scale and offset for the glTF fallback.
 uniform vec4 emission_uv = vec4(1.0, 1.0, 0.0, 0.0);
 // The light colour each light gives, clamped to [floor, cap], greyed by monochrome and raised toward white by unlit.
 uniform float light_floor = 0.0;
@@ -645,7 +645,10 @@ void fragment() {
 	ivec2 cell = ivec2(int(FRAGCOORD.x), int(up)) % 8;
 	base.a = clamp(base.a - (BAYER[cell.y * 8 + cell.x] - dither_bias) * (1.0 - base.a) * dither_gradient, 0.0, 1.0);
 #endif
-#ifdef FALLBACK_EMISSION
+#ifdef LIL_EMISSION
+	vec4 emitted = aw_sample(emission_texture, SAMPLING_emission_texture, unity_space(UV, emission_uv));
+	EMISSION = emission * emitted.rgb * emitted.a;
+#elif defined(FALLBACK_EMISSION)
 	EMISSION = emission * aw_sample(emission_texture, SAMPLING_emission_texture, UV * emission_uv.xy + emission_uv.zw).rgb;
 #endif
 #if defined(MATCAP0) || defined(MATCAP1) || defined(RIM0) || defined(RIM1) || defined(DECAL_HUE) || defined(CUBEMAP)

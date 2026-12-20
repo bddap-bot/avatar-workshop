@@ -158,7 +158,12 @@ func _init() -> void:
 	glowing.emission_texture = textures[0]
 	var e := Color(1, 0.5, 0).srgb_to_linear() * 2.0
 	var lit := Toon.material({"shader": "liltoon"}, textures, glowing, 0, false)
-	check(near(lit.get_shader_parameter("emission"), Vector3(e.r, e.g, e.b)) and lit.get_shader_parameter("emission_texture") == textures[0] and code(lit).contains("#define FALLBACK_EMISSION"), "lilToon's emission is the glTF fallback's, linear")
+	check(near(lit.get_shader_parameter("emission"), Vector3(e.r, e.g, e.b)) and lit.get_shader_parameter("emission_texture") == textures[0] and code(lit).contains("#define FALLBACK_EMISSION"), "without a lilToon layer the glTF fallback emits in linear space")
+	var layer := {"_UseEmission": f(1), "_EmissionMap": tex(1, [2.0, 3.0]), "_EmissionColor": c(0, 1, 0)}
+	var own := Toon.material({"shader": "liltoon", "declared": layer}, textures, glowing, 0, false)
+	check(near(own.get_shader_parameter("emission"), Vector3.UP) and own.get_shader_parameter("emission_texture") == textures[1] and near(own.get_shader_parameter("emission_uv"), Vector4(2, 3, 0, 0)), "lilToon's additive layer takes precedence and has its own tiling")
+	layer._EmissionBlendMode = f(3)
+	check(code(Toon.material({"shader": "liltoon", "declared": layer}, textures, glowing, 0, false)).contains("#define FALLBACK_EMISSION"), "a multiplying layer keeps the fallback")
 
 	check(not code(Toon.material({"shader": "poiyomi"}, textures, glowing, 0, false)).contains("FALLBACK_EMISSION"), "Poiyomi's emission is its own, not the glTF fallback's")
 	var emitting := Toon.material({"shader": "poiyomi", "keywords": ["POI_EMISSION_1"], "declared": {"_EnableEmission": f(1), "_EmissionStrength": f(2), "_EmissionColor": c(0.5, 0.5, 0.5), "_EmissionReplace0": f(1), "_EmissionMask": tex(1, [2.0, 1.0]), "_EmissionMaskChannel": f(1), "_EmissionMaskInvert": f(1), "_EmissionBlinkingEnabled": f(1), "_EmissiveBlink_Min": f(0.5), "_EmissionColor1ThemeIndex": f(1), "_GlobalThemeColor0": c(1, 0, 0), "_GlobalThemeSaturation0": f(-1), "_EmissionMap1": tex(0), "_EmissionMap1UV": f(1)}}, textures, null, 0, false)

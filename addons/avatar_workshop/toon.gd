@@ -1,7 +1,7 @@
 extends RefCounted
 
 ## lilToon and Poiyomi materials lit from the shadow and light settings each record saved (README.md, "lilToon and
-## Poiyomi"); lilToon's emission is the glTF fallback's until its own is ported.
+## Poiyomi").
 
 const Sps := preload("res://addons/avatar_workshop/sps.gd")
 const RenderState := preload("res://addons/avatar_workshop/render_state.gd")
@@ -49,7 +49,12 @@ static func material(record: Variant, textures: Array, fallback: Material, prior
 	if plug:
 		defines.append_array(Sps.defines())
 	if str(record.shader) == "liltoon":
-		if fallback is BaseMaterial3D and fallback.emission_enabled:
+		if RenderState.number_or(record, "_UseEmission", 0.0) != 0.0 and RenderState.number_or(record, "_EmissionBlendMode", 1.0) == 1.0:
+			var tint := RenderState.color_or(record, "_EmissionColor", Color.WHITE)
+			u.emission = Vector3(tint.r, tint.g, tint.b) * tint.a * RenderState.number_or(record, "_EmissionBlend", 1.0)
+			RenderState.bind(record, textures, u, "_EmissionMap", "emission_texture", "emission_uv")
+			defines.append("LIL_EMISSION")
+		elif fallback is BaseMaterial3D and fallback.emission_enabled:
 			var e: Color = (fallback.emission as Color).srgb_to_linear() * fallback.emission_energy_multiplier
 			u.emission = Vector3(e.r, e.g, e.b)
 			if fallback.emission_texture != null:
