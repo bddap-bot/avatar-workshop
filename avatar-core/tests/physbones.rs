@@ -4772,3 +4772,63 @@ fn chains_a_collider_pushes_past_their_limit() {
     assert_eq!(held, vec![PUSHED_PAST_LIMIT_BOUND; 24], "the rows' advanced chains with the collider straight across");
     check_bounds(PUSHES.iter().map(|&(name, bound)| (name, bound, "")), errors);
 }
+
+/// AW_GRIPS on the fixture. Compare each pull, pose request, second grip and ordinary release
+/// separately so that waiting at rest cannot mask a wrong follow speed or release.
+#[test]
+fn grip_settings() {
+    let dir = path("fixtures/reference/grips");
+    let replay = replay("fixtures/reference/grips", "fixtures/unity-grips.glb", 0..usize::MAX);
+    let trace = replay.run(60.0);
+    let mut recorded = BTreeMap::new();
+    for r in reference::rows(&dir.join("tips.tsv")) {
+        let f: usize = r[0].parse().unwrap();
+        recorded.insert((r[1].clone(), f), glam::Vec3::new(r[2].parse().unwrap(), r[3].parse().unwrap(), r[4].parse().unwrap()));
+    }
+    for i in 0..7 {
+        let tip = format!("Armature/Grip{i}|Armature/Grip{i}/End{i}");
+        let start = reference::step(&dir, &format!("pull {i}"));
+        let mut worst = 0.0f32;
+        for f in start..start + 135 {
+            let error = trace.tips(f - replay.first)[&tip].distance(recorded[&(tip.clone(), f)]);
+            assert!(error <= 0.01, "{tip} at frame {f} differs by {error} m");
+            worst = worst.max(error);
+        }
+        eprintln!("grip {i}: worst tip difference {worst:.6} m");
+    }
+}
+
+#[test]
+fn a_fresh_hand_contact_ends_a_pose() {
+    use avatar_core::physbones::{HandCollider, PhysBones, Toucher, STEP};
+    let replay = replay("fixtures/reference/grips", "fixtures/unity-grips.glb", 0..1);
+    let chain = replay.avatar.model.physbones.iter().position(|p| p.parameter.as_deref() == Some("Grip4")).unwrap();
+    let mut pb = PhysBones::new(&replay.avatar).unwrap();
+    let node = pb.bones(chain).last().unwrap();
+    let mut frame = replay.frames().next().unwrap();
+    let tip = frame.nodes[node];
+    let mut hand = HandCollider { player: 1, part: 0, at: tip, radius: 0.05, height: 0.1, position: glam::Vec3::ZERO, rotation: glam::Quat::IDENTITY };
+    for _ in 0..5 {
+        pb.advance(STEP, frame.clone());
+    }
+    assert!(pb.grab(chain, node, tip.translation, Toucher::Other));
+    hand.at.translation.x += 0.08;
+    pb.hold(chain, hand.at.translation);
+    frame.hands.push(hand);
+    for _ in 0..5 {
+        pb.advance(STEP, frame.clone());
+    }
+    let held = pb.local(chain)[0];
+    pb.release(chain, true, Toucher::Other);
+    pb.advance(STEP, frame.clone());
+    assert!(pb.parameters(chain).is_posed);
+    assert!(pb.local(chain)[0].rotation.angle_between(held.rotation) < 0.001);
+    frame.hands.push(HandCollider { part: 1, ..hand });
+    pb.advance(STEP, frame.clone());
+    assert!(!pb.parameters(chain).is_posed);
+    frame.hands.clear();
+    for _ in 0..40 {
+        pb.advance(STEP, frame.clone());
+    }
+    assert!(pb.local(chain)[0].rotation.angle_between(held.rotation) > 0.2);
+}

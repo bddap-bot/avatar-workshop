@@ -119,13 +119,14 @@ impl HandCollider {
         let scale = self.at.scale.x.abs();
         let center = self.at.point(self.position);
         let half = (self.at.rotation * self.rotation) * Vec3::Y * ((self.height * 0.5 - self.radius) * scale).max(0.0);
-        Touch { owner, a: center - half, b: center + half, radius: self.radius * scale }
+        Touch { owner, id: (self.player, self.part), a: center - half, b: center + half, radius: self.radius * scale }
     }
 }
 
 /// A hand or finger capsule in the world, by its core segment, and whose hand it is.
 #[derive(Clone, Copy, Debug)]
 struct Touch {
+    id: (u64, usize),
     owner: Toucher,
     a: Vec3,
     b: Vec3,
@@ -257,13 +258,15 @@ struct Chain {
     held: Vec<bool>,
     parameters: Parameters,
     grab: Option<Grab>,
-    posed: Option<Vec<Quat>>,
+    posed: Option<Vec<Transform>>,
+    touching: Vec<(Toucher, u64, usize)>,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Grab {
     bone: usize,
     target: Vec3,
+    next: Vec3,
     offset: Vec3,
     movement: f32,
 }
@@ -539,6 +542,7 @@ fn chain(pb: &model::PhysBone, roots: &[usize], nodes: &Nodes) -> Chain {
         parameters: Parameters::default(),
         grab: None,
         posed: None,
+        touching: vec![],
     }
 }
 
@@ -786,7 +790,8 @@ impl PhysBones {
             return false;
         };
         let offset = if pb.snap_to_hand { Vec3::ZERO } else { chain.bones[bone].position - at };
-        chain.grab = Some(Grab { bone, target: at, offset, movement: pb.grab_movement });
+        chain.posed = None;
+        chain.grab = Some(Grab { target: chain.bones[bone].position, next: at + offset, offset, movement: pb.grab_movement, bone });
         chain.parameters.is_grabbed = true;
         true
     }
@@ -794,7 +799,7 @@ impl PhysBones {
     /// Moves the hand holding `physbone` to `at` (world space).
     pub fn hold(&mut self, physbone: usize, at: Vec3) {
         if let Some(g) = &mut self.chains[physbone].grab {
-            g.target = at;
+            g.next = at + g.offset;
         }
     }
 
@@ -806,7 +811,20 @@ impl PhysBones {
             return;
         }
         chain.parameters.is_grabbed = false;
-        chain.posed = allow.then(|| chain.pose());
+        chain.posed = allow.then(|| chain.world.iter().map(|w| chain.rest[0].rigid().relative(w)).collect());
+        if !allow {
+            // A stretched segment gives up a pull's share of its extension on release,
+            // before its first free step. Work from the end while parents are still held.
+            for i in (1..chain.bones.len()).rev() {
+                let b = &chain.bones[i];
+                if chain.held.get(i) == Some(&true) && b.strain > 0.0 {
+                    let segment = b.position - chain.bones[b.parent.unwrap()].position;
+                    let shift = segment * (b.params.pull * b.strain / (1.0 + b.strain));
+                    chain.bones[i].position -= shift;
+                    chain.bones[i].previous -= shift;
+                }
+            }
+        }
         chain.parameters.is_posed = allow;
     }
 
@@ -951,19 +969,6 @@ impl Chain {
         }
     }
 
-    /// Each bone's rotation relative to its unaimed orientation: what a pose keeps.
-    fn pose(&self) -> Vec<Quat> {
-        (0..self.bones.len())
-            .map(|i| {
-                let base = match self.bones[i].parent {
-                    None => self.rest[0].rotation,
-                    Some(p) => self.world[p].rotation * (self.rest[p].rotation.inverse() * self.rest[i].rotation),
-                };
-                (base.inverse() * self.world[i].rotation).normalize()
-            })
-            .collect()
-    }
-
     fn reset(&mut self, frame: &Frame) {
         self.animate(frame);
         for (b, r) in self.bones.iter_mut().zip(&self.rest) {
@@ -985,17 +990,13 @@ impl Chain {
     }
 
     /// Bone `i`'s orientation before it is aimed: its parent's drawn orientation and its own animated
-    /// local rotation, or its held pose.
+    /// local rotation.
     fn base(&self, frame: &Frame, i: usize) -> Transform {
         let local = self.local(frame, i);
-        let mut t = match self.bones[i].parent {
+        match self.bones[i].parent {
             None => self.rest[0],
             Some(p) => Transform { translation: self.bones[i].shown, ..self.world[p].mul(&local) },
-        };
-        if let Some(pose) = &self.posed {
-            t.rotation = (t.rotation * pose[i]).normalize();
         }
-        t
     }
 
     fn step(&mut self, frame: &Frame, colliders: &[ColliderAt], parent: &[Option<usize>], hands: &[Touch]) {
@@ -1034,6 +1035,25 @@ impl Chain {
             .collect();
         let touches: Vec<Touch> = hands.iter().copied().filter(|h| allowed(&self.collision, h.owner)).collect();
         let scale = self.parent_world(frame).scale.x.abs();
+        if let Some(pose) = &self.posed {
+            let root = self.rest[0].rigid();
+            for ((w, b), local) in self.world.iter_mut().zip(&mut self.bones).zip(pose) {
+                *w = root.mul(local);
+                b.shown = w.translation;
+                b.position = w.translation;
+                b.previous = w.translation;
+            }
+            self.turned = Some(avatar.rotation.inverse() * self.rest[0].rotation);
+            let unroot = avatar.inverse_rigid();
+            for (pin, w) in self.pinned.iter_mut().zip(&self.world) {
+                *pin = unroot.point(w.translation);
+            }
+            if !self.new_contact(&touches, scale) {
+                return;
+            }
+            self.posed = None;
+            self.parameters.is_posed = false;
+        }
         let settled: Vec<Vec3> = self.bones.iter().map(|b| b.position).collect();
         let actual = avatar.rotation.inverse() * self.rest[0].rotation;
         let turned = slerp(self.turned.unwrap_or(actual), actual, self.follow_share());
@@ -1043,8 +1063,11 @@ impl Chain {
         self.world[0] = self.base(frame, 0);
         self.held.clear();
         self.held.resize(self.bones.len(), false);
-        if let Some(g) = self.grab {
-            self.reach(g);
+        if let Some(g) = &mut self.grab {
+            // The SDK draws the hand target one simulation step after it is supplied.
+            let step = *g;
+            g.target = g.next;
+            self.reach(step);
         }
         for p in 0..self.bones.len() {
             for k in 0..self.bones[p].children.len() {
@@ -1063,8 +1086,31 @@ impl Chain {
                 self.world[i] = self.base(frame, i);
             }
         }
+        if self.grab.is_some() {
+            self.new_contact(&touches, scale);
+        }
         self.measure();
         self.drawn_behind |= at_rest && met_inside;
+    }
+
+    /// A collider still overlapping at release cannot undo its own pose. Another finger can.
+    fn new_contact(&mut self, touches: &[Touch], scale: f32) -> bool {
+        let mut current = vec![];
+        for h in touches {
+            if self.bones.iter().any(|b| {
+                let Some(p) = b.parent else { return false };
+                let parent = &self.bones[p];
+                let (point, hand) = closest_on_segments(parent.position, b.position, h.a, h.b);
+                let length = b.position.distance(parent.position);
+                let t = if length > 0.0 { point.distance(parent.position) / length } else { 1.0 };
+                point.distance(hand) < h.radius + scale * crate::lerp(parent.params.radius, b.params.radius, t)
+            }) {
+                current.push((h.owner, h.id.0, h.id.1));
+            }
+        }
+        let fresh = current.iter().any(|id| !self.touching.contains(id));
+        self.touching = current;
+        fresh
     }
 
     /// Where the simulation puts `bone`, which the chain pins to its animated place `at`, from where it put it last step.
@@ -1087,20 +1133,26 @@ impl Chain {
         }
     }
 
-    /// Moves the held bone toward the hand and its ancestors after it, keeping their lengths (FABRIK).
+    /// Moves the held bone toward the hand and its ancestors after it, within their stretch limits (FABRIK).
     fn reach(&mut self, g: Grab) {
         let mut path = vec![g.bone];
         while let Some(p) = self.bones[*path.last().unwrap()].parent {
             path.push(p);
         }
         path.reverse();
-        let lengths: Vec<f32> = path.windows(2).map(|w| (self.rest[w[1]].translation - self.rest[w[0]].translation).length()).collect();
-        let held = self.bones[g.bone].position;
-        let goal = held + (g.target + g.offset - held) * g.movement.clamp(0.0, 1.0);
+        let mut lengths: Vec<f32> = path.windows(2).map(|w| self.rest[w[1]].translation.distance(self.rest[w[0]].translation)).collect();
         let mut at: Vec<Vec3> = path.iter().map(|&b| self.bones[b].position).collect();
         let root = at[0];
+        let reach = lengths.iter().sum::<f32>();
+        let extra = (g.target.distance(root) - reach).max(0.0);
+        let available: f32 = lengths.iter().zip(&path[1..]).map(|(l, &i)| l * self.bones[i].params.max_stretch).sum();
+        if available > 0.0 {
+            for (l, &i) in lengths.iter_mut().zip(&path[1..]) {
+                *l *= 1.0 + self.bones[i].params.max_stretch * (extra / available).min(1.0);
+            }
+        }
         for _ in 0..4 {
-            *at.last_mut().unwrap() = goal;
+            *at.last_mut().unwrap() = g.target;
             for k in (0..at.len() - 1).rev() {
                 at[k] = at[k + 1] + (at[k] - at[k + 1]).normalize_or(Vec3::Y) * lengths[k];
             }
@@ -1110,11 +1162,20 @@ impl Chain {
             }
         }
         let lag = self.world[0].translation - root;
-        for (&b, x) in path.iter().zip(at).skip(1) {
+        // Even at zero grab movement the bone's own pull follows the solved target.
+        for (k, &b) in path.iter().enumerate().skip(1) {
+            let p = path[k - 1];
+            let q = self.bones[b].params;
+            let share = crate::lerp(q.pull, 1.0, g.movement.clamp(0.0, 1.0));
+            let origin = self.bones[p].position;
+            let offset = self.bones[b].position.lerp(at[k], share) - origin;
+            let rest = self.rest[b].translation.distance(self.rest[p].translation);
+            let length = offset.length().clamp(rest, rest * (1.0 + q.max_stretch));
+            let x = origin + offset.normalize_or(Vec3::Y) * length;
             self.bones[b].position = x;
             self.bones[b].previous = x;
             self.bones[b].shown = x + lag;
-            self.bones[b].strain = 0.0;
+            self.bones[b].strain = if rest > 0.0 { length / rest - 1.0 } else { 0.0 };
             self.bones[b].resting = false;
             self.held[b] = true;
         }
@@ -1244,6 +1305,7 @@ impl Chain {
             (None, PhysBoneVersion::V1_1, IntegrationType::Simplified) => q.stretch_motion,
             (None, PhysBoneVersion::V1_1, IntegrationType::Advanced) => q.stretch_motion * (1.0 - q.stiffness * STRETCH_STIFFNESS_SHARE),
         };
+        // With stretch motion off, a released extension can shrink under pull but cannot grow.
         let clamped = if share > 0.0 { offset.length().clamp(rest_length * low, rest_length * high) } else { rest_length };
         // A later bone's stretch motion takes its share of the whole move before the stretch limits hold it, a first
         // bone's after them: shared after them, the short bones under a long bone pinned to a jumping parent stretch a
@@ -1253,6 +1315,8 @@ impl Chain {
             let want = reach / rest_length - 1.0;
             let from = if want * bone.strain > 0.0 { bone.strain } else { 0.0 };
             rest_length * (1.0 + if want.abs() > from.abs() { from + (want - from) * share } else { want }).clamp(low, high)
+        } else if bone.strain > 0.0 && q.max_stretch > 0.0 {
+            offset.length().clamp(rest_length, rest_length * (1.0 + bone.strain))
         } else {
             rest_length
         };

@@ -1354,6 +1354,17 @@ namespace AvatarWorkshop.Reference
 
             var rest = S("rest", probe ? 900 : handsProbe ? 300 : 90, render: true);
             foreach (var (n, v) in Builtins) rest.Set[n] = v;
+            if (fixture && Harness.Env("AW_GRIPS") != null)
+            {
+                for (int i = 0; i < 7; i++)
+                {
+                    HandGrab(S("pull " + i, 45), "End" + i, new Vector3(0.16f, -0.16f, 0), true);
+                    S("after " + i, 40);
+                    HandGrab(S("touch " + i, 15), "End" + i, Vector3.left * 0.1f, false);
+                    S("free " + i, 35);
+                }
+                return;
+            }
             var script = Harness.Env("AW_STEPS");
             if (script != null)
             {
@@ -1522,6 +1533,39 @@ namespace AvatarWorkshop.Reference
             var i = (int)typeof(LyumaAv3Runtime).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance).GetValue(runtime);
             if (i < 0) throw new Exception($"the emulator has no {type} playable");
             return i;
+        }
+
+        // The editor ray hits a point on the bone. Use the SDK's hand overload to exercise snap
+        // from beside it, and identify the releasing player so the SDK checks permission.
+        void HandGrab(Step st, string bone, Vector3 move, bool pose)
+        {
+            Vector3 hand = default;
+            int wearer = 0;
+            st.Each = (r, k) =>
+            {
+                var f = r.frame.ToString(r.inv);
+                if (k == 0)
+                {
+                    var tip = r.root.GetComponentsInChildren<Transform>(true).First(x => x.name == bone);
+                    var pb = tip.parent.GetComponent<VRCPhysBoneBase>();
+                    wearer = pb.playerId;
+                    hand = tip.position + r.root.rotation * Vector3.right * 0.04f;
+                    r.grab = PhysBoneManager.Inst.AttemptGrab(wearer, hand, 0.06f, hand);
+                    if (r.grab == null) throw new Exception("missed " + bone);
+                    r.held = r.grab.LocalOffset + hand;
+                }
+                if (k == st.Frames - 1)
+                {
+                    PhysBoneManager.Inst.ReleaseGrab(r.grab, pose, wearer);
+                    r.grab = null;
+                    r.grabsOut.Write($"{f}\t{(pose ? "pose" : "release")}\t{bone}\t-\t-\t-\n");
+                    return;
+                }
+                var offset = k < 2 ? Vector3.zero : r.root.rotation * move;
+                r.grab.GlobalPosition = r.held + offset;
+                var p = r.Local(hand + offset);
+                r.grabsOut.Write($"{f}\t{(k == 0 ? "grab" : "hold")}\t{bone}\t{r.F(p.x)}\t{r.F(p.y)}\t{r.F(p.z)}\n");
+            };
         }
 
         // Grabs the bone nearest a ray at `bone` as the editor's grab helper does, moves the held point by

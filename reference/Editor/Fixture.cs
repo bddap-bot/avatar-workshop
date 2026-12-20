@@ -212,6 +212,30 @@ namespace AvatarWorkshop.Reference
             Orbs(root.transform, t, mats["Orb"]);
             MobileShaders(root.transform);
             PhysBones(t);
+            if (Harness.Env("AW_GRIPS") != null)
+            {
+                for (int i = 0; i < 7; i++)
+                {
+                    var anchor = new GameObject("Grip" + i).transform;
+                    anchor.SetParent(t["Armature"], false);
+                    anchor.localPosition = new Vector3(1 + i * 0.4f, 1, 0);
+                    var tip = new GameObject("End" + i).transform;
+                    tip.SetParent(anchor, false);
+                    tip.localPosition = Vector3.down * 0.2f;
+                    var pb = anchor.gameObject.AddComponent<VRCPhysBone>();
+                    pb.version = VRCPhysBoneBase.Version.Version_1_1;
+                    pb.radius = 0.03f;
+                    pb.pull = 0.3f;
+                    pb.spring = pb.gravity = pb.stiffness = 0;
+                    pb.allowGrabbing = VRCPhysBoneBase.AdvancedBool.True;
+                    pb.allowPosing = i == 3 ? VRCPhysBoneBase.AdvancedBool.False : VRCPhysBoneBase.AdvancedBool.Other;
+                    pb.poseFilter = new VRCPhysBoneBase.PermissionFilter { allowSelf = i != 4, allowOthers = i == 4 };
+                    pb.grabMovement = i == 1 ? 0.1f : i == 5 ? 0 : i == 6 ? 0.5f : 1;
+                    pb.snapToHand = i == 2;
+                    pb.maxStretch = i == 3 ? 0.5f : 0;
+                    pb.parameter = anchor.name;
+                }
+            }
             Contacts(t);
             Colliders(d, t);
 
