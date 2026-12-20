@@ -322,7 +322,7 @@ and MToon properties are read as VRM 0.x holds them; nothing outside the importe
 - MToon becomes an `mtoon` material record holding every MToon property: VRM 1.0's as the `VRM10/MToon10`
   properties UniVRM gives it, VRM 0.x's as the `VRM/MToon` properties the file stores. Other materials become `standard`
   records, or `unknown` ones for unlit shaders.
-- Each expression becomes a clip that holds it at full weight. The vowels become visemes when each
+- Each expression becomes a clip at full weight unless a preset takes its name, in which case the importer reports and skips the custom expression. The vowels become visemes when each
   is one full blendshape on the same mesh. Blink and expression gaze drive each bound shape at its authored
   weight. In `set_eyes`, the first argument runs from open (0) to shut (1) and the X and Y inputs from -1 to 1 on each
   axis (+X avatar left, +Y up). Bone gaze supplies eye rotations. The head offset sets the view position.
