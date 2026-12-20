@@ -464,6 +464,14 @@ pub struct EyeRotations {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Eyelids {
+    /// Blend shape weights at time zero of each pose clip.
+    Expressions {
+        blink: Option<ClipIndex>,
+        up: Option<ClipIndex>,
+        down: Option<ClipIndex>,
+        left: Option<ClipIndex>,
+        right: Option<ClipIndex>,
+    },
     None {},
     #[serde(rename_all = "camelCase")]
     Bones {

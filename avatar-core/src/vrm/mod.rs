@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 
 use crate::glb::{self, Avatar};
 use crate::model::{
-    AnimationCurve, AwAvatar, Binding, Clip, Contacts, Curve, Descriptor, DescriptorCollider, DescriptorColliderState,
+    AnimationCurve, AwAvatar, Binding, Clip, ClipIndex, Contacts, Curve, Descriptor, DescriptorCollider, DescriptorColliderState,
     DescriptorColliders, EyeLook, EyeMovement, EyeRotations, Eyelids, Eyes, HumanBodyBone, HumanBone, Humanoid,
     Keyframe, LipSync, MaterialIndex, Menu, MuscleLimit, Node, NodeIndex, Renderer, SkeletonBone, Source, SourceFormat,
     Unsupported, Visemes, WeightedMode,
@@ -679,14 +679,29 @@ fn descriptor(doc: &mut Doc, humanoid: &Humanoid, clips: &[Clip]) -> Result<Desc
     } else {
         LipSync::Default {}
     };
-    let eyelids = match single_shape(clips, "blink") {
-        Some((mesh, blink)) => Eyelids::BlendShapes { mesh, blink: Some(blink), looking_up: None, looking_down: None },
-        None => {
-            if clips.iter().any(|c| c.name == "blink" && !c.curves.is_empty()) {
-                doc.report.add("vrm blink that is not one full blendshape");
-            }
-            Eyelids::None {}
+    let by_expression = match doc.version {
+        Version::V1 => doc.vrm.pointer("/lookAt/type").and_then(Value::as_str) == Some("expression"),
+        Version::V0 => doc.vrm.pointer("/firstPerson/lookAtTypeName").and_then(Value::as_str) == Some("BlendShape"),
+    };
+    let mut pose = |name: &str| {
+        let (i, clip) = clips.iter().enumerate().find(|(_, c)| c.name == name)?;
+        if clip.curves.iter().any(|c| !matches!(c.binding, Binding::BlendShape { .. })) {
+            doc.report.add("vrm eye expression material binding");
         }
+        clip.curves.iter().any(|c| matches!(c.binding, Binding::BlendShape { .. })).then_some(ClipIndex(i as u32))
+    };
+    let blink = pose("blink");
+    let [up, down, left, right] = if by_expression {
+        ["lookUp", "lookDown", "lookLeft", "lookRight"].map(pose)
+    } else {
+        [None; 4]
+    };
+    let eyelids = match (blink, [up, down, left, right], single_shape(clips, "blink")) {
+        (None, [None, None, None, None], _) => Eyelids::None {},
+        (_, [None, None, None, None], Some((mesh, blink))) => {
+            Eyelids::BlendShapes { mesh, blink: Some(blink), looking_up: None, looking_down: None }
+        }
+        _ => Eyelids::Expressions { blink, up, down, left, right },
     };
     let look = look(doc, humanoid);
     let collider = DescriptorCollider { state: DescriptorColliderState::Disabled, bone: None, radius: 0.0, height: 0.0, position: [0.0; 3], rotation: [0.0, 0.0, 0.0, 1.0] };
@@ -732,13 +747,6 @@ fn look(doc: &mut Doc, humanoid: &Humanoid) -> Option<EyeLook> {
         }
     };
     if !bone {
-        let has = match doc.version {
-            Version::V1 => doc.vrm.get("lookAt").is_some(),
-            Version::V0 => doc.vrm.pointer("/firstPerson/lookAtTypeName").is_some(),
-        };
-        if has {
-            doc.report.add("vrm look-at by expression");
-        }
         return None;
     }
     let left = humanoid.bones.get(&HumanBodyBone::LeftEye).map(|b| b.node);

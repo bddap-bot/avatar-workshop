@@ -591,7 +591,7 @@ impl Run {
             if let Some(h) = f.checked_sub(1).and_then(|g| heads.get(&g)) {
                 ev.set_head(*h);
             }
-            ev.set_eyes(emulator_blink(f) as u8 as f32, 0.0);
+            ev.set_eyes(emulator_blink(f) as u8 as f32, 0.0, 0.0);
             let mut dt = 0.0;
             if let Some(&t) = times.get(&f) {
                 assert!(t >= clock, "the graph's time went back at frame {f}");

@@ -322,11 +322,12 @@ and MToon properties are read as VRM 0.x holds them; nothing outside the importe
 - MToon becomes an `mtoon` material record holding every MToon property: VRM 1.0's as the `VRM10/MToon10`
   properties UniVRM gives it, VRM 0.x's as the `VRM/MToon` properties the file stores. Other materials become `standard`
   records, or `unknown` ones for unlit shaders.
-- Each expression becomes a clip that holds it at full weight. The vowels become the descriptor's visemes and
-  blink its eyelids when each is one blendshape at full weight on one mesh; a bone look-at becomes the eye
-  rotations; the look-at offset from the head becomes the view position.
+- Each expression becomes a clip that holds it at full weight. The vowels become visemes when each
+  is one full blendshape on the same mesh. Blink and expression gaze drive each bound shape at its authored
+  weight. In `set_eyes`, the first argument runs from open (0) to shut (1) and the X and Y inputs from -1 to 1 on each
+  axis (+X avatar left, +Y up). Bone gaze supplies eye rotations. The head offset sets the view position.
 - What the model cannot hold is in `unsupported`: node constraints, expression overrides and binary
-  expressions, look-at by expression, gravity not vertical, a texture transform's
+  expressions, gravity not vertical, a texture transform's
   rotation, among others; each entry names its kind and a count.
 
 `cargo test --test vrm` imports the files in [`avatar-core/fixtures/vrm/`](avatar-core/fixtures/vrm) (their

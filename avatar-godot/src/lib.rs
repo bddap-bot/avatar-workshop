@@ -671,8 +671,8 @@ impl AvatarEvaluator {
     }
 
     #[func]
-    fn set_eyes(&mut self, blink: f32, look_y: f32) {
-        self.evaluator.set_eyes(blink, look_y)
+    fn set_eyes(&mut self, blink: f32, look_x: f32, look_y: f32) {
+        self.evaluator.set_eyes(blink, look_x, look_y)
     }
 
     /// The head's animated pose in the avatar's root space.

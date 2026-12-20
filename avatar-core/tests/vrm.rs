@@ -284,6 +284,33 @@ fn faces_map_to_the_descriptor_and_clips() {
     }
 }
 
+#[test]
+fn eye_inputs_mix_authored_weights_and_release() {
+    use avatar_core::animator::{motion::Target, Animator};
+
+    let (mut src, bin) = source("godette-0.x");
+    let groups = src["extensions"]["VRM"]["blendShapeMaster"]["blendShapeGroups"].as_array_mut().unwrap();
+    let blink = groups.iter_mut().find(|g| g["presetName"] == "blink").unwrap();
+    blink["binds"][0]["weight"] = Value::from(60);
+    let left = groups.iter_mut().find(|g| g["presetName"] == "lookleft").unwrap();
+    left["binds"].as_array_mut().unwrap().push(serde_json::json!({"mesh": 0, "index": 3, "weight": 40}));
+    let avatar = importer::import(&glb_of(&src, &bin)).unwrap();
+    let names = &avatar.gltf["meshes"][0]["extras"]["targetNames"];
+    let mut animator = Animator::new(&avatar);
+    for (blink, x, y, expected) in [
+        (0.5, 0.25, -0.75, [40., 50., 0., 75., 25., 0.]),
+        (0., -1., 1., [0., 0., 100., 0., 0., 100.]),
+        (0., 0., 0., [0.; 6]),
+    ] {
+        animator.set_eyes(blink, x, y);
+        animator.step(1.0 / 60.0);
+        for (i, value) in [3usize, 4, 10, 11, 12, 13].into_iter().zip(expected) {
+            let slot = animator.targets().iter().position(|t| matches!(t, Target::BlendShape(_, name) if names[i] == *name)).unwrap();
+            assert_eq!(animator.values()[slot], value, "shape {i}");
+        }
+    }
+}
+
 /// The model faces +Z, so an avatar's left is +X, for VRM 0.x and 1.0 alike.
 #[test]
 fn every_fixture_faces_forward() {
@@ -346,7 +373,7 @@ fn unsupported_vrm_features_are_reported() {
     }
     assert!(count(&twist, "vrm node constraint: aim") > 0);
     let godette = import("godette-0.x");
-    assert_eq!(count(&godette, "vrm look-at by expression"), 1);
+    assert_eq!(count(&godette, "vrm look-at by expression"), 0);
 }
 
 fn glb_of(gltf: &serde_json::Map<String, Value>, bin: &[u8]) -> Vec<u8> {

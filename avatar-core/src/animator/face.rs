@@ -6,7 +6,7 @@ use glam::Quat;
 use crate::model::{Descriptor, EyeRotations, Eyelids, LipSync, NodeIndex, Quat as ModelQuat};
 
 use super::motion::{Target, Targets};
-use crate::model::Axis;
+use crate::model::{Axis, Binding, Clip};
 
 enum Lips {
     None,
@@ -26,7 +26,7 @@ struct Lid {
 
 enum Lids {
     None,
-    Shapes { blink: Option<u32>, up: Option<u32>, down: Option<u32> },
+    Shapes([Vec<(u32, f32)>; 5]),
     Bones(Vec<Lid>),
 }
 
@@ -50,7 +50,7 @@ fn write(out: &mut [f32], ids: [u32; 4], q: Quat) {
 }
 
 impl Face {
-    pub fn new(d: &Descriptor, targets: &mut Targets) -> Face {
+    pub fn new(d: &Descriptor, clips: &[Clip], targets: &mut Targets) -> Face {
         let mut shape = |mesh: NodeIndex, name: &str| targets.id(Target::BlendShape(mesh.0, name.to_string()));
         let lips = match &d.lip_sync {
             LipSync::VisemeBlendShape { mesh, visemes: v } => Lips::Visemes(
@@ -68,8 +68,18 @@ impl Face {
         let lids = match &d.eyes.eyelids {
             Eyelids::None {} => Lids::None,
             Eyelids::BlendShapes { mesh, blink, looking_up, looking_down } => {
-                let mut named = |n: &Option<String>| n.as_ref().filter(|n| !n.is_empty()).map(|n| targets.id(Target::BlendShape(mesh.0, n.clone())));
-                Lids::Shapes { blink: named(blink), up: named(looking_up), down: named(looking_down) }
+                let mut named = |n: &Option<String>| n.iter().filter(|n| !n.is_empty())
+                    .map(|n| (targets.id(Target::BlendShape(mesh.0, n.clone())), 100.0)).collect();
+                Lids::Shapes([named(blink), named(looking_up), named(looking_down), vec![], vec![]])
+            }
+            Eyelids::Expressions { blink, up, down, left, right } => {
+                Lids::Shapes([blink, up, down, left, right].map(|index| {
+                    index.and_then(|i| clips.get(i.0 as usize)).into_iter().flat_map(|c| &c.curves)
+                        .filter_map(|c| {
+                            let Binding::BlendShape { node, name } = &c.binding else { return None };
+                            Some((targets.id(Target::BlendShape(node.0, name.clone())), c.curve.evaluate(0.0)))
+                        }).collect()
+                }))
             }
             Eyelids::Bones { left_upper, right_upper, left_lower, right_lower, default, closed, looking_up, looking_down } => {
                 let side = |r: &EyeRotations, left: bool| quat(if left { r.left } else { r.right });
@@ -101,7 +111,7 @@ impl Face {
             Lips::None | Lips::JawBone { .. } => vec![],
         };
         let lids = match &self.lids {
-            Lids::Shapes { blink, up, down } => [blink, up, down].into_iter().flatten().copied().collect(),
+            Lids::Shapes(poses) => poses.iter().flatten().map(|&(id, _)| id).collect(),
             Lids::None | Lids::Bones(_) => vec![],
         };
         (mouth, lids)
@@ -124,14 +134,17 @@ impl Face {
         }
     }
 
-    /// Sets the eyelids for a blink from 0 (open) to 1 (shut) and a vertical look from -1 (down) to 1 (up).
-    pub fn look(&self, blink: f32, look_y: f32, out: &mut [f32]) {
+    pub fn look(&self, blink: f32, look_x: f32, look_y: f32, out: &mut [f32]) {
         match &self.lids {
             Lids::None => {}
-            Lids::Shapes { blink: b, up, down } => {
-                for (t, v) in [(b, 100.0 * blink), (up, 100.0 * look_y.clamp(0.0, 1.0)), (down, -100.0 * look_y.clamp(-1.0, 0.0))] {
-                    if let Some(t) = t {
-                        out[*t as usize] = v;
+            Lids::Shapes(poses) => {
+                // Several poses may contribute to the same shape.
+                for &(id, _) in poses.iter().flatten() {
+                    out[id as usize] = 0.0;
+                }
+                for (pose, weight) in poses.iter().zip([blink, look_y, -look_y, look_x, -look_x]) {
+                    for &(id, value) in pose {
+                        out[id as usize] += value * weight.clamp(0.0, 1.0);
                     }
                 }
             }

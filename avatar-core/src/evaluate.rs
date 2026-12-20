@@ -251,8 +251,8 @@ impl Evaluator {
     }
 
     /// [`Animator::set_eyes`].
-    pub fn set_eyes(&mut self, blink: f32, look_y: f32) {
-        self.animator.set_eyes(blink, look_y)
+    pub fn set_eyes(&mut self, blink: f32, look_x: f32, look_y: f32) {
+        self.animator.set_eyes(blink, look_x, look_y)
     }
 
     /// Before the first evaluation, has it take `frames` more PhysBones steps at the file's pose after the load step, for an

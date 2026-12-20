@@ -385,6 +385,7 @@ pub struct Animator {
     /// Lip sync's and the eyelids' shapes no controller binds, which keep their last value once handed to animation.
     unbound_face: (Vec<u32>, Vec<u32>),
     blink: f32,
+    look_x: f32,
     look_y: f32,
     /// The [`signature`](Self::signature) of a blend that left everything it reads as it found it, with what it gave:
     /// a frame that finds the same takes it again.
@@ -599,7 +600,7 @@ impl Animator {
         let m = &avatar.model;
         let humanoid = !m.humanoid.bones.is_empty();
         let (mut targets, clips) = compile_clips(avatar);
-        let face = face::Face::new(&m.descriptor, &mut targets);
+        let face = face::Face::new(&m.descriptor, &m.clips, &mut targets);
         let anim_params = |c: u32| -> Vec<String> {
             clips[c as usize]
                 .writes
@@ -857,6 +858,7 @@ impl Animator {
             face,
             unbound_face,
             blink: 0.0,
+            look_x: 0.0,
             look_y: 0.0,
             settled: Settled::Cold(0),
             reused: false,
@@ -949,9 +951,10 @@ impl Animator {
         self.head = Some(head);
     }
 
-    /// The eyelids' input: a blink from 0 (open) to 1 (shut) and the eyes' vertical look from -1 to 1.
-    pub fn set_eyes(&mut self, blink: f32, look_y: f32) {
+    /// Blink from 0 (open) to 1 (shut), gaze from -1 to 1 on each axis (+X avatar left, +Y up).
+    pub fn set_eyes(&mut self, blink: f32, look_x: f32, look_y: f32) {
         self.blink = blink;
+        self.look_x = look_x;
         self.look_y = look_y;
     }
 
@@ -1209,7 +1212,7 @@ impl Animator {
             self.unbound_face.0.iter().for_each(|&t| out[t as usize] = prev[t as usize]);
         }
         if self.tracking[EYES] != TrackingType::Animation {
-            self.face.look(self.blink, self.look_y, &mut out);
+            self.face.look(self.blink, self.look_x, self.look_y, &mut out);
         } else {
             self.unbound_face.1.iter().for_each(|&t| out[t as usize] = prev[t as usize]);
         }
