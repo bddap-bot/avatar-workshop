@@ -285,7 +285,7 @@ versions the creator specifies. The following steps start with an empty project.
    The runtime can use a compatible shader or the glTF fallback for unknown shaders. Restore missing scripts or shaders before retrying a failed export.
 7. Copy the finished file into the `avatars` folder under `~/.local/share/godot/app_userdata/Cairnfold`
    on Linux or `%APPDATA%\Godot\app_userdata\Cairnfold` on Windows. Create the folder if needed.
-   Cairnfold checks this folder at startup and periodically while running. It wears the newest file automatically. Select an older one on the inventory wheel.
+   Cairnfold checks this folder at startup and periodically while running. At startup it picks the most recently modified file. Later scans pick the most recently modified file among new files and those whose size or modification time changed. You can select an older file on the inventory wheel. A manual selection during a scan takes priority over that scan. A later scan can still pick a new or changed file.
 
 For batch export, close the editor after saving the scene. Replace `Unity` below with the path to the editor executable. Supply the project's
 absolute path, a scene path relative to the project and an absolute output filename. Read the `[aw]`
