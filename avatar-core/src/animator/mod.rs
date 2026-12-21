@@ -202,6 +202,7 @@ struct Playable {
     bound: Vec<u32>,
     /// How many of the controller's layers bind each target.
     binders: Vec<u8>,
+    first_bindings: Vec<u32>,
     /// Per layer, whether a clip it plays drives an animator parameter.
     drives_parameters: Vec<bool>,
     /// Per layer, the states that give the human pose: those whose motion holds a humanoid clip, at any weight, and
@@ -209,10 +210,10 @@ struct Playable {
     poses: Vec<HashSet<crate::model::StateId>>,
     /// Per layer, every slot of each renderer it binds a slot of: Unity writes a renderer's slots together.
     slots: Vec<Vec<u32>>,
-    /// Per layer, whether it has played a motion.
+    /// Whether an additive motion has played since the last empty state with write defaults.
     played: Vec<bool>,
-    /// Without a humanoid rig, what a state without write defaults holds each target at: a node's position at the
-    /// controller's last output, any other property at what its override layers last wrote, from the defaults.
+    /// On a generic rig, the last controller output for positions and blendshapes and the last
+    /// override for other properties. Idle layers can supply a blendshape instead.
     held: Vec<f32>,
     /// Whether one of its layers has entered a state with a motion or a transition, at some weight.
     sounded: bool,
@@ -240,7 +241,7 @@ struct Said {
     own: Vec<(u32, f32, f32)>,
     /// The targets of `own` in order.
     written: Vec<u32>,
-    /// The playable's repeats as held then.
+    /// The layer's repeats as held then.
     repeats: Option<Rc<Vec<(u32, f32)>>>,
     /// Which remembered layer pose `own` came from.
     from: Option<u64>,
@@ -287,7 +288,7 @@ struct Accum {
     touched: Vec<bool>,
     /// Whether a layer wrote the target this frame, with some weight.
     wrote: Vec<bool>,
-    /// The value after the last override layer whose pose wrote the target this frame.
+    /// Idle layers' blendshape fill, then the value after the last override writing each target.
     overridden: Vec<Option<f32>>,
 }
 
@@ -646,6 +647,7 @@ impl Animator {
                 PlayableLayerType::Action | PlayableLayerType::Sitting | PlayableLayerType::TPose | PlayableLayerType::IkPose => 0.0,
                 _ => 1.0,
             };
+            let mut first_bindings = Vec::new();
             let mut binders = vec![0u8; targets.len()];
             let mut drives_parameters = Vec::new();
             let mut poses = Vec::new();
@@ -665,6 +667,7 @@ impl Animator {
                 poses.push(posing);
                 ts.sort_unstable();
                 ts.dedup();
+                if li == 0 { first_bindings = ts.clone(); }
                 for t in ts {
                     binders[t as usize] = binders[t as usize].saturating_add(1);
                 }
@@ -694,6 +697,7 @@ impl Animator {
                 whole,
                 rt,
                 binders,
+                first_bindings,
                 drives_parameters,
                 poses,
                 weight,
@@ -1165,7 +1169,7 @@ impl Animator {
                 let defaults = &self.defaults;
                 let prev_ref = &prev;
                 let clips_ref = &clips;
-                let Playable { rt, bound, slots, held, .. } = &mut self.playables[pi];
+                let Playable { rt, bound, slots, held, said, .. } = &mut self.playables[pi];
                 let holds: &[f32] = if self.humanoid { &self.kept } else { held };
                 let targets = &self.targets.list;
                 let beneath = |t: u32| prev_ref[t as usize];
@@ -1174,7 +1178,7 @@ impl Animator {
                 let body = self.body;
                 let frozen = |rt: &ControllerRt, li: usize| {
                     if rt.layer_defs[li].blending == LayerBlending::Additive {
-                        return additive_offsets(rt, li, clips_ref, defaults, body, quats).to_vec();
+                        return additive_offsets(rt, li, clips_ref, defaults, body, quats, self.humanoid, &said[li].own).to_vec();
                     }
                     layer_pose(rt, li, clips_ref, defaults, bound, &slots[li], targets, quats, false, &beneath, &kept, &beneath, &beneath).0
                 };
@@ -1366,7 +1370,7 @@ impl Animator {
                 let held = &mut self.playables[pi].held;
                 for i in (0..n).filter(|&i| stream.wrote[i]) {
                     let value = match self.targets.list[i] {
-                        Target::Translation(..) => Some(stream.sum[i] + (1.0 - stream.cov[i]) * self.defaults[i]),
+                        Target::Translation(..) | Target::BlendShape(..) => Some(stream.sum[i] + (1.0 - stream.cov[i]) * self.defaults[i]),
                         _ => stream.overridden[i],
                     };
                     if let Some(v) = value {
@@ -1473,8 +1477,12 @@ impl Animator {
         // Without a humanoid rig one animator binds every controller's generic properties, and each controller's
         // states without write defaults hold them all.
         let holds: &[u32] = if self.humanoid { &p.bound } else { &p.reach };
-        // What the playable repeats, as held this frame, which every layer without write defaults says alike.
+        // Only humanoid layers share repeats. A generic layer remembers the values beneath it.
         let mut repeated: Option<Rc<Vec<(u32, f32)>>> = None;
+        let admits_node = |li: usize, i: usize| {
+            let Some(nodes) = p.layer_masks[li].as_ref().and_then(|mk| mk.nodes.as_ref()) else { return true };
+            node_of(&self.targets.list[i]).is_none_or(|n| nodes.get(&n).copied().unwrap_or(false))
+        };
         let mut gave_pose = false;
         for li in 0..p.rt.layers.len() {
             let lw = if li == 0 { 1.0 } else { p.rt.layers[li].weight };
@@ -1507,18 +1515,47 @@ impl Animator {
                 let Some(mk) = mask else { return true };
                 match &self.targets.list[i] {
                     Target::Muscle(_) => mk.parts.contains(&self.parts[i]),
-                    other => match (&mk.nodes, node_of(other)) {
-                        (Some(nodes), Some(n)) => nodes.get(&n).copied().unwrap_or(false),
-                        _ => true,
-                    },
+                    _ => admits_node(li, i),
                 }
             };
             let holding = p.rt.layers[li].current.as_ref().filter(|c| !held && !additive && p.rt.motion(li, c.state).is_some() && p.rt.state(li, c.state).is_some_and(|s| !s.write_defaults));
             // Without a humanoid rig the first layer also gives the controller's default to each animator parameter
             // it binds but does not animate.
             let resets_parameters = holding.is_some() && !self.humanoid && li == 0;
+            let snaps_from_empty = self.humanoid && li == 0 && p.drives_parameters[li] && p.rt.layers[li].snapped.as_ref().is_some_and(|from| {
+                p.rt.motion(li, from.state).is_none() && p.rt.state(li, from.state).is_some_and(|s| !s.write_defaults)
+            });
             if let Some(c) = holding {
                 held = true;
+                // An active layer omitting a shape reads the idle layers above it over the defaults, even on
+                // the frame they enter or leave. Without one it reads the last output, additive offsets included.
+                if !self.humanoid {
+                    for (li, l) in p.rt.layers.iter().enumerate().skip(li + 1) {
+                        let Some(c) = &l.current else { continue };
+                        if l.weight <= 0.0 || l.active.is_some() || p.rt.motion(li, c.state).is_some() || p.rt.state(li, c.state).is_some_and(|s| s.write_defaults) {
+                            continue;
+                        }
+                        if p.rt.layer_defs[li].blending == LayerBlending::Additive {
+                            if !played[li] { continue; }
+                            for &t in &p.reach {
+                                let i = t as usize;
+                                if matches!(self.targets.list[i], Target::BlendShape(..)) && admits_node(li, i) {
+                                    let h = acc.overridden[i].get_or_insert(self.defaults[i]);
+                                    let (v, c) = offset_of(&said[li].own, t).unwrap_or((0.0, 0.0));
+                                    *h += (v + (1.0 - c) * self.defaults[i]) * l.weight;
+                                }
+                            }
+                        } else {
+                            for (t, v, _) in said[li].iter() {
+                                let i = t as usize;
+                                if matches!(self.targets.list[i], Target::BlendShape(..)) && admits_node(li, i) {
+                                    let h = acc.overridden[i].get_or_insert(self.defaults[i]);
+                                    *h += (v - *h) * l.weight;
+                                }
+                            }
+                        }
+                    }
+                }
                 let own_keys = playing_pose(&p.rt, li, c, clips, &self.defaults, false);
                 for &t in holds {
                     let i = t as usize;
@@ -1531,7 +1568,8 @@ impl Animator {
                         }
                         acc.sum[i] = self.hold(pi, i);
                     } else {
-                        acc.sum[i] = acc.sum[i] * (1.0 - wl) + self.hold(pi, i) * wl;
+                        let fill = if self.humanoid { self.kept[i] } else { acc.overridden[i].unwrap_or(p.held[i]) };
+                        acc.sum[i] = acc.sum[i] * (1.0 - wl) + fill * wl;
                         acc.cov[i] = acc.cov[i] * (1.0 - wl) + wl;
                     }
                     acc.touched[i] = true;
@@ -1580,12 +1618,13 @@ impl Animator {
                 let now: Rc<Offsets> = match idle {
                     Some(false) => Rc::new(offsets(said[li].iter())),
                     Some(true) => {
+                        played[li] = false;
                         said[li].clear();
                         Rc::default()
                     }
                     None => {
                         played[li] = true;
-                        let now = additive_offsets(&p.rt, li, clips, &self.defaults, self.body, &self.rotations);
+                        let now = additive_offsets(&p.rt, li, clips, &self.defaults, self.body, &self.rotations, self.humanoid, &said[li].own);
                         if !stacked {
                             said[li] = Said { own: now.to_vec(), ..Said::default() };
                         }
@@ -1594,10 +1633,13 @@ impl Animator {
                 };
                 // Until it has played a motion, a layer idle in an empty state without write defaults adds no generic
                 // property's default.
-                let adds_defaults = played[li] || idle == Some(true);
+                let adds_defaults = played[li];
                 for &t in &p.reach {
                     let i = t as usize;
                     if !passes(i) || self.targets.list[i].discrete() || self.goals.iter().any(|g| g.0.contains(&t)) || (p.kind == PlayableLayerType::Additive && p.whole[i]) {
+                        continue;
+                    }
+                    if self.quad_of[i].is_some() && (!self.humanoid || self.body.is_some_and(|b| b[3..].contains(&t))) {
                         continue;
                     }
                     let (v, c) = offset_of(&now, t).unwrap_or((0.0, 0.0));
@@ -1610,10 +1652,33 @@ impl Animator {
                     let cover = if generic { 1.0 } else { acc.cov[i] };
                     let unwritten = (self.defaults[i] - self.targets.list[i].identity()) * cover;
                     acc.sum[i] += (v + (1.0 - c) * unwritten) * scale;
-                    if c > 0.0 {
+                    if c > 0.0 || (self.humanoid && generic && adds_defaults) {
                         acc.touched[i] = true;
                         written[i] = true;
+                    }
+                }
+                if !now.is_empty() && (p.kind != PlayableLayerType::Additive || !self.humanoid) {
+                    let body = self.body.map(|[_, _, _, x, y, z, w]| [x, y, z, w]);
+                    let turns = if self.humanoid { body.as_slice() } else { &self.rotations };
+                    for q in turns {
+                        let Some(delta) = whole(q.map(|t| offset_of(&now, t).map(|x| x.0))) else { continue };
+                        if !passes(q[0] as usize) { continue; }
+                        let [x, y, z, w] = delta;
+                        let turn = motion::unit(glam::Quat::from_xyzw(x, y, z, 1.0 + w));
+                        let under = q.map(|t| {
+                            let i = t as usize;
+                            acc.sum[i] + (1.0 - acc.cov[i]) * self.defaults[i]
+                        });
+                        let weight = if p.whole[q[0] as usize] { lw } else { wl };
+                        let result = motion::unit(glam::Quat::from_array(under)) * motion::weighted(turn, weight);
+                        for (&t, v) in q.iter().zip(result.to_array()) {
+                            let i = t as usize;
+                            acc.sum[i] = v;
+                            acc.cov[i] = 1.0;
+                            written[i] = true;
+                            acc.touched[i] = true;
                         }
+                    }
                 }
                 if !self.humanoid && adds_defaults {
                     for &t in p.bound.iter().filter(|&&t| parameter(t as usize)) {
@@ -1630,8 +1695,14 @@ impl Animator {
             if stacked {
                 pose.retain(|x| p.whole[x.0 as usize]);
             }
+            if resets_parameters {
+                self.pull_parameters(&p.rt, &p.bound, &mut pose);
+            }
             if let (None, Some(c)) = (&p.rt.layers[li].active, &p.rt.layers[li].current) {
                 let wd = p.rt.state(li, c.state).is_some_and(|s| s.write_defaults);
+                if wd && snaps_from_empty && matches!(p.rt.motion(li, c.state), Some(Motion::Clip(_))) {
+                    self.pull_parameters(&p.rt, &p.first_bindings, &mut pose);
+                }
                 match (p.rt.motion(li, c.state).is_some(), wd) {
                     (true, _) => {
                         // A pose the layer's memo gave again says what it said.
@@ -1641,10 +1712,29 @@ impl Animator {
                             written.sort_unstable();
                             said[li] = Said { own, written, repeats: None, from: remembered_pose };
                         }
-                        said[li].repeats = (!wd).then(|| repeated.get_or_insert_with(|| Rc::new(p.repeats.iter().map(|&t| (t, self.hold(pi, t as usize))).collect())).clone());
+                        if !self.humanoid { repeated = None; }
+                        said[li].repeats = (!wd).then(|| repeated.get_or_insert_with(|| Rc::new(p.repeats.iter().map(|&t| {
+                            let i = t as usize;
+                            let v = if !self.humanoid && written[i] && parameter(i) {
+                                acc.overridden[i].unwrap_or_else(|| self.hold(pi, i))
+                            } else if written[i] && !parameter(i) {
+                                acc.sum[i] + (1.0 - acc.cov[i]) * self.defaults[i]
+                            } else { self.hold(pi, i) };
+                            (t, v)
+                        }).collect())).clone());
                     }
                     (false, true) => said[li].clear(),
-                    (false, false) => pose = said[li].iter().collect(),
+                    (false, false) => {
+                        pose = said[li].iter().collect();
+                        if li == 0 && self.humanoid && said[li].from.is_some() && said[li].repeats.is_none() {
+                            for &t in &p.first_bindings {
+                                let i = t as usize;
+                                if holdable(i) && self.targets.list[i].rests_at_default() && said[li].written.binary_search(&t).is_err() {
+                                    pose.push((t, self.kept[i], 1.0));
+                                }
+                            }
+                        }
+                    }
                 }
             }
             // An override layer in a state gives the whole human pose: what the state does not write, or a
@@ -1676,9 +1766,6 @@ impl Animator {
             self.align_rotations(&mut pose, acc, lw);
             if !stacked {
                 self.pull_parameters(&p.rt, &pulled(&p.rt, li, clips, &self.defaults), &mut pose);
-                if resets_parameters {
-                    self.pull_parameters(&p.rt, &p.bound, &mut pose);
-                }
             }
             for (t, v, c) in pose {
                 let i = t as usize;
@@ -2000,11 +2087,22 @@ fn pulled(rt: &ControllerRt, li: usize, clips: &[CompiledClip], defaults: &[f32]
 /// What an additive layer adds this frame, by target: the sum of its shares' offsets and of their weights. A
 /// crossfade's destination offset turns into the source's hemisphere, and an interrupted one fades from the offsets
 /// the layer added when interrupted, as corpus 3's emote pack and the crossfade probe show.
-fn additive_offsets(rt: &ControllerRt, li: usize, clips: &[CompiledClip], defaults: &[f32], body: Option<[u32; 7]>, rotations: &[[u32; 4]]) -> Rc<Offsets> {
+fn additive_offsets(rt: &ControllerRt, li: usize, clips: &[CompiledClip], defaults: &[f32], body: Option<[u32; 7]>, rotations: &[[u32; 4]], humanoid: bool, last: &Offsets) -> Rc<Offsets> {
     let sampled = |c: &machine::Playing| (motion_pose(rt, li, c.state, Sample::Reference, &[], clips, defaults, true), playing_pose(rt, li, c, clips, defaults, true));
     let offset = |(reference, pose): (Rc<Pose>, Rc<Pose>)| -> Vec<(u32, f32)> {
         let r = |t: u32| reference.get(t).map_or(defaults[t as usize], |r| r.0);
         let mut d: Vec<(u32, f32)> = pose.iter().map(|(t, v, _)| (t, v - r(t))).collect();
+        if !humanoid {
+            for q in rotations {
+                let Some(keys) = whole_at(q.map(|t| d.binary_search_by_key(&t, |x| x.0).ok())) else { continue };
+                let from = motion::unit(glam::Quat::from_array(q.map(r)));
+                let to = motion::unit(glam::Quat::from_array(q.map(|t| pose.get(t).unwrap().0)));
+                let turn = from.conjugate() * to;
+                for (k, v) in keys.into_iter().zip([turn.x, turn.y, turn.z, turn.w - 1.0]) {
+                    d[k].1 = v;
+                }
+            }
+        }
         if let Some(b) = body.filter(|b| b.iter().all(|&t| pose.contains(t))) {
             let read = |f: &dyn Fn(u32) -> f32| (glam::Vec3::new(f(b[0]), f(b[1]), f(b[2])), glam::Quat::from_xyzw(f(b[3]), f(b[4]), f(b[5]), f(b[6])));
             let ((clip_t, clip_q), (ref_t, ref_q)) = (read(&|t| pose.get(t).unwrap().0), read(&r));
@@ -2020,6 +2118,12 @@ fn additive_offsets(rt: &ControllerRt, li: usize, clips: &[CompiledClip], defaul
     let full = |d: Vec<(u32, f32)>| -> Offsets { d.into_iter().map(|(t, v)| (t, v, 1.0)).collect() };
     let l = &rt.layers[li];
     let (under, mut over, w) = match (&l.active, &l.current) {
+        // An empty source without write defaults feeds the last blended offset back into the fade.
+        (Some(a @ machine::Active { from: From::State(from), .. }), _)
+            if rt.motion(li, from.state).is_none() && rt.state(li, from.state).is_some_and(|s| !s.write_defaults) =>
+        {
+            (last.clone(), offset(sampled(&a.to)), a.progress())
+        }
         (Some(a @ machine::Active { from: From::State(from), .. }), _) if a.progress() > 0.0 => (full(offset(sampled(from))), offset(sampled(&a.to)), a.progress()),
         (Some(a @ machine::Active { from: From::Frozen(held), .. }), _) if rt.layer_defs[li].blending == LayerBlending::Additive => (offsets(held.iter().copied()), offset(sampled(&a.to)), a.progress()),
         (_, Some(c)) => {

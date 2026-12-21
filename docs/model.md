@@ -231,20 +231,28 @@ time or muscle, constraint and contact binding sample, every node, blendshape an
 every menu control matching. `avatar-core/tests/animator.rs` checks each listed semantic against the fixture's trace
 and each probe against its own.
 
-Probe residuals, each held to its count by its test, with no corpus avatar showing them:
+The following five probes require zero wrong animator values or pose bindings, including during resets.
+A value or binding differs when its absolute error exceeds 1e-3.
 
-| probe | residual |
-|---|---|
-| generic-rig playable | 335,400 values |
-| generic-rig hold | 179,330 values |
-| frame-grid fill and hold | 10,620 values, 838 pose bindings |
-| frame-grid rule | 2,040 values, all bindings an earlier case left held |
-| additive crossfade | up to 150 values in each of the two cases fading a generic property only one side writes |
-| humanoid composition | up to 134 pose bindings, none after a case's first frame |
+- In the generic-rig playable and hold probes, an override layer without write defaults keeps the values beneath it for properties
+  its motion omits. The first layer includes the defaults of omitted animator parameters. An omitted blendshape
+  reads idle upper layers blended over its default, or the previous output when none contributes. A playing
+  additive layer can therefore add to the same shape each frame. Node rotations compose as relative turns.
+- In the frame-grid fill and hold probe, the body turns by its additive offset in the frame of the pose beneath.
+  An empty state with write defaults clears the additive layer. A fade from an empty state without write defaults
+  starts each frame from the offset the layer last gave.
+- In the frame-grid rule probe, the first layer returns to earlier transform values when a clip that writes
+  defaults leaves for an empty state without them. Snapping back into a clip with write defaults restores the
+  default of a parameter the layer binds but that clip omits.
+- In the two one-sided additive crossfades, the humanoid Base playable leaves the blendshape alone throughout.
 
-The generic-rig playable and hold probes still disagree with Unity about what a layer without write defaults holds
-under an additive layer: a held blendshape under a playing additive layer reads part of the way to its default, and
-an idle layer that held a node position while it played repeats a value that already carries the additive offset.
+The core does not claim the direction of the foot goals when a mirrored half-turn blends back to rest.
+The humanoid composition probe has 64 wrong samples across four foot-goal bindings on 16 reset frames after the Action and Sitting
+cases. All 116 case intervals match. The foot rotation and the position it carries depend on the sign of a
+quaternion dot product near zero. Computing the half-turn from a single-precision angle reduced the count
+to 4 but moved the errors to the clip without yaw. A shorter recording varied the reset frame. Its baseline was
+4 wrong samples, which rose to 56 with the computed half-turn. Neither dividing by the yaw quaternion's length nor
+reconstructing yaw with atan2 improved either count.
 
 No recording shows these, so the core claims nothing for them:
 
@@ -295,7 +303,7 @@ corpus avatar or VRChat default controller uses either. Frames past the bounds (
 | fixture | 129,003 | 18,213 | tracked 6,115 |
 | humanoid composition, rotation, Loop Pose drift, Feet height, dense clip, blend, layering, sample time, frame-grid rule, generic and dynamics probes | 4,616,724 | 0 | none |
 | additive crossfade probe | 106,680 | 33 | animator 33 |
-| frame-grid fill and hold probe | 138,810 | 296 | animator 296 |
+| frame-grid fill and hold probe | 138,810 | 0 | none |
 | corpus 1 | 205,269 | 120 | tracked 60 |
 | corpus 2 | 1,093,019 | 120 | tracked 60 |
 | corpus 3 | 190,638 | 120 | tracked 60 |
@@ -304,8 +312,8 @@ corpus avatar or VRChat default controller uses either. Frames past the bounds (
 | corpus 6 | 1,943,934 | 435 | tracked 433 |
 
 On the probes with none past the bounds the largest differences are 0.056° and 5.6e-6 m. `animator` frames are the human stream's own
-differences: the frame-grid probe's listed pose-binding residual, and on the crossfade probe a body value within 7e-4
-of the recording's, under the binding tolerance; posing the recorded stream puts their bones within the bounds. `tracked` frames are the emulator's tracking: the fixture's
+differences. In the crossfade probe a body value differs by less than 8e-4, within the binding tolerance.
+Posing the recorded stream puts the bones within the bounds. `tracked` frames are the emulator's tracking: the fixture's
 tracked left arm and chest, a tracked hip crouching at `Upright` 0.4 or turning at `TrackingType` 6, and one menu
 control on corpus 5 and 6 that moves the tracked hips by up to 1.2e-4 m. Where the fixture's tracking hands the parts
 to animation, every bone is within the bounds. The PhysBone probe plays no controller, so it has no human stream.

@@ -44,7 +44,7 @@ fn fixture_follows_the_reference() {
 }
 
 /// The composition probe plays one composition of the human stream at a time. Nothing differs from the reference
-/// while a case plays; the frames on which playables and layers change weight between cases are not yet exact.
+/// while a case plays. Mirrored feet can turn the other way on the reset to rest.
 #[test]
 fn each_humanoid_composition_follows_its_reference_trace() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -60,11 +60,20 @@ fn each_humanoid_composition_follows_its_reference_trace() {
     let steps = reference::animator::steps(&dir);
     let cases: Vec<_> = steps.iter().filter(|s| s.label.starts_with("case ")).collect();
     assert_eq!(cases.len(), 116, "58 cases, each unmirrored and mirrored");
-    for s in cases {
-        let wrong: Vec<_> = rep.bindings.samples.range((s.frame + 1, String::new())..(s.frame + s.frames, String::new())).map(|w| w.0).collect();
+    for s in &cases {
+        let wrong: Vec<_> = rep.bindings.samples.range((s.frame, String::new())..(s.frame + s.frames, String::new())).map(|w| w.0).collect();
         assert!(wrong.is_empty(), "{} differs at frames {wrong:?}", s.label);
     }
-    assert!(rep.bindings.wrong <= 134, "bindings: {}", rep.bindings.summary(20));
+    assert_eq!(rep.bindings.wrong, 64, "bindings: {}", rep.bindings.summary(20));
+    let reset = |case: usize| cases[case * 2 - 1].frame + cases[case * 2 - 1].frames;
+    let frames = std::iter::once(reset(52)).chain(reset(58)..reset(58) + 15);
+    for side in ["Left", "Right"] {
+        for field in ["Q.y", "T.z"] {
+            for frame in frames.clone() {
+                assert!(rep.bindings.samples.contains(&(frame, format!("muscle:{side}Foot{field}"))));
+            }
+        }
+    }
 }
 
 /// The rotation probe turns the body and the IK goals about all three axes, one clip and root-motion setting at a
@@ -211,9 +220,8 @@ fn each_dense_clip_follows_its_reference_trace() {
 /// The crossfade probe crossfades an additive humanoid layer between states with additive reference poses, whose
 /// body rotation offsets lie in either hemisphere, over fixed and normalised durations and interrupted midway, with a
 /// generic property one side writes, after walks played mirrored and unmirrored, their time driven by a parameter at
-/// several values or by their own clock. Parameters, states, state times and pose bindings follow the reference. Each
-/// case's wrong values are held to today's counts, zero where the core already has the rule; the core does not yet add
-/// a generic property only one side of the fade writes as Unity does.
+/// several values or by their own clock. The humanoid Base playable leaves generic properties alone,
+/// including when only one side of an additive fade animates one.
 #[test]
 fn each_additive_crossfade_and_scrubbed_mirror_follows_its_reference_trace() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -228,45 +236,44 @@ fn each_additive_crossfade_and_scrubbed_mirror_follows_its_reference_trace() {
     assert!(rep.values.compared > 700_000, "{} values compared", rep.values.compared);
     assert!(rep.bindings.compared > 600_000, "{} bindings compared", rep.bindings.compared);
     assert_eq!(rep.bindings.wrong, 0, "pose bindings: {}", rep.bindings.summary(20));
-    // (case label, wrong value samples) at most, in case order.
-    let held: [(&str, usize); 29] = [
-        ("scrub mirrored loop own_clock", 0),
-        ("scrub mirrored loop time_0", 0),
-        ("scrub mirrored loop time_25", 0),
-        ("scrub mirrored loop time_60", 0),
-        ("scrub mirrored loop time_100", 0),
-        ("scrub mirrored loop time_ramp", 0),
-        ("scrub mirrored once own_clock", 0),
-        ("scrub mirrored once time_0", 0),
-        ("scrub mirrored once time_25", 0),
-        ("scrub mirrored once time_60", 0),
-        ("scrub mirrored once time_100", 0),
-        ("scrub mirrored once time_ramp", 0),
-        ("scrub unmirrored loop own_clock", 0),
-        ("scrub unmirrored loop time_0", 0),
-        ("scrub unmirrored loop time_25", 0),
-        ("scrub unmirrored loop time_ramp", 0),
-        ("crossfade same fixed", 0),
-        ("crossfade other fixed", 0),
-        ("crossfade negative_alike fixed", 0),
-        ("crossfade negative_pair fixed", 0),
-        ("crossfade same normalized", 0),
-        ("crossfade other normalized", 0),
-        ("crossfade negative_alike normalized", 0),
-        ("crossfade negative_pair normalized", 0),
-        ("crossfade same fixed interrupted", 0),
-        ("crossfade other fixed interrupted", 0),
-        ("crossfade other normalized interrupted", 0),
-        ("generic source only", 150),
-        ("generic destination only", 150),
+    assert!(rep.seen.keys().any(|k| k.starts_with("shape:") && k.ends_with(":Smile")));
+    assert_eq!(rep.values.wrong, 0, "values: {}", rep.values.summary(20));
+    let labels: [&str; 29] = [
+        "scrub mirrored loop own_clock",
+        "scrub mirrored loop time_0",
+        "scrub mirrored loop time_25",
+        "scrub mirrored loop time_60",
+        "scrub mirrored loop time_100",
+        "scrub mirrored loop time_ramp",
+        "scrub mirrored once own_clock",
+        "scrub mirrored once time_0",
+        "scrub mirrored once time_25",
+        "scrub mirrored once time_60",
+        "scrub mirrored once time_100",
+        "scrub mirrored once time_ramp",
+        "scrub unmirrored loop own_clock",
+        "scrub unmirrored loop time_0",
+        "scrub unmirrored loop time_25",
+        "scrub unmirrored loop time_ramp",
+        "crossfade same fixed",
+        "crossfade other fixed",
+        "crossfade negative_alike fixed",
+        "crossfade negative_pair fixed",
+        "crossfade same normalized",
+        "crossfade other normalized",
+        "crossfade negative_alike normalized",
+        "crossfade negative_pair normalized",
+        "crossfade same fixed interrupted",
+        "crossfade other fixed interrupted",
+        "crossfade other normalized interrupted",
+        "generic source only",
+        "generic destination only",
     ];
     let steps = reference::animator::steps(&dir);
     let cases: Vec<_> = steps.iter().filter(|s| s.label.starts_with("case ")).collect();
-    assert_eq!(cases.len(), held.len());
-    for (s, (name, values)) in cases.iter().zip(held) {
+    assert_eq!(cases.len(), labels.len());
+    for (s, name) in cases.iter().zip(labels) {
         assert!(s.label.ends_with(&format!(" {name}")) || s.label.contains(&format!(" {name} source;")), "{} is not {name}", s.label);
-        let wrong = |samples: &std::collections::BTreeSet<(usize, String)>| samples.range((s.frame, String::new())..(s.frame + s.frames, String::new())).count();
-        assert!(wrong(&rep.values.samples) <= values, "{}: {} wrong values", s.label, wrong(&rep.values.samples));
     }
 }
 
@@ -1350,8 +1357,7 @@ fn each_generic_additive_and_curve_quality_case_follows_its_reference_trace() {
 /// all, one or two inner keys off, stepped, or as a muscle curve; override states with and without write defaults
 /// animating one position and one scale channel of a node, with and without an additive layer above; and an additive
 /// layer idling after a motion in empty states with and without write defaults, and leaving a held empty state through
-/// a fade. Parameters, states and state times follow the reference; each case's wrong samples of the values and pose
-/// bindings it probes are held to today's counts.
+/// a fade. Every value and pose binding follows the reference.
 #[test]
 fn each_frame_grid_fill_and_hold_case_follows_its_reference_trace() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -1359,77 +1365,74 @@ fn each_frame_grid_fill_and_hold_case_follows_its_reference_trace() {
     let avatar = avatar_core::read(&std::fs::read(root.join("fixtures/unity-gridhold.glb")).unwrap()).unwrap();
     assert_eq!(avatar.model.clips.iter().filter(|c| !c.high_quality_curve).count(), 30);
     let rep = Run::new(&dir, avatar).run(None);
-    assert_humanoid(&rep, 138_000, &["animator"]);
+    assert_humanoid(&rep, 138_000, &[]);
     assert_eq!(rep.parameters.wrong, 0, "parameters: {}", rep.parameters.summary(20));
     assert_eq!(rep.states.wrong, 0, "states: {}", rep.states.summary(20));
     assert_eq!(rep.clocks.wrong, 0, "state times: {}", rep.clocks.summary(20));
     assert!(rep.clocks.compared > 90_000, "{} state times compared", rep.clocks.compared);
     assert!(rep.values.compared > 1_000_000, "{} values compared", rep.values.compared);
-    assert_eq!(rep.values.wrong, 10_620, "values: {}", rep.values.summary(20));
-    assert_eq!(rep.bindings.wrong, 838, "pose bindings: {}", rep.bindings.summary(20));
-    // (case label, wrong samples of its probed values, of its probed pose bindings), in case order.
-    let held: [(&str, usize, usize); 38] = HELD;
+    assert_eq!(rep.values.wrong, 0, "values: {}", rep.values.summary(20));
+    assert_eq!(rep.bindings.wrong, 0, "pose bindings: {}", rep.bindings.summary(20));
     let probed = |id: usize, label: &str| -> Vec<String> {
         let w: Vec<&str> = label.split(' ').collect();
         match w[0] {
             "body" => ["x", "y", "z", "w"].iter().map(|a| format!("muscle:RootQ.{a}")).collect(),
             "grid" => ["GridOff", "GridOn", "GridOnOther"].iter().map(|s| format!("shape:Body:{s}")).collect(),
+            "fill" if w[2] == "alone" => vec![format!("xform:Fill{id}")],
             "fill" => vec![format!("xform:Fill{id}"), format!("xform:Mover{id}")],
             _ => vec![format!("shape:Body:Hold{id}"), format!("xform:Holder{id}")],
         }
     };
     let steps = reference::animator::steps(&dir);
     let cases: Vec<_> = steps.iter().filter(|s| s.label.starts_with("case ")).collect();
-    assert_eq!(cases.len(), held.len());
-    let mut found = Vec::new();
-    for (i, (s, (name, _, _))) in cases.iter().zip(held).enumerate() {
+    assert_eq!(cases.len(), GRID_CASES.len());
+    for (i, (s, name)) in cases.iter().zip(GRID_CASES).enumerate() {
         assert!(s.label.contains(&format!(": {} {name}", i + 1)), "{} is not {name}", s.label);
-        let keys = probed(i + 1, name);
-        let within = |m: &Mismatches| m.samples.range((s.frame, String::new())..(s.frame + s.frames, String::new())).filter(|(_, k)| keys.contains(k)).count();
-        found.push((name, within(&rep.values), within(&rep.bindings)));
+        for k in probed(i + 1, name) {
+            assert!(rep.seen.contains_key(&k), "{k} was never compared");
+        }
     }
-    assert_eq!(found, held, "wrong samples of each case's probed values and bindings");
 }
 
-const HELD: [(&str, usize, usize); 38] = [
-    ("body turned", 0, 450),
-    ("body turning", 0, 388),
-    ("grid offset_0_15 alone", 0, 0),
-    ("grid offset_0_20 alone", 0, 0),
-    ("grid offset_0_25 alone", 0, 0),
-    ("grid offset_0_30 alone", 0, 0),
-    ("grid offset_0_37 alone", 0, 0),
-    ("grid offset_0_15 beside_on_grid", 0, 0),
-    ("grid offset_0_20 beside_on_grid", 0, 0),
-    ("grid offset_0_25 beside_on_grid", 0, 0),
-    ("grid offset_0_30 beside_on_grid", 0, 0),
-    ("grid offset_0_37 beside_on_grid", 0, 0),
-    ("grid offset_0_15 one_key", 0, 0),
-    ("grid offset_0_20 one_key", 0, 0),
-    ("grid offset_0_25 one_key", 0, 0),
-    ("grid offset_0_30 one_key", 0, 0),
-    ("grid offset_0_37 one_key", 0, 0),
-    ("grid offset_0_15 two_keys", 0, 0),
-    ("grid offset_0_20 two_keys", 0, 0),
-    ("grid offset_0_25 two_keys", 0, 0),
-    ("grid offset_0_30 two_keys", 0, 0),
-    ("grid offset_0_37 two_keys", 0, 0),
-    ("grid offset_0_15 stepped", 0, 0),
-    ("grid offset_0_20 stepped", 0, 0),
-    ("grid offset_0_25 stepped", 0, 0),
-    ("grid offset_0_30 stepped", 0, 0),
-    ("grid offset_0_37 stepped", 0, 0),
-    ("grid offset_0_15 muscle", 0, 0),
-    ("grid offset_0_20 muscle", 0, 0),
-    ("grid offset_0_25 muscle", 0, 0),
-    ("grid offset_0_30 muscle", 0, 0),
-    ("grid offset_0_37 muscle", 0, 0),
-    ("fill write_defaults alone", 0, 0),
-    ("fill no_write_defaults alone", 0, 0),
-    ("hold idle", 240, 0),
-    ("hold fade_out", 60, 0),
-    ("fill write_defaults additive_above", 0, 0),
-    ("fill no_write_defaults additive_above", 150, 0),
+const GRID_CASES: [&str; 38] = [
+    "body turned",
+    "body turning",
+    "grid offset_0_15 alone",
+    "grid offset_0_20 alone",
+    "grid offset_0_25 alone",
+    "grid offset_0_30 alone",
+    "grid offset_0_37 alone",
+    "grid offset_0_15 beside_on_grid",
+    "grid offset_0_20 beside_on_grid",
+    "grid offset_0_25 beside_on_grid",
+    "grid offset_0_30 beside_on_grid",
+    "grid offset_0_37 beside_on_grid",
+    "grid offset_0_15 one_key",
+    "grid offset_0_20 one_key",
+    "grid offset_0_25 one_key",
+    "grid offset_0_30 one_key",
+    "grid offset_0_37 one_key",
+    "grid offset_0_15 two_keys",
+    "grid offset_0_20 two_keys",
+    "grid offset_0_25 two_keys",
+    "grid offset_0_30 two_keys",
+    "grid offset_0_37 two_keys",
+    "grid offset_0_15 stepped",
+    "grid offset_0_20 stepped",
+    "grid offset_0_25 stepped",
+    "grid offset_0_30 stepped",
+    "grid offset_0_37 stepped",
+    "grid offset_0_15 muscle",
+    "grid offset_0_20 muscle",
+    "grid offset_0_25 muscle",
+    "grid offset_0_30 muscle",
+    "grid offset_0_37 muscle",
+    "fill write_defaults alone",
+    "fill no_write_defaults alone",
+    "hold idle",
+    "hold fade_out",
+    "fill write_defaults additive_above",
+    "fill no_write_defaults additive_above",
 ];
 
 /// The frame-grid rule probe plays 30 Hz clips without high-quality curves whose one off-grid curve, its inner keys
@@ -1478,18 +1481,14 @@ fn each_frame_grid_rule_case_follows_its_reference_trace() {
         assert!(cases.contains(&case), "the recording lacks {case}");
     }
     assert!(cases.iter().filter(|c| c.starts_with("mixed ")).count() == 2, "the recording lacks a mixed case");
-    assert_eq!(rep.values.wrong, RULE_HELD_FROM_EARLIER_CASES, "values: {}", rep.values.summary(20));
+    assert_eq!(rep.values.wrong, 0, "values: {}", rep.values.summary(20));
 }
-
-/// Wrong samples of bindings an earlier case left held through a later one.
-const RULE_HELD_FROM_EARLIER_CASES: usize = 2040;
 
 /// The generic-rig playable probe is the fixture's body under a generic avatar, so no playable carries a human pose. In
 /// each of the Base, Additive, Gesture, Action and FX playables a case plays, in the controller's first layer, in one at
 /// weight 0.5, or in the first layer with its playable at weight 0.5 (every playable but Base), a clip animating a blendshape, a node position and an animator parameter of its own, alone, under an
 /// override layer at weight 0.5 holding them at other values, or under an additive layer offsetting them. Parameters,
-/// states and state times follow the reference; each case's wrong samples of its own bindings, while it plays and in
-/// the reset after it, are held to today's counts, as is the total.
+/// states, state times and every value follow the reference, including the resets between cases.
 #[test]
 fn each_generic_rig_playable_case_follows_its_reference_trace() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -1512,9 +1511,8 @@ fn each_generic_rig_playable_case_follows_its_reference_trace() {
     };
     let steps = reference::animator::steps(&dir);
     let cases: Vec<_> = steps.iter().enumerate().filter(|(_, s)| s.label.starts_with("case ")).collect();
-    assert_eq!(cases.len(), RIG_HELD.len());
-    let mut found = Vec::new();
-    for (n, ((i, s), (name, _, _))) in cases.iter().zip(RIG_HELD).enumerate() {
+    assert_eq!(cases.len(), RIG_CASES.len());
+    for (n, ((i, s), name)) in cases.iter().zip(RIG_CASES).enumerate() {
         let id = n + 1;
         assert!(s.label.contains(&format!(": {id} {name}")), "{} is not {name}", s.label);
         let reset = &steps[i + 1];
@@ -1527,60 +1525,83 @@ fn each_generic_rig_playable_case_follows_its_reference_trace() {
         for k in &keys {
             assert!(rep.seen.contains_key(k), "{k} was never compared");
         }
-        let within = |frame: usize, frames: usize| {
-            rep.values.samples.range((frame, String::new())..(frame + frames, String::new())).filter(|(_, k)| keys.contains(k)).count()
-        };
-        found.push((name, within(s.frame, s.frames), within(reset.frame, reset.frames)));
     }
-    assert_eq!(found, RIG_HELD, "wrong samples of each case's own bindings while it plays and in the reset after it");
-    assert_eq!(rep.values.samples.len(), RIG_WRONG_SAMPLES, "values: {}", rep.values.summary(20));
+    assert_eq!(rep.values.wrong, 0, "values: {}", rep.values.summary(20));
 }
 
-const RIG_WRONG_SAMPLES: usize = 335_400;
+#[test]
+fn an_excluded_layer_cannot_fill_a_generic_shape() {
+    use avatar_core::model::PlayableLayerType;
+    use avatar_core::animator::motion::Target;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let avatar = avatar_core::read(&std::fs::read(root.join("fixtures/unity-genericrig.glb")).unwrap()).unwrap();
+    for (layer, case) in [(2, 2), (3, 3)] {
+        let play = |masked: bool| {
+            let mut model = avatar.clone();
+            let upper = &mut model.model.layers.get_mut(&PlayableLayerType::Base).unwrap().controller.as_mut().unwrap().layers[layer];
+            if masked {
+                let mut mask = avatar.model.layers[&PlayableLayerType::Fx].mask.clone().unwrap();
+                mask.transforms.push(serde_json::from_value(serde_json::json!({"node": 0, "active": false})).unwrap());
+                upper.mask = Some(mask);
+            } else {
+                upper.default_weight = 0.0;
+            }
+            let mut a = Animator::new(&model);
+            for state in [0, case, 0, 1] {
+                a.set("Case", state as f32);
+                run(&mut a, 10);
+            }
+            let key = format!("Rig{case}");
+            let index = a.targets().iter().position(|t| matches!(t, Target::BlendShape(_, name) if name == &key)).unwrap();
+            a.values()[index]
+        };
+        assert_eq!(play(true), play(false), "layer {layer}");
+    }
+}
 
-const RIG_HELD: [(&str, usize, usize); 42] = [
-    ("base alone full", 0, 0),
-    ("base under_override full", 0, 0),
-    ("base under_additive full", 0, 0),
-    ("base alone partial_layer", 0, 0),
-    ("base under_override partial_layer", 0, 0),
-    ("base under_additive partial_layer", 150, 20),
-    ("additive alone full", 150, 20),
-    ("additive under_override full", 150, 20),
-    ("additive under_additive full", 150, 20),
-    ("additive alone partial_layer", 150, 20),
-    ("additive under_override partial_layer", 150, 20),
-    ("additive under_additive partial_layer", 150, 20),
-    ("additive alone partial_playable", 150, 20),
-    ("additive under_override partial_playable", 150, 20),
-    ("additive under_additive partial_playable", 300, 40),
-    ("gesture alone full", 0, 0),
-    ("gesture under_override full", 0, 0),
-    ("gesture under_additive full", 0, 0),
-    ("gesture alone partial_layer", 0, 0),
-    ("gesture under_override partial_layer", 0, 0),
-    ("gesture under_additive partial_layer", 150, 20),
-    ("gesture alone partial_playable", 299, 21),
-    ("gesture under_override partial_playable", 299, 21),
-    ("gesture under_additive partial_playable", 300, 40),
-    ("action alone full", 2, 38),
-    ("action under_override full", 2, 38),
-    ("action under_additive full", 2, 38),
-    ("action alone partial_layer", 2, 38),
-    ("action under_override partial_layer", 2, 38),
-    ("action under_additive partial_layer", 151, 39),
-    ("action alone partial_playable", 300, 40),
-    ("action under_override partial_playable", 300, 40),
-    ("action under_additive partial_playable", 300, 40),
-    ("fx alone full", 0, 0),
-    ("fx under_override full", 0, 0),
-    ("fx under_additive full", 0, 0),
-    ("fx alone partial_layer", 0, 0),
-    ("fx under_override partial_layer", 0, 0),
-    ("fx under_additive partial_layer", 150, 20),
-    ("fx alone partial_playable", 299, 21),
-    ("fx under_override partial_playable", 299, 21),
-    ("fx under_additive partial_playable", 300, 40),
+const RIG_CASES: [&str; 42] = [
+    "base alone full",
+    "base under_override full",
+    "base under_additive full",
+    "base alone partial_layer",
+    "base under_override partial_layer",
+    "base under_additive partial_layer",
+    "additive alone full",
+    "additive under_override full",
+    "additive under_additive full",
+    "additive alone partial_layer",
+    "additive under_override partial_layer",
+    "additive under_additive partial_layer",
+    "additive alone partial_playable",
+    "additive under_override partial_playable",
+    "additive under_additive partial_playable",
+    "gesture alone full",
+    "gesture under_override full",
+    "gesture under_additive full",
+    "gesture alone partial_layer",
+    "gesture under_override partial_layer",
+    "gesture under_additive partial_layer",
+    "gesture alone partial_playable",
+    "gesture under_override partial_playable",
+    "gesture under_additive partial_playable",
+    "action alone full",
+    "action under_override full",
+    "action under_additive full",
+    "action alone partial_layer",
+    "action under_override partial_layer",
+    "action under_additive partial_layer",
+    "action alone partial_playable",
+    "action under_override partial_playable",
+    "action under_additive partial_playable",
+    "fx alone full",
+    "fx under_override full",
+    "fx under_additive full",
+    "fx alone partial_layer",
+    "fx under_override partial_layer",
+    "fx under_additive partial_layer",
+    "fx alone partial_playable",
+    "fx under_override partial_playable",
+    "fx under_additive partial_playable",
 ];
 
 /// The generic-rig hold probe is the fixture's body under a generic avatar whose controllers rest every layer but the
@@ -1589,11 +1610,18 @@ const RIG_HELD: [(&str, usize, usize); 42] = [
 /// parameter of its own. A hold case, in FX, adds one layer of its own raised to 0.25, 0.5 or 0.75 that holds those
 /// properties in a state with no motion, before or after it has played a clip of them, alone or under an additive layer
 /// that has played; a playable case lowers the Additive, Gesture, Action or FX playable to 0.25, 0.5 or 0.75, alone or
-/// under a layer at 0.5. Parameters, states and state times follow the reference; each case's wrong samples of its own
-/// bindings, while it plays and in the reset after it, are held to today's counts, as is the total.
+/// under a layer at 0.5. All samples follow the reference.
 #[test]
 fn each_generic_rig_hold_case_follows_its_reference_trace() {
-    held_cases_follow("generichold", &HOLD_HELD, HOLD_WRONG_SAMPLES);
+    let mut cases = Vec::new();
+    for context in ["alone", "under_additive"] {
+        for history in ["before", "after"] {
+            for weight in [25, 50, 75] {
+                cases.push(format!("hold w{weight} {history} {context}"));
+            }
+        }
+    }
+    held_cases_follow("generichold", cases, &["additive", "gesture", "action", "fx"]);
 }
 
 /// The generic-rig playable-weight probe is the hold probe's playable-weight cases of the Additive, Gesture and Action
@@ -1601,12 +1629,19 @@ fn each_generic_rig_hold_case_follows_its_reference_trace() {
 /// playable to 0.25, 0.5 or 0.75, alone or under a layer at 0.5. Every value follows the reference.
 #[test]
 fn each_generic_rig_playable_weight_case_follows_its_reference_trace() {
-    held_cases_follow("genericweight", &WEIGHT_HELD, WEIGHT_WRONG_SAMPLES);
+    held_cases_follow("genericweight", Vec::new(), &["additive", "gesture", "action"]);
 }
 
 /// Replays a generic-rig probe whose case n plays, among others, `HeldNode<n>`, `Held<n>` and `HeldParam<n>`, and
-/// compares each case's wrong samples of those bindings, while it plays and in the reset after it, and the total.
-fn held_cases_follow(probe: &str, held: &[(&str, usize, usize)], wrong_samples: usize) {
+/// checks those bindings are compared and every frame matches.
+fn held_cases_follow(probe: &str, mut held: Vec<String>, controllers: &[&str]) {
+    for controller in controllers {
+        for above in ["alone", "under_partial"] {
+            for weight in [25, 50, 75] {
+                held.push(format!("playable {controller} w{weight} {above}"));
+            }
+        }
+    }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = root.join(format!("fixtures/reference/{probe}-animator"));
     let avatar = avatar_core::read(&std::fs::read(root.join(format!("fixtures/unity-{probe}.glb"))).unwrap()).unwrap();
@@ -1626,8 +1661,7 @@ fn held_cases_follow(probe: &str, held: &[(&str, usize, usize)], wrong_samples: 
     let steps = reference::animator::steps(&dir);
     let cases: Vec<_> = steps.iter().enumerate().filter(|(_, s)| s.label.starts_with("case ")).collect();
     assert_eq!(cases.len(), held.len());
-    let mut found = Vec::new();
-    for (n, ((i, s), (name, _, _))) in cases.iter().zip(held).enumerate() {
+    for (n, ((i, s), name)) in cases.iter().zip(held).enumerate() {
         let id = n + 1;
         assert!(s.label.contains(&format!(": {id} {name}")), "{} is not {name}", s.label);
         let reset = &steps[i + 1];
@@ -1638,78 +1672,9 @@ fn held_cases_follow(probe: &str, held: &[(&str, usize, usize)], wrong_samples: 
         for k in &keys {
             assert!(rep.seen.contains_key(k), "{k} was never compared");
         }
-        let within = |frame: usize, frames: usize| {
-            rep.values.samples.range((frame, String::new())..(frame + frames, String::new())).filter(|(_, k)| keys.contains(k)).count()
-        };
-        found.push((*name, within(s.frame, s.frames), within(reset.frame, reset.frames)));
     }
-    assert_eq!(found, held, "wrong samples of each case's own bindings while it plays and in the reset after it");
-    assert_eq!(rep.values.samples.len(), wrong_samples, "values: {}", rep.values.summary(20));
+    assert_eq!(rep.values.wrong, 0, "values: {}", rep.values.summary(20));
 }
-
-const HOLD_WRONG_SAMPLES: usize = 179_330;
-
-const HOLD_HELD: [(&str, usize, usize); 36] = [
-    ("hold w25 before alone", 0, 0),
-    ("hold w50 before alone", 0, 0),
-    ("hold w75 before alone", 0, 0),
-    ("hold w25 after alone", 0, 0),
-    ("hold w50 after alone", 0, 0),
-    ("hold w75 after alone", 0, 0),
-    ("hold w25 before under_additive", 137, 1),
-    ("hold w50 before under_additive", 137, 1),
-    ("hold w75 before under_additive", 137, 1),
-    ("hold w25 after under_additive", 132, 1),
-    ("hold w50 after under_additive", 144, 1),
-    ("hold w75 after under_additive", 147, 1),
-    ("playable additive w25 alone", 150, 20),
-    ("playable additive w50 alone", 150, 20),
-    ("playable additive w75 alone", 150, 20),
-    ("playable additive w25 under_partial", 150, 20),
-    ("playable additive w50 under_partial", 150, 20),
-    ("playable additive w75 under_partial", 150, 20),
-    ("playable gesture w25 alone", 150, 20),
-    ("playable gesture w50 alone", 150, 20),
-    ("playable gesture w75 alone", 150, 20),
-    ("playable gesture w25 under_partial", 150, 20),
-    ("playable gesture w50 under_partial", 150, 20),
-    ("playable gesture w75 under_partial", 150, 20),
-    ("playable action w25 alone", 150, 20),
-    ("playable action w50 alone", 150, 20),
-    ("playable action w75 alone", 150, 20),
-    ("playable action w25 under_partial", 150, 20),
-    ("playable action w50 under_partial", 150, 20),
-    ("playable action w75 under_partial", 150, 20),
-    ("playable fx w25 alone", 0, 0),
-    ("playable fx w50 alone", 0, 0),
-    ("playable fx w75 alone", 0, 0),
-    ("playable fx w25 under_partial", 0, 0),
-    ("playable fx w50 under_partial", 0, 0),
-    ("playable fx w75 under_partial", 0, 0),
-];
-
-const WEIGHT_WRONG_SAMPLES: usize = 0;
-
-const WEIGHT_HELD: [(&str, usize, usize); 18] = [
-    ("playable additive w25 alone", 0, 0),
-    ("playable additive w50 alone", 0, 0),
-    ("playable additive w75 alone", 0, 0),
-    ("playable additive w25 under_partial", 0, 0),
-    ("playable additive w50 under_partial", 0, 0),
-    ("playable additive w75 under_partial", 0, 0),
-    ("playable gesture w25 alone", 0, 0),
-    ("playable gesture w50 alone", 0, 0),
-    ("playable gesture w75 alone", 0, 0),
-    ("playable gesture w25 under_partial", 0, 0),
-    ("playable gesture w50 under_partial", 0, 0),
-    ("playable gesture w75 under_partial", 0, 0),
-    ("playable action w25 alone", 0, 0),
-    ("playable action w50 alone", 0, 0),
-    ("playable action w75 alone", 0, 0),
-    ("playable action w25 under_partial", 0, 0),
-    ("playable action w50 under_partial", 0, 0),
-    ("playable action w75 under_partial", 0, 0),
-];
 
 /// A step that finds everything its blend reads as a blend that changed nothing left it takes that blend again, and
 /// gives the bits a step blending anew gives, through parameter changes, transitions and settling.
