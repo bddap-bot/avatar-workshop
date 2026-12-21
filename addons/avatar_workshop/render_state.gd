@@ -13,9 +13,13 @@ const SQUARE_ROOT_SCENE_BUFFER := "avatar_workshop/rendering/square_root_scene_b
 const AMBIENT_UNIFORM := &"avatar_ambient"
 ## The global uniform materials built after the first `set_clock` read in place of `TIME`.
 const CLOCK_UNIFORM := &"avatar_clock"
+## AudioLink's texture of what the host plays, which Poiyomi's AudioLink terms read.
+const AUDIO_LINK_UNIFORM := &"audio_link"
 ## The key under which `AvatarScene.pack` gives each material record the names its shader reads properties under
 ## (`AvatarModel.renamed_properties`).
 const RENAMED := "renamed"
+## The record's Poiyomi AudioLink terms as the core reads them (`AvatarModel.audio_link`), where it has any.
+const AUDIO_LINK_TERMS := "avatar_workshop_audio_link_terms"
 ## Where a record collects the property and keyword names its builder reads, which `AvatarScene.nearest_ports`
 ## reports the rest of as undrawn.
 const READ := "avatar_workshop_read"
@@ -78,6 +82,7 @@ static var _sampled := {}
 static var _sampled_token := RegEx.create_from_string("\\b(?:FILTER|SAMPLING)_(\\w+)")
 static var _lock := Mutex.new()
 static var _ambient_declared := false
+static var _audio_link_declared := false
 static var _clock_set := false
 static var _built_on_time := false
 static var _terms := false
@@ -573,6 +578,18 @@ static func declare_ambient() -> void:
 	if not _ambient_declared:
 		RenderingServer.global_shader_parameter_add(AMBIENT_UNIFORM, RenderingServer.GLOBAL_VAR_TYPE_VEC3, Vector3.ZERO)
 		_ambient_declared = true
+	_lock.unlock()
+
+
+## Declares `AUDIO_LINK_UNIFORM`, which a shader reading it needs before it compiles, unless the project declares it.
+static func declare_audio_link() -> void:
+	_lock.lock()
+	if not _audio_link_declared:
+		if not ProjectSettings.has_setting("shader_globals/%s" % AUDIO_LINK_UNIFORM):
+			# Godot binds white for an unset sampler, which would read every band as full.
+			var silence := ImageTexture.create_from_image(Image.create(128, 32, false, Image.FORMAT_RF))
+			RenderingServer.global_shader_parameter_add(AUDIO_LINK_UNIFORM, RenderingServer.GLOBAL_VAR_TYPE_SAMPLER2D, silence)
+		_audio_link_declared = true
 	_lock.unlock()
 
 

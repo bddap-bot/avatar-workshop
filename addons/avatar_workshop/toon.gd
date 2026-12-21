@@ -22,6 +22,8 @@ const DECAL_KEYWORDS: Array[String] = ["GEOM_TYPE_BRANCH", "GEOM_TYPE_BRANCH_DET
 const DECAL_TOGGLES: Array[String] = ["_DecalEnabled", "_DecalEnabled1", "_DecalEnabled2", "_DecalEnabled3"]
 const MATCAP_KEYWORDS: Array[String] = ["POI_MATCAP0", "COLOR_GRADING_HDR_3D"]
 const MATCAP_TOGGLES: Array[String] = ["_MatcapEnable", "_Matcap2Enable"]
+## avatar_core's `audio_link::poiyomi::Band` values, in the order of Poiyomi's band selector.
+const AUDIO_LINK_BANDS: Array[String] = ["bass", "lowMid", "highMid", "treble", "volume"]
 ## The keyword that compiles in each of Poiyomi's four emissions; `_EnableEmission`, numbered past the first, sets it.
 const EMISSION_KEYWORDS: Array[String] = ["_EMISSION", "POI_EMISSION_1", "POI_EMISSION_2", "POI_EMISSION_3"]
 ## The shadow defaults each shader declares; lilToon samples its shadow colour texture at the main texture's UVs and
@@ -81,7 +83,7 @@ static func _outline(record: Dictionary, textures: Array, base: Dictionary, defi
 	var d: Array[String] = ["OUTLINE"]
 	# Poiyomi's outline pass draws no matcap, rim light, decal, CubeMap, emission or clear coat.
 	for x in defines:
-		if not (x.begins_with("MATCAP") or x.begins_with("RIM") or x.begins_with("DECAL") or x.begins_with("CUBEMAP") or x.begins_with("EMISSION") or x == "FALLBACK_EMISSION" or x == "CLEARCOAT" or x == "OCCLUSION"):
+		if not (x.begins_with("MATCAP") or x.begins_with("RIM") or x.begins_with("DECAL") or x.begins_with("CUBEMAP") or x.begins_with("EMISSION") or x == "FALLBACK_EMISSION" or x == "CLEARCOAT" or x == "OCCLUSION" or x == "AUDIO_LINK"):
 			d.append(x)
 	if RenderState.number_or(record, "_OutlineSpace", 0.0) == 1.0:
 		d.append("OUTLINE_WORLD")
@@ -149,6 +151,7 @@ static func _poiyomi(record: Dictionary, textures: Array, cubemaps: Array, u: Di
 	var legacy := _saves_lighting_type(record)
 	_rims(record, textures, u, defines, legacy)
 	_emissions(record, textures, u, defines)
+	_audio_link(record, u, defines)
 	u.emission_post = RenderState.number_or(record, "_PPEmissionMultiplier", 1.0)
 	if defines.any(func(x: String) -> bool: return x.begins_with("MATCAP") or x.begins_with("RIM") or x == "DECAL_HUE" or x == "CUBEMAP") and RenderState.bind(record, textures, u, "_BumpMap", "normal_map"):
 		defines.append("NORMAL_MAPPED")
@@ -304,7 +307,7 @@ static func _decals(record: Dictionary, textures: Array, u: Dictionary, defines:
 
 ## Poiyomi's first two matcaps (README.md, "lilToon and Poiyomi"), each where `_compiled` compiles it in: MATCAP0 and MATCAP1.
 static func _matcaps(record: Dictionary, textures: Array, u: Dictionary, defines: Array[String]) -> void:
-	var floats := {"border": PackedFloat32Array(), "rotation": PackedFloat32Array(), "smoothness": PackedFloat32Array(), "base_mix": PackedFloat32Array(), "screen": PackedFloat32Array(), "emission": PackedFloat32Array(), "alpha_override": PackedFloat32Array(), "normal": PackedFloat32Array()}
+	var floats := {"border": PackedFloat32Array(), "rotation": PackedFloat32Array(), "smoothness": PackedFloat32Array(), "base_mix": PackedFloat32Array(), "screen": PackedFloat32Array(), "emission": PackedFloat32Array(), "alpha_override": PackedFloat32Array(), "normal": PackedFloat32Array(), "intensity": PackedFloat32Array()}
 	var ints := {"uv_mode": PackedInt32Array(), "mask_invert": PackedInt32Array(), "global": PackedInt32Array(), "global_blend": PackedInt32Array()}
 	var vectors := {"st": PackedVector4Array(), "color": PackedVector4Array(), "blend": PackedVector4Array(), "mask_channel": PackedVector4Array(), "mask_st": PackedVector4Array()}
 	var circles := PackedVector3Array()
@@ -325,8 +328,8 @@ static func _matcaps(record: Dictionary, textures: Array, u: Dictionary, defines
 			u["matcap%d_mask" % i] = m.mask
 			vectors.mask_st[i] = m.mask_st
 		var c: Color = RenderState.color_or(record, p + "Color", Color.WHITE)
-		var intensity := RenderState.number_or(record, p + "Intensity", 1.0)
-		vectors.color.append(Vector4(c.r * intensity, c.g * intensity, c.b * intensity, c.a))
+		vectors.color.append(Vector4(c.r, c.g, c.b, c.a))
+		floats.intensity.append(RenderState.number_or(record, p + "Intensity", 1.0))
 		vectors.blend.append(Vector4(RenderState.number_or(record, p + "Replace", 1.0 if i == 0 else 0.0), RenderState.number_or(record, p + "Multiply", 0.0), RenderState.number_or(record, p + "Add", 0.0), RenderState.number_or(record, p + "Mixed", 0.0)))
 		vectors.mask_channel.append(RenderState.channel(record, p + "MaskChannel"))
 		ints.uv_mode.append(int(RenderState.number_or(record, p + "UVMode", 1.0)))
@@ -524,6 +527,34 @@ static func _emissions(record: Dictionary, textures: Array, u: Dictionary, defin
 	for table: Dictionary in [floats, ints, vectors]:
 		for k: String in table:
 			u["emission_" + k] = table[k]
+
+
+## Poiyomi's AudioLink terms as the core reads them from the record (`RenderState.AUDIO_LINK_TERMS`), over the host's global
+## texture `audio_link`: the first emission's add, multiply and centre-out, and each matcap's intensity, emission and
+## alpha adds, as AUDIO_LINK.
+static func _audio_link(record: Dictionary, u: Dictionary, defines: Array[String]) -> void:
+	var terms: Variant = record.get(RenderState.AUDIO_LINK_TERMS)
+	if not terms is Dictionary:
+		return
+	defines.append("AUDIO_LINK")
+	RenderState.declare_audio_link()
+	u.audio_link_on = 1.0 if RenderState.number_or(record, terms.anim_toggle_property, terms.anim_toggle) != 0.0 else 0.0
+	u.audio_link_texel = PackedInt32Array(terms.texels)
+	var bands := PackedInt32Array()
+	var ranges := PackedVector2Array()
+	var emission: Variant = terms.get("emission")
+	var slots: Array = [emission.get("add") if emission is Dictionary else null, emission.get("multiply") if emission is Dictionary else null, emission.get("center_out") if emission is Dictionary else null]
+	for slot in 2:
+		var m: Variant = terms.matcaps[slot]
+		for k: String in ["intensity_add", "emission_add", "alpha_add"]:
+			slots.append(m.get(k) if m is Dictionary else null)
+	for t: Variant in slots:
+		bands.append(AUDIO_LINK_BANDS.find(t.band) if t is Dictionary else -1)
+		ranges.append(Vector2(t.range[0], t.range[1]) if t is Dictionary else Vector2.ZERO)
+	u.audio_link_band = bands
+	u.audio_link_range = ranges
+	if slots[2] is Dictionary:
+		u.audio_link_center_out = Vector2(slots[2].size, slots[2].duration)
 
 
 ## The linear colour `name`, or the theme colour its `theme` index picks (1 to 4, as poiThemeColor reads it).

@@ -242,6 +242,7 @@ fn a_poiyomi_material_s_terms_come_from_its_resolved_properties() {
             anim_toggle: 0.5,
             anim_toggle_property: "_AudioLinkAnimToggle_Locked".into(),
             smoothing: [0.75, 0.25, 0.0, 0.0],
+            texels: [28 * WIDTH + 3, 29 * WIDTH + 11, 2 * WIDTH, 3 * WIDTH, VU.1 * WIDTH + VU.0],
             emission: Some(Emission {
                 add: Some(Term { band: Band::HighMid, range: [0.0, 3.0] }),
                 multiply: None,
@@ -304,6 +305,7 @@ fn poiyomi_reads_a_level_unsmoothed_smoothed_or_as_the_vu() {
     assert_eq!(poiyomi::level(&t, Band::HighMid, 1.0), 0.1);
     assert_eq!(poiyomi::level(&t, Band::Volume, 0.5), 0.8);
     assert_eq!(poiyomi::level(&t, Band::HighMid, -1.0), 0.7, "smoothing below 0 stays on the filtered values");
+    assert_eq!(poiyomi::texel(Band::HighMid, 0.25), 30 * WIDTH + 11, "the texel a level reads");
 }
 
 #[test]
@@ -313,6 +315,7 @@ fn poiyomi_s_emission_strength_adds_multiplies_then_adds_the_center_out() {
         anim_toggle: 1.0,
         anim_toggle_property: "_AudioLinkAnimToggle".into(),
         smoothing: [0.0; 4],
+        texels: [0, WIDTH, 2 * WIDTH, 3 * WIDTH, VU.1 * WIDTH + VU.0],
         emission: Some(Emission { add: Some(Term { band: Band::Bass, range: [1.0, 3.0] }), multiply: Some(Term { band: Band::LowMid, range: [2.0, 6.0] }), center_out: None }),
         matcaps: [None, None, None, None],
     };

@@ -451,8 +451,8 @@ scrolling over the mesh's position or vertex colour and blinking at their speeds
 the lit colour toward their clamped sum by its greatest channel, and then all of them add past it. Past a greatest
 channel of one, Poiyomi's lerp overshoots and clamps the lit colour at zero before they add; here none of the lit
 colour is left, which agrees where the lit colour or that channel of the replacing colour is zero. The lerp also takes
-from point and spot lights, which Poiyomi adds after it. They are drawn as with no AudioLink texture, as in a
-world without AudioLink. The post-processing emission multiplier scales all of Poiyomi's emission. Godot adds the scene's ambient light outside that clamp and unshadowed, and clamps each light
+from point and spot lights, which Poiyomi adds after it. AudioLink moves the first emission's strength and each
+matcap's intensity, emission and alpha ([below](#audiolink)). The post-processing emission multiplier scales all of Poiyomi's emission. Godot adds the scene's ambient light outside that clamp and unshadowed, and clamps each light
 on its own, so several lights or strong ambient light read brighter than either shader draws them; Poiyomi's Flat
 mode in its own light colour mode takes the ambient light under its cap once the host gives `RenderState.set_ambient`
 the environment, again whenever its ambient light changes, which must be a colour source (one global value, whichever
@@ -541,12 +541,20 @@ matcap slot's alpha, emission and intensity adds. Terms that change nothing at a
 is read as the material's shader reads it from the [material record](docs/model.md): its declared value, else that of
 its locked shader's renamed property, else its saved value, else Poiyomi's default. `level`, `Terms::levels` and
 `Terms::emission_strength` evaluate Poiyomi's arithmetic over a texture on the CPU, the reference each runtime's
-shader is checked against.
+shader is checked against; `Terms::texels` names the texel each band is read at through its smoothing.
+
+`AvatarScene.pack` gives each record its terms (`RenderState.AUDIO_LINK_TERMS`), and `toon.gd` draws a Poiyomi record that
+has any with that arithmetic over the global shader uniform `audio_link` (`RenderState.AUDIO_LINK_UNIFORM`), the
+texture the host keeps there: `RenderState.declare_audio_link()` declares it, silent, unless the project does. The anim toggle is a material property like any other, so a clip that animates it turns
+AudioLink on and off. The outline pass draws none of it.
 
 `cargo test --test audio_link` checks the bands against values an out-of-tree numpy port of AudioLink's passes gave
 for the same synthetic stereo signal, a 300 Hz tone filling the low mids alone, silence, short and non-finite input,
 the history's roll, the filtered values' time constant, the VU and autogain, and the terms and Poiyomi's arithmetic
 on constructed materials and textures.
+`tests/render.sh audio_link_render.gd` draws Poiyomi quads over a synthetic texture and requires the first
+emission's add, multiply and centre-out, an anim toggle animated off, and a matcap's intensity and emission adds to glow
+as that arithmetic gives.
 
 ## Tests
 

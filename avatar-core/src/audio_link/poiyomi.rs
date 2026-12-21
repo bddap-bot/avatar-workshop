@@ -76,6 +76,8 @@ pub struct Terms {
     pub anim_toggle_property: String,
     /// Per band, bass to treble.
     pub smoothing: [f32; 4],
+    /// Where in the texture the material reads each band through its smoothing, indexed by [`Band`] (`texel`).
+    pub texels: [usize; 5],
     pub emission: Option<Emission>,
     /// Slot 0 is the matcap `_Matcap`, slot 1 `_Matcap2`, and so on.
     pub matcaps: [Option<Matcap>; 4],
@@ -138,10 +140,12 @@ pub fn terms(material: &Material) -> Option<Terms> {
             })
             .filter(|m| m.alpha_add.is_some() || m.emission_add.is_some() || m.intensity_add.is_some())
     });
+    let smoothing = ["Bass", "LowMid", "HighMid", "Treble"].map(|band| scalar(material, &format!("_AudioLinkSmoothing{band}"), 0.0));
     Some(Terms {
         anim_toggle: scalar(material, toggle, 1.0),
         anim_toggle_property: material.resolve(toggle).map_or(toggle, |(key, _)| key).to_string(),
-        smoothing: ["Bass", "LowMid", "HighMid", "Treble"].map(|band| scalar(material, &format!("_AudioLinkSmoothing{band}"), 0.0)),
+        smoothing,
+        texels: Band::ALL.map(|band| texel(band, smoothing.get(band as usize).copied().unwrap_or(0.0))),
         emission,
         matcaps,
     })
@@ -150,14 +154,15 @@ pub fn terms(material: &Material) -> Option<Terms> {
 /// A band as Poiyomi reads it: unsmoothed its newest value, smoothed the filtered value whose filter is slower the
 /// more smoothing; the VU takes no smoothing.
 pub fn level(texture: &[f32; TEXELS], band: Band, smoothing: f32) -> f32 {
+    texture[texel(band, smoothing)]
+}
+
+pub fn texel(band: Band, smoothing: f32) -> usize {
     let row = band as usize;
     match band {
-        Band::Volume => texture[at(VU)],
-        _ if smoothing == 0.0 => texture[at((0, row))],
-        _ => {
-            let column = (((1.0 - smoothing) * 15.95) as usize).min(15);
-            texture[at((column, FILTERED.1 + row))]
-        }
+        Band::Volume => at(VU),
+        _ if smoothing == 0.0 => at((0, row)),
+        _ => at(((((1.0 - smoothing) * 15.95) as usize).min(15), FILTERED.1 + row)),
     }
 }
 

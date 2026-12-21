@@ -134,6 +134,7 @@ uniform vec3 matcap_circle[2];
 // A global mask's index plus one, 0 for none, and how it blends into the mask.
 uniform int matcap_global[2];
 uniform int matcap_global_blend[2];
+uniform float matcap_intensity[2];
 // An unbound decal texture samples white, so its slot draws its colour alone.
 uniform sampler2D decal0_texture : source_color, hint_default_white, FILTER_decal0_texture, repeat_enable;
 uniform sampler2D decal1_texture : source_color, hint_default_white, FILTER_decal1_texture, repeat_enable;
@@ -460,6 +461,53 @@ void decal(int i, vec4 colour, vec2 uv, vec4 masks, vec2 mesh_uv, bool front, fl
 }
 #endif
 
+#ifdef AUDIO_LINK
+// AudioLink's texture of what the host plays, 128 by 32 texels in AudioLink's layout.
+global uniform sampler2D audio_link;
+uniform float audio_link_on = 0.0;
+// The texel, row * 128 + column, each band and the VU is read at through its smoothing.
+uniform int audio_link_texel[5];
+// Each term's band, -1 where it is absent, and its value at a silent and a full band: the first emission's add,
+// multiply and centre-out, then each matcap's intensity, emission and alpha adds.
+uniform int audio_link_band[9];
+uniform vec2 audio_link_range[9];
+uniform vec2 audio_link_center_out = vec2(0.0, 1.0);
+
+float audio_link_at(int texel) {
+	return texelFetch(audio_link, ivec2(texel % 128, texel / 128), 0).r;
+}
+
+// avatar_core's Term::value of term `k`, at silence while the anim toggle holds AudioLink off; its lerp spelled out
+// since `mix` rounds otherwise.
+float audio_link_term(int k) {
+	vec2 r = audio_link_range[k];
+	float level = audio_link_on != 0.0 ? audio_link_at(audio_link_texel[audio_link_band[k]]) : 0.0;
+	return r.x + (r.y - r.x) * level;
+}
+
+// avatar_core's Terms::emission_strength over `strength` where the surface faces the view by `n_dot_v`.
+float audio_link_strength(float strength, float n_dot_v) {
+	if (audio_link_on == 0.0) {
+		return strength;
+	}
+	if (audio_link_band[0] >= 0) {
+		strength += audio_link_term(0);
+	}
+	if (audio_link_band[1] >= 0) {
+		strength *= audio_link_term(1);
+	}
+	if (audio_link_band[2] >= 0) {
+		float d = audio_link_center_out.y;
+		float time = clamp(d >= 0.0 ? (1.0 - n_dot_v) * d : n_dot_v * n_dot_v * -d / (1.0 - d), 0.0, 1.0);
+		float history = audio_link_at(audio_link_band[2] * 128 + min(int(time * 128.0), 127));
+		float threshold = min(audio_link_center_out.x, 0.9999);
+		vec2 r = audio_link_range[2];
+		strength += r.x + (r.y - r.x) * clamp((history - threshold) / (1.0 - threshold), 0.0, 1.0);
+	}
+	return strength;
+}
+#endif
+
 #if defined(MATCAP0) || defined(MATCAP1)
 // Matcap `i`'s UVs in Unity's texture space, before its tiling and offset.
 vec2 matcap_uv(int i, vec3 normal, vec3 view, vec3 world_normal, vec3 world_view, mat3 to_view) {
@@ -488,6 +536,21 @@ vec2 matcap_uv(int i, vec3 normal, vec3 view, vec3 world_normal, vec3 world_view
 // blendMatcap.
 void matcap(int i, vec4 colour, vec4 masks, vec2 st, vec2 mesh_uv, inout vec4 base, inout vec3 glow) {
 	vec4 c = colour * matcap_color[i];
+	float intensity = matcap_intensity[i];
+	float lit = matcap_emission[i];
+#ifdef AUDIO_LINK
+	int k = 3 + i * 3;
+	if (audio_link_band[k] >= 0) {
+		intensity = max(0.0, intensity + audio_link_term(k));
+	}
+	if (audio_link_band[k + 1] >= 0) {
+		lit += audio_link_term(k + 1);
+	}
+	if (audio_link_band[k + 2] >= 0) {
+		c.a = clamp(c.a + audio_link_term(k + 2), 0.0, 1.0);
+	}
+#endif
+	c.rgb *= intensity;
 	c.rgb = mix(c.rgb, c.rgb * base.rgb, matcap_base_mix[i]);
 	float m = channel(masks, matcap_mask_channel[i], matcap_mask_invert[i]);
 	if (matcap_circle[i].x != 0.0) {
@@ -503,7 +566,7 @@ void matcap(int i, vec4 colour, vec4 masks, vec2 st, vec2 mesh_uv, inout vec4 ba
 	base.rgb += c.rgb * matcap_blend[i].z * share;
 	base.rgb = mix(base.rgb, 1.0 - (1.0 - base.rgb) * (1.0 - c.rgb), matcap_screen[i] * share);
 	base.rgb = mix(base.rgb, base.rgb + base.rgb * c.rgb, matcap_blend[i].w * share);
-	glow += c.rgb * matcap_emission[i] * share;
+	glow += c.rgb * lit * share;
 }
 
 // One matcap slot, its texture sampled at the mip level its smoothness picks among the texture's.
@@ -534,9 +597,15 @@ float coat_visibility(float brdf, vec3 light, float facing) {
 #ifdef EMITS
 // Emission `i` by Poiyomi's applyEmission: its map sample `map` and mask `m` over the base colour `base`, the share
 // that replaces the lit colour added to `replaced` and the whole to `glow`.
-void emit(int i, vec4 map, float m, vec3 base, vec3 at, float time, inout vec3 replaced, inout vec3 glow) {
+void emit(int i, vec4 map, float m, vec3 base, vec3 at, float time, float facing, inout vec3 replaced, inout vec3 glow) {
 	vec3 c = map.rgb * mix(vec3(1.0), base, emission_base_mix[i]) * emission_color[i];
-	float strength = emission_strength[i] * map.a;
+	float strength = emission_strength[i];
+#ifdef AUDIO_LINK
+	if (i == 0) {
+		strength = audio_link_strength(strength, facing);
+	}
+#endif
+	strength *= map.a;
 #ifdef EMISSION_SCROLL
 	if (emission_scroll[i] != 0) {
 		float phase = dot(at, emission_scroll_direction[i]) - (time + emission_scroll_offset[i]) * emission_scroll_velocity[i];
@@ -741,7 +810,7 @@ void fragment() {
 #else
 	float mask0 = EMISSION_UNMASKED(0);
 #endif
-	emit(0, map0, mask0, base.rgb, EMISSION_AT(0), CLOCK, replaced, glow);
+	emit(0, map0, mask0, base.rgb, EMISSION_AT(0), CLOCK, abs(dot(NORMAL, VIEW)), replaced, glow);
 #endif
 #ifdef EMISSION1
 #ifdef EMISSION1_MAP
@@ -754,7 +823,7 @@ void fragment() {
 #else
 	float mask1 = EMISSION_UNMASKED(1);
 #endif
-	emit(1, map1, mask1, base.rgb, EMISSION_AT(1), CLOCK, replaced, glow);
+	emit(1, map1, mask1, base.rgb, EMISSION_AT(1), CLOCK, abs(dot(NORMAL, VIEW)), replaced, glow);
 #endif
 #ifdef EMISSION2
 #ifdef EMISSION2_MAP
@@ -767,7 +836,7 @@ void fragment() {
 #else
 	float mask2 = EMISSION_UNMASKED(2);
 #endif
-	emit(2, map2, mask2, base.rgb, EMISSION_AT(2), CLOCK, replaced, glow);
+	emit(2, map2, mask2, base.rgb, EMISSION_AT(2), CLOCK, abs(dot(NORMAL, VIEW)), replaced, glow);
 #endif
 #ifdef EMISSION3
 #ifdef EMISSION3_MAP
@@ -780,7 +849,7 @@ void fragment() {
 #else
 	float mask3 = EMISSION_UNMASKED(3);
 #endif
-	emit(3, map3, mask3, base.rgb, EMISSION_AT(3), CLOCK, replaced, glow);
+	emit(3, map3, mask3, base.rgb, EMISSION_AT(3), CLOCK, abs(dot(NORMAL, VIEW)), replaced, glow);
 #endif
 	EMISSION += glow;
 #endif

@@ -44,6 +44,9 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 	for i in records.size():
 		if records[i] is Dictionary:
 			records[i][RenderState.RENAMED] = model.renamed_properties(i)
+			var terms: Variant = model.audio_link(i)
+			if terms is Dictionary:
+				records[i][RenderState.AUDIO_LINK_TERMS] = terms
 	var named := {}
 	_name_all(root, root, named)
 	var skeletons: Array[NodePath] = []
