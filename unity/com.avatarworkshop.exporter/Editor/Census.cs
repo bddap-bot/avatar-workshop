@@ -72,7 +72,8 @@ namespace AvatarWorkshop.Exporter
                 o.Add("renderers", renderers.Select(r => (object)Renderer(r)).ToList());
                 o.Add("particleSystems", all.OfType<ParticleSystem>().Select(p => (object)ParticleCensus(p)).ToList());
                 var ps = descriptor.customExpressions ? descriptor.expressionParameters : null;
-                o.Add("parameters", (ps != null && ps.parameters != null ? ps.parameters : new VRCExpressionParameters.Parameter[0]).Select(p => (object)p.name).ToList());
+                var parameters = ps == null ? VRC.SDK3.Editor.VRCExpressionParametersEditor.GetDefaultParameters() : ps.parameters;
+                o.Add("parameters", (parameters ?? Array.Empty<VRCExpressionParameters.Parameter>()).Select(p => (object)p.name).ToList());
                 var controls = new List<object>();
                 MenuControls(descriptor.customExpressions ? descriptor.expressionsMenu : null, new HashSet<VRCExpressionsMenu>(), controls);
                 o.Add("menuControls", controls);

@@ -382,6 +382,8 @@ impl Evaluator {
     pub fn evaluate_clocked(&mut self, input: &Input, animator_dt: f32) -> &Output {
         if animator_dt > 0.0 {
             self.animator.step(animator_dt);
+        } else {
+            self.animator.read_builtins();
         }
         let values = self.animator.values();
         let mut locals = self.nodes.rest.clone();

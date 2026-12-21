@@ -281,7 +281,8 @@ namespace AvatarWorkshop.Exporter
                 lids.Add("lookingUp", Lids(e.eyelidsLookingUp));
                 lids.Add("lookingDown", Lids(e.eyelidsLookingDown));
             }
-            else if (d.enableEyeLook && e.eyelidType == VRCAvatarDescriptor.EyelidType.Blendshapes && e.eyelidsSkinnedMesh != null && e.eyelidsSkinnedMesh.sharedMesh != null && Node(e.eyelidsSkinnedMesh.transform) is int lm)
+            // The emulator drives assigned blink shapes even with gaze disabled.
+            else if (e.eyelidType == VRCAvatarDescriptor.EyelidType.Blendshapes && e.eyelidsSkinnedMesh != null && e.eyelidsSkinnedMesh.sharedMesh != null && Node(e.eyelidsSkinnedMesh.transform) is int lm)
             {
                 var mesh = e.eyelidsSkinnedMesh.sharedMesh;
                 lids = new Obj { { "type", "blendShapes" }, { "mesh", lm } };
@@ -615,8 +616,10 @@ namespace AvatarWorkshop.Exporter
         {
             var list = new List<object>();
             var ps = descriptor.customExpressions ? descriptor.expressionParameters : null;
-            if (ps == null || ps.parameters == null) return list;
-            foreach (var p in ps.parameters)
+            // An absent asset gets the SDK defaults. An explicitly empty asset stays empty.
+            var parameters = ps == null ? VRC.SDK3.Editor.VRCExpressionParametersEditor.GetDefaultParameters() : ps.parameters;
+            if (parameters == null) return list;
+            foreach (var p in parameters)
             {
                 if (string.IsNullOrEmpty(p.name)) continue;
                 object value = p.valueType switch
@@ -625,7 +628,7 @@ namespace AvatarWorkshop.Exporter
                     VRCExpressionParameters.ValueType.Bool => new Obj { { "bool", p.defaultValue != 0 } },
                     _ => (object)new Obj { { "float", p.defaultValue } },
                 };
-                list.Add(new Obj { { "name", p.name }, { "default", value }, { "saved", p.saved }, { "synced", p.networkSynced } });
+                list.Add(new Obj { { "name", p.name }, { "default", value }, { "saved", ps != null && p.saved }, { "synced", ps == null || p.networkSynced } });
             }
             return list;
         }

@@ -17,6 +17,18 @@ fn input(dt: f32) -> Input<'static> {
 }
 
 #[test]
+fn host_inputs_are_visible_before_the_graph_advances() {
+    use avatar_core::model::{Parameter, ParameterValue};
+    let mut avatar = fixture();
+    avatar.model.parameters.insert(0, Parameter { name: "VRMode".into(), default: ParameterValue::Int(0), synced: false, saved: false });
+    let mut ev = Evaluator::new(&avatar).unwrap();
+    ev.set_builtin("VRMode", 1.0);
+    ev.evaluate(&input(0.0));
+    assert_eq!(ev.animator().get("VRMode"), Some(1.0));
+    assert!(ev.animator().states().iter().all(|s| s.current_time == 0.0 && s.next.is_none()));
+}
+
+#[test]
 fn two_reference_runs_are_identical() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/reference/fixture-animator");
     let avatar = fixture();

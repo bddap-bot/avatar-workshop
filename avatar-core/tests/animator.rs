@@ -764,8 +764,11 @@ fn a_layer_starts_in_its_default_state() {
     let (default_name, other_name) = (state_machine.states.iter().find(|s| s.id == default).unwrap().name.clone(), other.name.clone());
     state_machine.entry_transitions.push(EntryTransition { destination: Destination::State { id: other.id }, conditions: vec![], mute: false, solo: false });
     let mut a = Animator::new(&avatar);
-    a.step(1.0 / 60.0);
     let gesture = a.playable_kinds().iter().position(|k| *k == PlayableLayerType::Gesture).unwrap();
+    let initial = a.states().into_iter().find(|s| gesture == s.playable && s.layer == 0).unwrap();
+    assert!(initial.current.ends_with(&format!(".{default_name}")));
+    assert_eq!(initial.current_time, 0.0);
+    a.step(1.0 / 60.0);
     let state = a.states().into_iter().find(|s| s.playable == gesture && s.layer == 0).unwrap().current;
     assert!(state.ends_with(&format!(".{default_name}")), "started in {state}, not {default_name} (the entry node leads to {other_name})");
 }

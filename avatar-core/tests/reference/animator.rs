@@ -515,23 +515,31 @@ impl Run {
         let heads = heads(&self.dir);
         let builtin: BTreeSet<&str> = BUILT_INS.iter().map(|b| b.0).collect();
         let kinds = ev.animator().playable_kinds();
-        let order: Vec<usize> = kinds
-            .iter()
-            .map(|k| avatar_core::animator::PLAYABLE_ORDER.iter().position(|o| o == k).unwrap())
-            .collect();
+        // The mixer reserves a slot for each descriptor layer, even one without a controller.
+        let layers: Vec<_> = avatar_core::animator::PLAYABLE_ORDER.into_iter().filter(|k| self.avatar.model.layers.contains_key(k)).collect();
+        let order: Vec<_> = kinds.iter().map(|k| layers.iter().position(|o| o == k).unwrap()).collect();
+        // Update starts the graph at counter 1, then increments before applying the blink.
+        // A positive graph time at frame zero therefore starts at counter 2.
+        let eye_frame = |f| if created == 0 && times[&created] > 0.0 { f + 2 } else { f };
         let blink_shape = match &self.avatar.model.descriptor.eyes.eyelids {
             avatar_core::model::Eyelids::BlendShapes { mesh, blink: Some(n), .. } => Some(Target::BlendShape(mesh.0, n.clone())),
             _ => None,
         };
         // The emulator binds the animator during the blink window of its first frame, so the eyelid's bound default
         // is the shut shape.
-        if let Some(t) = blink_shape.as_ref().filter(|_| emulator_blink(created)) {
+        if let Some(t) = blink_shape.as_ref().filter(|_| emulator_blink(eye_frame(created))) {
             ev.bind_default(t, 100.0);
         }
         let keys: Vec<(String, Key)> = values.keys().filter_map(|k| self.key(k).map(|t| (k.clone(), t))).collect();
-        let materials: Vec<String> = self.avatar.gltf["materials"]
+        let materials: Vec<&str> = self.avatar.gltf["materials"]
             .as_array()
-            .map(|a| a.iter().map(|m| m["name"].as_str().unwrap_or("").to_string()).collect())
+            .map(|a| {
+                a.iter().enumerate().map(|(i, m)| match m["name"].as_str() {
+                    // The exporter's glTF placeholder represents an empty Unity material slot.
+                    Some("missing") if self.avatar.model.materials[i].shader_name.is_empty() => "null",
+                    name => name.unwrap_or(""),
+                }).collect()
+            })
             .unwrap_or_default();
         let index: HashMap<Target, usize> = ev.animator().targets().iter().enumerate().map(|(i, t)| (t.clone(), i)).collect();
         let inputs = inputs(&self.dir);
@@ -591,7 +599,7 @@ impl Run {
             if let Some(h) = f.checked_sub(1).and_then(|g| heads.get(&g)) {
                 ev.set_head(*h);
             }
-            ev.set_eyes(emulator_blink(f) as u8 as f32, 0.0, 0.0);
+            ev.set_eyes(emulator_blink(eye_frame(f)) as u8 as f32, 0.0, 0.0);
             let mut dt = 0.0;
             if let Some(&t) = times.get(&f) {
                 assert!(t >= clock, "the graph's time went back at frame {f}");
@@ -704,7 +712,7 @@ impl Run {
             }
             let weights = anim.weights();
             let curves = anim.curve_parameters();
-            let slot = |pi: usize| kinds.iter().position(|k| *k == avatar_core::animator::PLAYABLE_ORDER[pi]);
+            let slot = |pi: usize| order.iter().position(|&i| i == pi);
             let scalar = |rep: &mut Report, k: &str, got: Option<f32>, want: &str| {
                 let Some(v) = got else { return };
                 let w: f32 = want.parse().unwrap();
@@ -787,7 +795,7 @@ impl Run {
                     Key::Slot(t) => {
                         let Some(v) = get(t) else { continue };
                         rep.values.compared += 1;
-                        let got = materials.get(v as usize).map(String::as_str).unwrap_or("null");
+                        let got = materials.get(v as usize).copied().unwrap_or("null");
                         if got != want {
                             rep.values.note(k, f, format!("{got} (want {want})"));
                         }

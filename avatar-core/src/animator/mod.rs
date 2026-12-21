@@ -1028,7 +1028,11 @@ impl Animator {
                         };
                         (cur, t, Some(name(a.to.state)), Some(a.to.time))
                     }
-                    None => (held.map_or_else(|| "#00000000".to_string(), |c| name(c.state)), held.map_or(0.0, |c| c.time), None, None),
+                    None => {
+                        // The graph exposes the default state before its first update runs entry behaviours.
+                        let state = held.map(|c| c.state).or_else(|| p.rt.default_state(li));
+                        (state.map_or_else(|| "#00000000".to_string(), name), held.map_or(0.0, |c| c.time), None, None)
+                    }
                 };
                 out.push(LayerState { playable: pi, layer: li, name: p.rt.layer_defs[li].name.clone(), current, current_time, next, next_time });
             }
@@ -1085,13 +1089,17 @@ impl Animator {
         }
     }
 
-    /// Advances the animator by `dt` seconds and evaluates it.
-    pub fn step(&mut self, dt: f32) {
+    pub(crate) fn read_builtins(&mut self) {
         for (k, i) in self.built_in_parameters.iter().enumerate() {
             let Some(&i) = i.as_ref() else { continue };
             let lagging = k == VISEME || k == TRACKING_TYPE;
             self.parameters[i].value = if lagging { self.normalized[k] } else { self.builtins[k] };
         }
+    }
+
+    /// Advances the animator by `dt` seconds and evaluates it.
+    pub fn step(&mut self, dt: f32) {
+        self.read_builtins();
         for p in &mut self.parameters {
             if p.expression && p.synced {
                 match p.kind {

@@ -368,6 +368,12 @@ impl ControllerRt {
         l.flat.as_ref()?.states.get(&state)?.motion.as_ref()
     }
 
+    pub fn default_state(&self, layer: usize) -> Option<StateId> {
+        let src = self.layers[layer].synced.as_ref().map_or(layer, |s| s.0);
+        let flat = self.layers[src].flat.as_ref()?;
+        flat.machines.get(&flat.root)?.default_state
+    }
+
     pub fn state(&self, layer: usize, id: StateId) -> Option<&State> {
         let l = &self.layers[layer];
         let src = match &l.synced {
@@ -646,9 +652,7 @@ impl ControllerRt {
         self.layers[li].snapped = None;
         if !self.layers[li].started {
             self.layers[li].started = true;
-            let flat = self.layers[li].flat.as_ref().unwrap();
-            let start = flat.machines.get(&flat.root).and_then(|m| m.default_state);
-            if let Some(s) = start {
+            if let Some(s) = self.default_state(li) {
                 self.layers[li].current = Some(Playing { state: s, time: 0.0, direct_starts: Vec::new(), prev_time: 0.0 });
                 entered.push(Entered { layer: li, state: s, behaviours: self.behaviours_of(li, s) });
             }
