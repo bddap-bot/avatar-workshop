@@ -4048,6 +4048,42 @@ fn filters_decide_by_toucher() {
     assert!(!p.is_grabbed && !p.is_posed, "posing is not the wearer's");
 }
 
+#[test]
+fn tracked_capsules_replace_only_their_side_until_tracking_stops() {
+    use avatar_core::physbones::{PhysBones, Transform};
+    use glam::Vec3;
+    let avatar = avatar_core::read(&std::fs::read(path("fixtures/unity-synthetic.glb")).unwrap()).unwrap();
+    let mut pb = PhysBones::new(&avatar).unwrap();
+    let hands = |pb: &PhysBones| pb.hands(7, &Transform { translation: Vec3::Z, ..Transform::IDENTITY }, &[]);
+    let original = hands(&pb);
+    assert_eq!(original.len(), 2); // Left palm and index.
+    pb.track_hand(true, &[(Vec3::X, Vec3::Z, 0.01)]);
+    let both = hands(&pb);
+    assert_eq!(both.len(), 3);
+    assert_eq!(both[..2], original);
+    let right = both[2];
+    assert_eq!(right.player, 7);
+    assert_eq!(right.radius, 0.01);
+    let half = right.at.rotation * Vec3::Y * (right.height * 0.5 - right.radius);
+    assert!((right.at.translation + half).distance(Vec3::Z) < 1e-6);
+    assert!((right.at.translation - half).distance(Vec3::X) < 1e-6);
+    pb.track_hand(false, &[(Vec3::Y, Vec3::Y, 0.02)]);
+    let replaced = hands(&pb);
+    assert_eq!(replaced.len(), 2);
+    assert!(original.iter().all(|h| h.part != replaced[0].part));
+    assert_ne!(replaced[0].part, right.part);
+    assert_eq!(replaced[1], right);
+    pb.track_hand(true, &[(Vec3::Z, Vec3::Z, 0.01), (Vec3::Y, Vec3::X, 0.02)]);
+    let moved = hands(&pb);
+    assert_eq!(moved.len(), 3);
+    assert_eq!(moved[1].part, right.part);
+    assert_eq!(moved[1].at.translation, Vec3::Z);
+    assert_ne!(moved[2].part, right.part);
+    pb.track_hand(false, &[]);
+    pb.track_hand(true, &[]);
+    assert_eq!(hands(&pb), original);
+}
+
 /// Hands push a chain only when its collision filter admits their owner, whatever the chain's own colliders: the
 /// wearer's own hand collider, its node moved beside the tail's tip, and another player's beside it, the avatar moved
 /// and turned in the world.

@@ -820,6 +820,14 @@ impl AvatarEvaluator {
         self.evaluator.evaluate_clocked(&Input { dt, root, poses: &poses, held: &[], senders: &[], hands: &hands, sockets: &sockets }, animator_dt);
     }
 
+    /// One tracked hand as pairs of world-space capsule endpoints, radius in w. Empty restores the descriptor.
+    #[func]
+    fn track_hand(&mut self, is_right: bool, endpoints: PackedVector4Array) {
+        let xyz = |v: Vector4| Vec3::new(v.x, v.y, v.z);
+        let capsules: Vec<_> = endpoints.as_slice().chunks_exact(2).map(|p| (xyz(p[0]), xyz(p[1]), p[0].w)).collect();
+        self.evaluator.track_hand(is_right, &capsules);
+    }
+
     /// This avatar's hand and finger colliders after the last frame, named `player` for the avatars around it.
     #[func]
     fn hands(&self, player: i64) -> Gd<AvatarHands> {

@@ -102,12 +102,12 @@ pub fn standard_senders(descriptor: &Descriptor, humanoid: &Humanoid, nodes: &No
     standard(descriptor, humanoid, nodes).into_iter().map(|(_, s)| s).collect()
 }
 
-/// The standard senders of the descriptor's hand and finger colliders: where the avatar's hands touch PhysBones.
-pub(crate) fn standard_hands(descriptor: &Descriptor, humanoid: &Humanoid, nodes: &Nodes) -> Vec<model::ContactSender> {
-    standard(descriptor, humanoid, nodes).into_iter().filter(|(p, _)| matches!(p, Part::Hand(_) | Part::Finger(_))).map(|(_, s)| s).collect()
+/// Hand and finger senders paired with their side (true for right).
+pub(crate) fn standard_hands(descriptor: &Descriptor, humanoid: &Humanoid, nodes: &Nodes) -> Vec<(bool, model::ContactSender)> {
+    standard(descriptor, humanoid, nodes).into_iter().filter_map(|(right, s)| right.map(|r| (r, s))).collect()
 }
 
-fn standard(descriptor: &Descriptor, humanoid: &Humanoid, nodes: &Nodes) -> Vec<(Part, model::ContactSender)> {
+fn standard(descriptor: &Descriptor, humanoid: &Humanoid, nodes: &Nodes) -> Vec<(Option<bool>, model::ContactSender)> {
     use HumanBodyBone as H;
     let c = &descriptor.colliders;
     let all: [(&DescriptorCollider, Part, &str, &str); 14] = [
@@ -160,7 +160,8 @@ fn standard(descriptor: &Descriptor, humanoid: &Humanoid, nodes: &Nodes) -> Vec<
         if finger {
             collision_tags.extend(["Finger".to_string(), format!("Finger{side}")]);
         }
-        out.push((part, model::ContactSender {
+        let hand = (finger || matches!(part, Part::Hand(_))).then_some(side == "R");
+        out.push((hand, model::ContactSender {
             node: model::NodeIndex(node as u32),
             enabled: true,
             shape,

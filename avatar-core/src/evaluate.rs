@@ -298,6 +298,11 @@ impl Evaluator {
         self.physbones.release(physbone, pose, who)
     }
 
+    /// Supply the tracked capsules for one hand, or clear them on tracking loss.
+    pub fn track_hand(&mut self, is_right: bool, capsules: &[(Vec3, Vec3, f32)]) {
+        self.physbones.track_hand(is_right, capsules);
+    }
+
     pub fn physbones(&self) -> &PhysBones {
         &self.physbones
     }

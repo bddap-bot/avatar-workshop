@@ -136,6 +136,7 @@ struct Touch {
 /// One of the avatar's own hand or finger colliders: the descriptor's, placed where its standard sender is.
 #[derive(Clone, Copy, Debug)]
 struct OwnHand {
+    right: bool,
     node: usize,
     radius: f32,
     height: f32,
@@ -320,6 +321,7 @@ pub struct PhysBones {
     chains: Vec<Chain>,
     colliders: Vec<ColliderAt>,
     hands: Vec<OwnHand>,
+    tracked: [Vec<HandCollider>; 2],
     model: Vec<model::PhysBone>,
     /// The chains in the order they step: one reading a node below another's bones steps after it.
     order: Vec<usize>,
@@ -571,8 +573,9 @@ impl PhysBones {
             .collect();
         let hands = standard_hands(&model.descriptor, &model.humanoid, &nodes)
             .into_iter()
-            .filter_map(|s| match s.shape {
+            .filter_map(|(right, s)| match s.shape {
                 ContactShape::Capsule { radius, height } => Some(OwnHand {
+                    right,
                     node: s.node.0 as usize,
                     radius,
                     height,
@@ -588,6 +591,7 @@ impl PhysBones {
             chains,
             colliders,
             hands,
+            tracked: Default::default(),
             model: model.physbones.clone(),
             order,
             below,
@@ -602,6 +606,29 @@ impl PhysBones {
         })
     }
 
+    /// Replace one hand's descriptor colliders with world-space capsules (axis endpoints and radius).
+    /// An empty slice restores the descriptor. Keep part ids distinct across sides and tracking switches.
+    pub fn track_hand(&mut self, is_right: bool, capsules: &[(Vec3, Vec3, f32)]) {
+        let side = usize::from(is_right);
+        let hand = &mut self.tracked[side];
+        hand.clear();
+        for (i, &(a, b, radius)) in capsules.iter().enumerate() {
+            hand.push(HandCollider {
+                player: 0,
+                part: self.hands.len() + 2 * i + side,
+                at: Transform {
+                    translation: (a + b) * 0.5,
+                    rotation: Quat::from_rotation_arc(Vec3::Y, (b - a).normalize_or(Vec3::Y)),
+                    scale: Vec3::ONE,
+                },
+                radius,
+                height: a.distance(b) + 2.0 * radius,
+                position: Vec3::ZERO,
+                rotation: Quat::IDENTITY,
+            });
+        }
+    }
+
     /// The avatar's hand and finger colliders in the world, from the avatar root in the world and every node's pose in
     /// its space, as `player`'s.
     pub fn hands(&self, player: u64, root: &Transform, space: &[Transform]) -> Vec<HandCollider> {
@@ -609,6 +636,7 @@ impl PhysBones {
         self.hands
             .iter()
             .enumerate()
+            .filter(|(_, h)| self.tracked[usize::from(h.right)].is_empty())
             .map(|(part, h)| HandCollider {
                 player,
                 part,
@@ -618,6 +646,7 @@ impl PhysBones {
                 position: h.position,
                 rotation: h.rotation,
             })
+            .chain(self.tracked.iter().flatten().map(|h| HandCollider { player, ..*h }))
             .collect()
     }
 
