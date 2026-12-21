@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
 use avatar_core::audio_link::{self, AudioLink};
+use avatar_core::contacts::Sender;
 use avatar_core::evaluate::{Evaluator, Input};
 use avatar_core::model::material_channel;
 use avatar_core::particles::{Alignment, Look, RenderMode};
@@ -163,11 +164,12 @@ impl AvatarAudioLink {
     }
 }
 
-/// One avatar's hand and finger colliders after a frame, in the world, for the avatars around it.
+/// One avatar's hand colliders and body contact senders after a frame, in the world, for the avatars around it.
 #[derive(GodotClass)]
 #[class(no_init, base = RefCounted)]
 pub struct AvatarHands {
     hands: Vec<HandCollider>,
+    senders: Vec<Sender>,
 }
 
 /// One avatar's sockets after a frame, in the world, for the plugs of the avatars around it.
@@ -816,11 +818,19 @@ impl AvatarEvaluator {
         }
         let poses = std::mem::take(&mut self.poses);
         let sockets: Vec<Socket> = others.iter_shared().filter_map(|s| s.try_to::<Gd<AvatarSockets>>().ok()).flat_map(|s| s.bind().sockets.clone()).collect();
-        let hands: Vec<HandCollider> = others.iter_shared().filter_map(|h| h.try_to::<Gd<AvatarHands>>().ok()).flat_map(|h| h.bind().hands.clone()).collect();
-        self.evaluator.evaluate_clocked(&Input { dt, root, poses: &poses, held: &[], senders: &[], hands: &hands, sockets: &sockets }, animator_dt);
+        let mut hands = vec![];
+        let mut senders = vec![];
+        for peer in others.iter_shared().filter_map(|h| h.try_to::<Gd<AvatarHands>>().ok()) {
+            let peer = peer.bind();
+            hands.extend_from_slice(&peer.hands);
+            if !self.evaluator.contacts().receivers().is_empty() {
+                senders.extend_from_slice(&peer.senders);
+            }
+        }
+        self.evaluator.evaluate_clocked(&Input { dt, root, poses: &poses, held: &[], senders: &senders, hands: &hands, sockets: &sockets }, animator_dt);
     }
 
-    /// One tracked hand as pairs of world-space capsule endpoints, radius in w. Empty restores the descriptor.
+    /// World-space endpoint pairs (radius in w) for palm, index, middle, ring, little. Empty restores the descriptor.
     #[func]
     fn track_hand(&mut self, is_right: bool, endpoints: PackedVector4Array) {
         let xyz = |v: Vector4| Vec3::new(v.x, v.y, v.z);
@@ -828,10 +838,10 @@ impl AvatarEvaluator {
         self.evaluator.track_hand(is_right, &capsules);
     }
 
-    /// This avatar's hand and finger colliders after the last frame, named `player` for the avatars around it.
+    /// This avatar's hand colliders and body contact senders after the last frame, named by the low 32 bits of `player` for contacts.
     #[func]
     fn hands(&self, player: i64) -> Gd<AvatarHands> {
-        Gd::from_object(AvatarHands { hands: self.evaluator.hands(player.cast_unsigned()) })
+        Gd::from_object(AvatarHands { hands: self.evaluator.hands(player.cast_unsigned()), senders: self.evaluator.body_senders(player as u32) })
     }
 
     /// Writes the last frame's output to the bound scene, each particle multimesh placed at the root the frame was

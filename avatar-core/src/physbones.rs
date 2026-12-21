@@ -321,7 +321,7 @@ pub struct PhysBones {
     chains: Vec<Chain>,
     colliders: Vec<ColliderAt>,
     hands: Vec<OwnHand>,
-    tracked: [Vec<HandCollider>; 2],
+    pub(crate) tracked: [Vec<HandCollider>; 2],
     model: Vec<model::PhysBone>,
     /// The chains in the order they step: one reading a node below another's bones steps after it.
     order: Vec<usize>,

@@ -194,3 +194,44 @@ fn a_renderer_draws_only_under_active_ancestors() {
     assert!(e.shown(r), "the renderer draws under active nodes");
     assert!(!h.shown(r), "a renderer below an inactive node does not draw");
 }
+
+#[test]
+fn tracked_contacts_replace_one_side_for_self_and_others() {
+    let mut avatar = fixture();
+    let r = &mut avatar.model.contacts.receivers[0];
+    r.collision_tags = vec!["Finger".into()];
+    let node = r.node.0 as usize;
+    let mut ev = Evaluator::new(&avatar).unwrap();
+    let dt = 1.0 / 60.0;
+    ev.evaluate(&input(dt));
+    let descriptor = ev.body_senders(7);
+    assert!(descriptor.iter().any(|s| s.tags == ["Head"]));
+    assert!(descriptor.iter().any(|s| s.tags == ["Hand", "HandL"]));
+    let at = ev.output().space[node].translation;
+    let far = at + glam::Vec3::X;
+    ev.track_hand(false, &[(far, far, 0.03), (at, at, 0.01)]);
+    let peer = ev.body_senders(7);
+    let index = peer.iter().find(|s| s.tags.iter().any(|t| t == "Finger")).unwrap();
+    assert_eq!(index.tags, ["FingerIndex", "FingerIndexL", "Finger", "FingerL"]);
+    assert_eq!(index.at.translation, at);
+    assert_eq!(peer.len(), descriptor.len());
+    assert!(peer.iter().all(|s| s.owner == Toucher::Other && s.id >> 32 == 7));
+    for _ in 0..3 {
+        ev.evaluate(&input(dt));
+    }
+    assert_eq!(ev.animator().get("Proximity"), Some(1.0));
+    ev.track_hand(false, &[]);
+    ev.evaluate(&Input { senders: &peer, ..input(dt) });
+    ev.evaluate(&Input { senders: &peer, ..input(dt) });
+    assert_eq!(ev.animator().get("Proximity"), Some(0.0), "self only");
+    let r = &mut avatar.model.contacts.receivers[0];
+    r.allow_self = false;
+    r.allow_others = true;
+    let mut visitor = Evaluator::new(&avatar).unwrap();
+    visitor.evaluate(&input(0.0));
+    for _ in 0..3 {
+        visitor.evaluate(&Input { senders: &peer, ..input(dt) });
+    }
+    assert_eq!(visitor.animator().get("Proximity"), Some(1.0), "others only");
+    assert_eq!(ev.body_senders(7).iter().map(|s| s.id).collect::<Vec<_>>(), descriptor.iter().map(|s| s.id).collect::<Vec<_>>());
+}

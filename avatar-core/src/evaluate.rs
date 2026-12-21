@@ -298,9 +298,10 @@ impl Evaluator {
         self.physbones.release(physbone, pose, who)
     }
 
-    /// Supply the tracked capsules for one hand, or clear them on tracking loss.
+    /// Supply world capsules in palm, index, middle, ring, little order, or clear them on tracking loss.
     pub fn track_hand(&mut self, is_right: bool, capsules: &[(Vec3, Vec3, f32)]) {
         self.physbones.track_hand(is_right, capsules);
+        self.contacts.track_hand(is_right, &self.physbones.tracked[is_right as usize]);
     }
 
     pub fn physbones(&self) -> &PhysBones {
@@ -348,6 +349,11 @@ impl Evaluator {
     /// what the host gives the avatars around it in [`Input::hands`].
     pub fn hands(&self, player: u64) -> Vec<HandCollider> {
         self.physbones.hands(player, &self.root, &self.output.space)
+    }
+
+    /// The head, hands and fingers for other avatars' Input::senders. Player ids occupy the high 32 bits.
+    pub fn body_senders(&self, player: u32) -> Vec<Sender> {
+        self.contacts.body(player, Transform { scale: Vec3::ONE, ..self.root }, &self.output.space, &self.output.active)
     }
 
     /// This avatar's sockets that drew in the last frame, in the world, named by the host's `player` for it: what the

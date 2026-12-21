@@ -77,12 +77,15 @@ pub(crate) fn closest_on_segments(a0: Vec3, a1: Vec3, b0: Vec3, b1: Vec3) -> (Ve
 enum Key {
     Own(usize),
     Outside(u64),
+    Tracked(u64),
 }
 
 /// VRChat contacts for one avatar: its senders and receivers, and senders outside it the host supplies.
 #[derive(Clone, Debug)]
 pub struct Contacts {
     senders: Vec<model::ContactSender>,
+    standard: Vec<(Option<bool>, model::ContactSender)>,
+    tracked: [Vec<Sender>; 2],
     receivers: Vec<model::ContactReceiver>,
     parent: Vec<Option<usize>>,
     /// The senders inside each receiver last frame.
@@ -105,6 +108,17 @@ pub fn standard_senders(descriptor: &Descriptor, humanoid: &Humanoid, nodes: &No
 /// Hand and finger senders paired with their side (true for right).
 pub(crate) fn standard_hands(descriptor: &Descriptor, humanoid: &Humanoid, nodes: &Nodes) -> Vec<(bool, model::ContactSender)> {
     standard(descriptor, humanoid, nodes).into_iter().filter_map(|(right, s)| right.map(|r| (r, s))).collect()
+}
+
+fn tags(tag: &str, side: &str, finger: bool) -> Vec<String> {
+    let mut tags = vec![tag.to_string()];
+    if !side.is_empty() {
+        tags.push(format!("{tag}{side}"));
+    }
+    if finger {
+        tags.extend(["Finger".to_string(), format!("Finger{side}")]);
+    }
+    tags
 }
 
 fn standard(descriptor: &Descriptor, humanoid: &Humanoid, nodes: &Nodes) -> Vec<(Option<bool>, model::ContactSender)> {
@@ -153,13 +167,7 @@ fn standard(descriptor: &Descriptor, humanoid: &Humanoid, nodes: &Nodes) -> Vec<
                 collider.rotation,
             ),
         };
-        let mut collision_tags = vec![tag.to_string()];
-        if !side.is_empty() {
-            collision_tags.push(format!("{tag}{side}"));
-        }
-        if finger {
-            collision_tags.extend(["Finger".to_string(), format!("Finger{side}")]);
-        }
+        let collision_tags = tags(tag, side, finger);
         let hand = (finger || matches!(part, Part::Hand(_))).then_some(side == "R");
         out.push((hand, model::ContactSender {
             node: model::NodeIndex(node as u32),
@@ -340,10 +348,10 @@ impl Contacts {
         let nodes = Nodes::read(avatar)?;
         let m = &avatar.model.contacts;
         let count = m.receivers.len();
-        let mut senders = m.senders.clone();
-        senders.extend(standard_senders(&avatar.model.descriptor, &avatar.model.humanoid, &nodes));
         Ok(Contacts {
-            senders,
+            senders: m.senders.clone(),
+            standard: standard(&avatar.model.descriptor, &avatar.model.humanoid, &nodes),
+            tracked: Default::default(),
             receivers: m.receivers.clone(),
             parent: nodes.parent,
             inside: vec![vec![]; count],
@@ -352,6 +360,65 @@ impl Contacts {
             values: vec![None; count],
             centers: Default::default(),
         })
+    }
+
+    pub(crate) fn track_hand(&mut self, right: bool, hand: &[crate::physbones::HandCollider]) {
+        let tracked = &mut self.tracked[right as usize];
+        tracked.truncate(hand.len());
+        let side = if right { "R" } else { "L" };
+        let parts = ["Hand", "FingerIndex", "FingerMiddle", "FingerRing", "FingerLittle"];
+        for (i, (h, tag)) in hand.iter().zip(parts).enumerate() {
+            let shape = ContactShape::Capsule { radius: h.radius, height: h.height };
+            if let Some(s) = tracked.get_mut(i) {
+                s.at = h.at;
+                s.shape = shape;
+                continue;
+            }
+            tracked.push(Sender {
+                id: (2 * i + right as usize) as u64,
+                at: h.at,
+                shape,
+                position: h.position,
+                rotation: h.rotation,
+                tags: tags(tag, side, i != 0),
+                owner: Toucher::Wearer,
+            });
+        }
+    }
+
+    fn parts(&self) -> impl Iterator<Item = usize> + '_ {
+        self.standard.iter().enumerate().filter_map(|(i, (side, _))| {
+            side.is_none_or(|r| self.tracked[r as usize].is_empty()).then_some(i)
+        })
+    }
+
+    pub(crate) fn body(&self, player: u32, root: Transform, space: &[Transform], active: &[bool]) -> Vec<Sender> {
+        let base = (player as u64) << 32;
+        let mut out = vec![];
+        for i in self.parts() {
+            let (side, s) = &self.standard[i];
+            let n = s.node.0 as usize;
+            if side.is_none() && s.collision_tags[0] != "Head" {
+                continue;
+            }
+            if crate::active_in_hierarchy(active, &self.parent, n) {
+                out.push(Sender {
+                    id: base + i as u64,
+                    at: root.mul(&space[n]),
+                    shape: s.shape.clone(),
+                    position: Vec3::from(s.position),
+                    rotation: Quat::from_array(s.rotation),
+                    tags: s.collision_tags.clone(),
+                    owner: Toucher::Other,
+                });
+            }
+        }
+        out.extend(self.tracked.iter().flatten().map(|s| Sender {
+            id: base + self.standard.len() as u64 + s.id,
+            owner: Toucher::Other,
+            ..s.clone()
+        }));
+        out
     }
 
     pub fn receivers(&self) -> &[model::ContactReceiver] {
@@ -392,28 +459,21 @@ impl Contacts {
     /// Advances by `dt` seconds with every node's world pose and own active flag, and the senders outside the
     /// avatar, updating each receiver's value. `local` is whether the avatar is the local player's.
     pub fn advance(&mut self, dt: f32, world: &[Transform], active: &[bool], outside: &[Sender], local: bool) {
-        let on = |node: usize| {
-            let mut at = Some(node);
-            while let Some(n) = at {
-                if !active[n] {
-                    return false;
-                }
-                at = self.parent[n];
-            }
-            true
-        };
+        let on = |node| crate::active_in_hierarchy(active, &self.parent, node);
         let mut senders: Vec<(Placed, &[String], Toucher)> = vec![];
         let mut keys = vec![];
-        for (k, s) in self.senders.iter().enumerate() {
+        let standard = self.parts().map(|i| (self.senders.len() + i, &self.standard[i].1));
+        for (k, s) in self.senders.iter().enumerate().chain(standard) {
             let n = s.node.0 as usize;
             if s.enabled && on(n) {
                 senders.push((place(&world[n], &s.shape, Vec3::from(s.position), Quat::from_array(s.rotation)), &s.collision_tags, Toucher::Wearer));
                 keys.push(Key::Own(k));
             }
         }
-        for s in outside {
+        let tracked = self.tracked.iter().flatten().map(|s| (Key::Tracked(s.id), s));
+        for (key, s) in tracked.chain(outside.iter().map(|s| (Key::Outside(s.id), s))) {
             senders.push((place(&s.at, &s.shape, s.position, s.rotation), &s.tags, s.owner));
-            keys.push(Key::Outside(s.id));
+            keys.push(key);
         }
         for (i, r) in self.receivers.iter().enumerate() {
             let n = r.node.0 as usize;

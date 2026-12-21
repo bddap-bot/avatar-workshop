@@ -716,18 +716,18 @@ fn descriptor(doc: &mut Doc, humanoid: &Humanoid, clips: &[Clip]) -> Result<Desc
     };
     let look = look(doc, humanoid);
     let collider = DescriptorCollider { state: DescriptorColliderState::Disabled, bone: None, radius: 0.0, height: 0.0, position: [0.0; 3], rotation: [0.0, 0.0, 0.0, 1.0] };
-    let c = || collider.clone();
+    let c = || DescriptorCollider { state: DescriptorColliderState::Automatic, ..collider.clone() };
     Ok(Descriptor {
         view_position,
         lip_sync,
         eyes: Eyes { look, eyelids, eye_movement: EyeMovement { confidence: 0.5, excitement: 0.5 } },
         colliders: DescriptorColliders {
             head: c(),
-            torso: c(),
+            torso: collider.clone(),
             hand_left: c(),
             hand_right: c(),
-            foot_left: c(),
-            foot_right: c(),
+            foot_left: collider.clone(),
+            foot_right: collider.clone(),
             finger_index_left: c(),
             finger_middle_left: c(),
             finger_ring_left: c(),
