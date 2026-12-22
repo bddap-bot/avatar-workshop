@@ -1,5 +1,6 @@
 extends SceneTree
 
+const AvatarScene = preload("res://addons/avatar_workshop/avatar_scene.gd")
 const MToon = preload("res://addons/avatar_workshop/mtoon.gd")
 const RenderState = preload("res://addons/avatar_workshop/render_state.gd")
 var failures := 0
@@ -83,5 +84,13 @@ func _init() -> void:
 	check(MToon.materials([record("1.0", {"_OutlineWidthMode": f(1), "_OutlineWidth": f(0)})], textures)[0].next_pass == null, "a zero-width outline draws nothing")
 	var bad: ShaderMaterial = MToon.materials([{"shader": "mtoon", "version": 4, "renderQueue": "x", "declared": {"_Color": {"color": ["a", 1, 1, 1]}, "_ShadeColor": {"color": [INF, 0, 0, 1]}, "_ShadingToonyFactor": {"float": NAN}, "_OutlineWidthMode": {"float": "wide"}, "_MainTex": {"texture": {"texture": 99, "tiling": "x", "offset": [0, 0]}}, "_MatcapTex": 3}, "cull": [], "blend": "yes", "depthWrite": "no"}, 7], textures)[0]
 	check(bad.get_shader_parameter("base_color") == Vector4(1, 1, 1, 1) and bad.get_shader_parameter("uv_transform") == Vector4(1, 1, 0, 0) and bad.get_shader_parameter("shading_toony") == 0.9 and bad.next_pass == null and bad.shader.code.contains("cull_back") and not bad.shader.code.contains("BLEND"), "malformed values fall back to MToon's defaults")
+	var worn := record("0.x", {"_ShadeColor": c(1, 1, 1), "_MainTex": t(0)})
+	var packed := {"json": {"materials": [worn]}, "materials": [StandardMaterial3D.new()], "textures": textures, "cubemaps": []}
+	var redrawn: ShaderMaterial = MToon.materials([worn], textures)[0]
+	for x: float in [0.0, 0.25]:
+		AvatarScene._restyle(packed, 0, {"_ShadeColor": {0: x}, "_MainTex_ST": {0: 1.0}}, [0], PackedInt32Array(), redrawn)
+		check(is_equal_approx(redrawn.get_shader_parameter("shade_color").x, Color(x, 0, 0).srgb_to_linear().r), "a clip's colour is drawn each time it changes")
+	AvatarScene._restyle(packed, 0, {"_ShadeColor": {0: 0.25}, "_MainTex_ST": {0: 3.0}}, [0], PackedInt32Array(), redrawn)
+	check(redrawn.get_shader_parameter("uv_transform") == Vector4(3, 1, 0, 0), "and its tiling")
 	print("mtoon: %s (%d checks)" % ["ok" if failures == 0 else "FAILED", count])
 	quit(0 if failures == 0 else 1)

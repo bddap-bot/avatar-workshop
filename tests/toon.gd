@@ -1,5 +1,6 @@
 extends SceneTree
 
+const AvatarScene = preload("res://addons/avatar_workshop/avatar_scene.gd")
 const Toon = preload("res://addons/avatar_workshop/toon.gd")
 const RenderState = preload("res://addons/avatar_workshop/render_state.gd")
 var failures := 0
@@ -192,6 +193,27 @@ func _init() -> void:
 	check(near(renamed.get_shader_parameter("emission_color")[0], Vector3(0, half, 1)) and near(clip_set.get_shader_parameter("emission_color")[0], Vector3(0, Color(0.25, 0.25, 0.25).srgb_to_linear().r, 1)), "one the locker leaves live, renamed for animation or set by a clip, is linear")
 	check(near(locked.get_shader_parameter("cubemap_color"), Vector3(half, half, half)), "and its other colours are linear")
 	check(code(locked).contains("#define CUBEMAP") and not code(locked).contains("CUBEMAP_TEXTURE"), "its CubeMap draws by its keyword, Poiyomi's constant grey where no cube is bound")
+	# A clip's change is drawn once it moves a value the build read, under that name or another.
+	var worn := {"shader": "poiyomi", "shaderName": "Test/Toon", "declared": {"_Color": c(1, 1, 1), "_LightingCap": f(0.75), "_TestUndrawn": f(1), "_AlphaMod_Locked": f(0)}, RenderState.RENAMED: {"_AlphaMod": "_AlphaMod_Locked"}}
+	var packed := {"json": {"materials": [worn]}, "materials": [StandardMaterial3D.new()], "textures": textures, "cubemaps": []}
+	var redrawn := Toon.material(worn, textures, null, 0, false)
+	var bind := func(red: float, undrawn: float, alpha: float) -> void:
+		AvatarScene._restyle(packed, 0, {"_Color": {0: red}, "_TestUndrawn": {-1: undrawn}, "_AlphaMod_Locked": {-1: alpha}}, [0], PackedInt32Array(), redrawn)
+	bind.call(0.0, 1.0, 0.0)
+	check(redrawn.get_shader_parameter("base_color").x == 0.0, "a clip's colour is drawn")
+	redrawn.set_shader_parameter("base_color", Vector4.ONE)
+	bind.call(0.0, 2.0, 0.0)
+	check(redrawn.get_shader_parameter("base_color") == Vector4.ONE, "a value the build never read builds nothing again")
+	bind.call(0.0, 2.0, 0.5)
+	check(redrawn.get_shader_parameter("alpha_offset") == 0.5 and redrawn.get_shader_parameter("base_color").x == 0.0, "one it read under another name does")
+	bind.call(1.0, 2.0, 0.5)
+	check(redrawn.get_shader_parameter("base_color").x == 1.0 and redrawn.get_shader_parameter("light_cap") == 0.75, "a later colour is drawn over what the record still holds")
+	bind.call(0.0, 2.0, 0.5)
+	for values: Dictionary in [{}, {"_AlphaMod_Locked": {-1: 0.25}}]:
+		AvatarScene._restyle(packed, 0, values, [0], PackedInt32Array(), redrawn)
+		check(redrawn.get_shader_parameter("base_color").x == 1.0, "a value clips no longer set is the record's again")
+	AvatarScene._restyle(packed, 0, {"_AlphaMod_Locked": {-1: 0.25}, "_Color": {0: 0.0}}, [0], PackedInt32Array(), redrawn)
+	check(redrawn.get_shader_parameter("base_color").x == 0.0, "and is drawn when they set it again")
 	var lined_glow := Toon.material({"shader": "poiyomi", "declared": {"_EnableEmission": f(1), "_EnableOutlines": f(1)}}, textures, null, 0, false).next_pass as ShaderMaterial
 	check(lined_glow != null and not code(lined_glow).contains("EMISSION0"), "the outline draws no emission")
 

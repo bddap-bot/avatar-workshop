@@ -21,10 +21,14 @@ const RENAMED := "renamed"
 ## The record's Poiyomi AudioLink terms as the core reads them (`AvatarModel.audio_link`), where it has any.
 const AUDIO_LINK_TERMS := "avatar_workshop_audio_link_terms"
 ## Where a record collects the property and keyword names its builder reads, which `AvatarScene.nearest_ports`
-## reports the rest of as undrawn.
+## reports the rest of as undrawn and `AvatarScene._restyle` skips a change to.
 const READ := "avatar_workshop_read"
-## The key under which `animated` lists the properties clips set on its record.
+## The key under which `animated` keeps what clips set on its record: `names`, the properties, and `declared` and
+## `properties`, those tables' entries with the clips' values in.
 const ANIMATED := "avatar_workshop_animated"
+## Where a record `animated` made keeps what its builder read of each property no clip sets, for the next build of the
+## same record to take again: a build reads hundreds, and a clip changes a few.
+const KNOWN := "avatar_workshop_known"
 ## The meta a texture holds whether its image is sRGB-encoded colour in (`AvatarModel.image_srgb`).
 const SRGB := &"avatar_srgb"
 ## The global uniform materials built after `record_terms` read: 0 draws their colour, K their Kth term
@@ -336,30 +340,61 @@ static func _factor(n: float) -> String:
 ## A property's saved values in the order its shader reads them (`Material::resolve`): as it declares it, else as
 ## it declares the name `RENAMED` reads it under, else as the material saved it.
 static func _values(record: Dictionary, name: String) -> Array:
-	var declared: Variant = record.get("declared")
-	var saved: Variant = record.get("properties")
 	var renamed: Variant = record.get(RENAMED)
 	var read: Variant = record.get(READ)
 	if read is Dictionary:
 		read[name] = true
 	var out := []
-	if declared is Dictionary:
-		out.append(declared.get(name))
-		if not declared.has(name) and renamed is Dictionary:
-			out.append(declared.get(renamed.get(name, "")))
+	if record.get("declared") is Dictionary:
+		out.append(_held(record, "declared", name))
+		if not record.declared.has(name) and renamed is Dictionary:
+			out.append(_held(record, "declared", renamed.get(name, "")))
 			if read is Dictionary and renamed.has(name):
 				read[renamed[name]] = true
-	if saved is Dictionary:
-		out.append(saved.get(name))
+	if record.get("properties") is Dictionary:
+		out.append(_held(record, "properties", name))
 	return out
 
 
-static func number(record: Dictionary, name: String) -> Variant:
+## Property `name` as clips set it, else as `record`'s table `at` holds it.
+static func _held(record: Dictionary, at: String, name: String) -> Variant:
+	var held: Variant = record[at].get(name)
+	return record[ANIMATED][at].get(name, held) if record.has(ANIMATED) else held
+
+
+## What `parse` makes of the first of property `name`'s values it makes anything of, or null.
+static func _read(record: Dictionary, name: String, parse: Callable) -> Variant:
+	var known: Variant = record.get(KNOWN)
+	if known is Dictionary and not _set_by_clips(record, name):
+		var by_name: Dictionary = known.get_or_add(parse, {})
+		if not by_name.has(name):
+			by_name[name] = _parsed(record, name, parse)
+		return by_name[name]
+	return _parsed(record, name, parse)
+
+
+static func _parsed(record: Dictionary, name: String, parse: Callable) -> Variant:
 	for v: Variant in _values(record, name):
-		if v is Dictionary:
-			for k: String in ["float", "int"]:
-				if (v.get(k) is float or v.get(k) is int) and is_finite(float(v.get(k))):
-					return float(v.get(k))
+		var out: Variant = parse.call(v) if v is Dictionary else null
+		if out != null:
+			return out
+	return null
+
+
+static func _set_by_clips(record: Dictionary, name: String) -> bool:
+	var names: Dictionary = record[ANIMATED].names
+	var renamed: Variant = record.get(RENAMED)
+	return names.has(name) or renamed is Dictionary and names.has(renamed.get(name))
+
+
+static func number(record: Dictionary, name: String) -> Variant:
+	return _read(record, name, _number)
+
+
+static func _number(v: Dictionary) -> Variant:
+	for k: String in ["float", "int"]:
+		if (v.get(k) is float or v.get(k) is int) and is_finite(float(v.get(k))):
+			return float(v.get(k))
 	return null
 
 
@@ -371,11 +406,12 @@ static func keyword(record: Dictionary, name: String) -> bool:
 
 ## A vector property's four numbers, or null where the shader saved none.
 static func vector(record: Dictionary, name: String) -> Variant:
-	for v: Variant in _values(record, name):
-		var c: Variant = v.get("vector", v.get("color")) if v is Dictionary else null
-		if _numbers(c, 4):
-			return Vector4(c[0], c[1], c[2], c[3])
-	return null
+	return _read(record, name, _vector)
+
+
+static func _vector(v: Dictionary) -> Variant:
+	var c: Variant = v.get("vector", v.get("color"))
+	return Vector4(c[0], c[1], c[2], c[3]) if _numbers(c, 4) else null
 
 
 ## A number property's value, else `default`.
@@ -411,20 +447,23 @@ static func bind(record: Dictionary, textures: Array, u: Dictionary, property: S
 
 ## A cube texture property's index among the model's cubemaps, or -1 where it names none.
 static func cubemap(record: Dictionary, name: String) -> int:
-	for v: Variant in _values(record, name):
-		var t: Variant = v.get("texture") if v is Dictionary else null
-		if t is Dictionary and (t.get("cubemap") is float or t.get("cubemap") is int):
-			return int(t.cubemap)
-	return -1
+	var i: Variant = _read(record, name, _cubemap)
+	return i if i != null else -1
+
+
+static func _cubemap(v: Dictionary) -> Variant:
+	var t: Variant = v.get("texture")
+	return int(t.cubemap) if t is Dictionary and (t.get("cubemap") is float or t.get("cubemap") is int) else null
 
 
 ## A colour property as Unity holds it, sRGB-encoded and unclamped; null where the shader saved none.
 static func saved_color(record: Dictionary, name: String) -> Variant:
-	for v: Variant in _values(record, name):
-		var c: Variant = v.get("color") if v is Dictionary else null
-		if _numbers(c, 4):
-			return Color(c[0], c[1], c[2], c[3])
-	return null
+	return _read(record, name, _saved_color)
+
+
+static func _saved_color(v: Dictionary) -> Variant:
+	var c: Variant = v.get("color")
+	return Color(c[0], c[1], c[2], c[3]) if _numbers(c, 4) else null
 
 
 ## A colour property, stored sRGB-encoded as Unity holds it, decoded to linear; null where the shader saved none.
@@ -436,20 +475,22 @@ static func color(record: Dictionary, name: String) -> Variant:
 ## A texture property's Unity tiling and offset and the model's texture index: {texture, st}, or null where it names no
 ## texture.
 static func texture(record: Dictionary, name: String) -> Variant:
-	for v: Variant in _values(record, name):
-		var t: Variant = v.get("texture") if v is Dictionary else null
-		if not t is Dictionary or not (t.get("texture") is float or t.get("texture") is int):
-			continue
-		return {"texture": int(t.texture), "st": _st(t)}
-	return null
+	return _read(record, name, _texture)
+
+
+static func _texture(v: Dictionary) -> Variant:
+	var t: Variant = v.get("texture")
+	return {"texture": int(t.texture), "st": _st(t)} if t is Dictionary and (t.get("texture") is float or t.get("texture") is int) else null
 
 
 ## A texture property's Unity tiling and offset, whether or not it names a texture; none where it saved none.
 static func tiling(record: Dictionary, name: String) -> Vector4:
-	for v: Variant in _values(record, name):
-		if v is Dictionary and v.get("texture") is Dictionary:
-			return _st(v.texture)
-	return Vector4(1, 1, 0, 0)
+	var st: Variant = _read(record, name, _tiling)
+	return st if st != null else Vector4(1, 1, 0, 0)
+
+
+static func _tiling(v: Dictionary) -> Variant:
+	return _st(v.texture) if v.get("texture") is Dictionary else null
 
 
 static func _st(t: Dictionary) -> Vector4:
@@ -469,23 +510,36 @@ static func _numbers(v: Variant, n: int) -> bool:
 
 
 ## `record` with the values a clip binds on its renderer, `{property: {channel: value}}` with channel -1 for a number
-## and a `_ST` property's channels tiling then offset, written wherever it saved or declared that property, as Unity's
+## and a `_ST` property's channels tiling then offset, read wherever it saved or declared that property, as Unity's
 ## renderer hands its shader those values in place of the material's. A property read under another name (`RENAMED`)
-## keeps its value, as a locked shader's does.
+## keeps its value, as a locked shader's does. The record's own properties, thousands on some, are shared, not copied.
 static func animated(record: Dictionary, values: Dictionary) -> Dictionary:
-	var out := record.duplicate(true)
-	var set_by_clips: Array[String] = []
+	var out := record.duplicate()
+	var set_by_clips := {"names": {}, "declared": {}, "properties": {}}
 	out[ANIMATED] = set_by_clips
 	for name: String in values:
 		var st := name.ends_with("_ST")
 		var key := name.trim_suffix("_ST") if st else name
-		set_by_clips.append(key)
+		set_by_clips.names[key] = true
 		for at: String in ["declared", "properties"]:
-			var held: Variant = out.get(at)
-			var v: Variant = held.get(key) if held is Dictionary else null
+			var held: Variant = record.get(at)
+			var v: Variant = set_by_clips[at].get(key, held.get(key) if held is Dictionary else null)
 			if v is Dictionary:
+				if not set_by_clips[at].has(key):
+					v = v.duplicate(true)
+					set_by_clips[at][key] = v
 				_write(v, values[name], st)
 	return out
+
+
+## The properties `record`'s shader declares, as clips set them, every one counted as read: the caller reads the table
+## itself.
+static func declared(record: Dictionary) -> Dictionary:
+	var out: Dictionary = record.get("declared") if record.get("declared") is Dictionary else {}
+	if record.get(READ) is Dictionary:
+		for name: String in out:
+			record[READ][name] = true
+	return out.merged(record[ANIMATED].declared, true) if record.has(ANIMATED) else out
 
 
 static func _write(v: Dictionary, channels: Dictionary, st: bool) -> void:

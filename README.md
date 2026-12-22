@@ -226,7 +226,7 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
   shader's particle billboard variant; renderer visibility (each renderer alone, its node and every ancestor active), blendshapes,
   material slots and each plug's bend onto the bound scene, and hides SPS's socket and resolver markers; call it each frame once the scene is in the tree, since Godot resets a renderer's visibility as it enters. `bind` gives each renderer its own slots.
   A renderer or particle system that clips bind material properties on draws its own copy of each material its slots
-  hold, as Unity's renderer hands every material it draws the values it binds: when the frame's values change,
+  hold, as Unity's renderer hands every material it draws the values it binds: when a value its builds have read changes,
   `bind`'s `restyle` callable (`AvatarScene._restyle`) builds the record again with them, through the builder that drew
   it (`toon.gd`, `mtoon.gd`, `RenderState.particles`, or `RenderState.apply` for the glTF fallback, which takes the
   record's `_Color` sRGB-encoded and unclamped, as Unity's shaders do, `_MainTex`'s tiling and offset, and a Standard record's `_Glossiness` as its roughness where no texture holds its smoothness, and a metallic-setup Standard record's linear colour times 0.96, the diffuse share Unity's dielectric keeps and Godot's does not), and gives the copy every uniform that build set, keeping the copy's shaders as

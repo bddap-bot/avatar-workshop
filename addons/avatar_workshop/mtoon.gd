@@ -26,7 +26,7 @@ static func mtoon(r: Variant) -> bool:
 
 ## An MToon `record`'s material, sorted at `priority` (`RenderState.priorities`), bending a plug if `plug` says.
 static func material(record: Dictionary, textures: Array, priority: int, plug: bool) -> ShaderMaterial:
-	var p: Dictionary = record.get("declared") if record.get("declared") is Dictionary else {}
+	var p := RenderState.declared(record)
 	var v0 := str(record.get("version", "")) == "0.x"
 	var state := RenderState.base_state(record, textures, _float(p, "_Cutoff", 0.5) if _float(p, "_BlendMode" if v0 else "_AlphaMode", 0.0) == 1.0 else -1.0)
 	var u: Dictionary = state.uniforms

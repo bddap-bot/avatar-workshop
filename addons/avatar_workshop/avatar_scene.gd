@@ -10,6 +10,9 @@ const ToonStandard = preload("res://addons/avatar_workshop/toon_standard.gd")
 const KEPT := &"avatar_workshop_images"
 ## The meta a restyled material keeps the passes after it in while the values bound on it draw none.
 const DETACHED := &"avatar_workshop_detached"
+## The meta a restyled material keeps what it was last drawn from in: `{values, read, known}`, the values bound on it and
+## its record's `RenderState.READ` and `RenderState.KNOWN`.
+const DRAWN := &"avatar_workshop_drawn"
 ## Unity's Standard particle shaders' own keywords; `_SOFTPARTICLES_ON` is left out, since any shader may compile it.
 const PARTICLE_KEYWORDS: Array[String] = ["_COLOROVERLAY_ON", "_COLORCOLOR_ON", "_COLORADDSUBDIFF_ON", "_FADING_ON", "_DISTORTION_ON"]
 ## The properties shaders bind their pass state to by convention, which the exporter resolves into the record's own
@@ -254,12 +257,23 @@ static func _drawn(packed: Dictionary, i: int, record: Variant, priorities: Arra
 ## Draws `values`, the material properties clips bind on a renderer (`RenderState.animated`), on `target`, that
 ## renderer's own copy of glTF material `i`: the material `_drawn` makes of the record with those values gives each
 ## pass of `target` the uniforms it sets, or a fallback copy its colour, UV scale and offset and roughness. `target` keeps its own
-## shaders, as Unity keeps a material's compiled keywords under animated values.
+## shaders, as Unity keeps a material's compiled keywords under animated values. A change to values its builds have read
+## none of leaves it as it is: the build is a function of what it reads, and an avatar's clips change values no port
+## draws on every frame.
 static func _restyle(packed: Dictionary, i: int, values: Dictionary, priorities: Array[int], plugs: PackedInt32Array, target: Material) -> void:
 	var records: Array = packed.json.get("materials", [])
 	if i >= records.size() or not records[i] is Dictionary:
 		return
-	var drawn := _drawn(packed, i, RenderState.animated(records[i], values), priorities, plugs)
+	var last: Dictionary = target.get_meta(DRAWN, {})
+	if not last.is_empty():
+		var changed := values.merged(last.values).keys().filter(func(name: String) -> bool: return values.get(name) != last.values.get(name))
+		if not changed.any(func(name: String) -> bool: return last.read.has(name.trim_suffix("_ST"))):
+			return
+	var record := RenderState.animated(records[i], values)
+	record[RenderState.READ] = last.get("read", {})
+	record[RenderState.KNOWN] = last.get("known", {})
+	var drawn := _drawn(packed, i, record, priorities, plugs)
+	target.set_meta(DRAWN, {"values": values, "read": record[RenderState.READ], "known": record[RenderState.KNOWN]})
 	if target is BaseMaterial3D and drawn is BaseMaterial3D:
 		for p: StringName in [&"albedo_color", &"uv1_scale", &"uv1_offset", &"roughness"]:
 			target.set(p, drawn.get(p))

@@ -577,7 +577,7 @@ static func _color(record: Dictionary, name: String) -> Color:
 static func _baked(record: Dictionary, name: String) -> bool:
 	var renamed: Variant = record.get(RenderState.RENAMED)
 	var animated: Variant = record.get(RenderState.ANIMATED)
-	return str(record.get("shaderName", "")).begins_with("Hidden/Locked/") and not (renamed is Dictionary and renamed.has(name)) and not (animated is Array and name in animated)
+	return str(record.get("shaderName", "")).begins_with("Hidden/Locked/") and not (renamed is Dictionary and renamed.has(name)) and not (animated is Dictionary and animated.names.has(name))
 
 
 ## Poiyomi's theme colour `i` in linear light, turned by its saved hue, saturation and value at its HDR exposure, as
