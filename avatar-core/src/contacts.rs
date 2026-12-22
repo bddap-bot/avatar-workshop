@@ -208,13 +208,6 @@ impl Skeleton<'_> {
         self.humanoid.bones.get(&b).map(|h| h.node.0 as usize)
     }
 
-    fn root(&self, mut node: usize) -> usize {
-        while let Some(p) = self.nodes.parent[node] {
-            node = p;
-        }
-        node
-    }
-
     fn at(&self, node: usize) -> Transform {
         self.world.get_or_init(|| {
             let mut locals = self.nodes.rest.clone();
@@ -268,9 +261,8 @@ impl Skeleton<'_> {
                 let Some(head) = self.bone(H::Head) else { return none };
                 let at = self.at(head).translation;
                 let eyes: Vec<f32> = [H::LeftEye, H::RightEye].into_iter().filter_map(|e| self.pos(e)).map(|p| p.y).collect();
-                let root = self.at(self.root(head));
                 let y = match eyes.len() {
-                    0 => view[1] * root.scale.abs().max_element() + root.translation.y,
+                    0 => view[1],
                     n => eyes.iter().sum::<f32>() / n as f32,
                 };
                 let radius = ((y - at.y).abs() * 0.8).max(shoulders().unwrap_or(0.0) * 0.33) / scale(head);

@@ -272,6 +272,7 @@ pub struct Run {
     pub names: Vec<Option<String>>,
     /// Nodes PhysBones or constraints move after the animator, whose recorded pose is not the animator's.
     pub physics_nodes: BTreeSet<u32>,
+    pub root_scale: glam::Vec3,
 }
 
 /// `humanoid.tsv` by frame: the bones whose recorded local pose changed.
@@ -378,7 +379,8 @@ impl Run {
         for c in &avatar.model.constraints {
             physics_nodes.insert(c.target.0);
         }
-        Run { dir: dir.to_path_buf(), avatar, names, physics_nodes }
+        let root_scale = nodes.rest[nodes.parent.iter().position(Option::is_none).unwrap()].scale;
+        Run { dir: dir.to_path_buf(), avatar, names, physics_nodes, root_scale }
     }
 
     fn node(&self, path: &str) -> Option<u32> {
@@ -744,7 +746,8 @@ impl Run {
                     }
                     Key::View => {
                         let w: Vec<f32> = want.split(',').map(|x| x.parse().unwrap()).collect();
-                        let v = anim.view;
+                        // The emulator holds it in the root's scaled space.
+                        let v = anim.view / self.root_scale;
                         let got = [-v.x, v.y, v.z];
                         rep.values.compared += 1;
                         let d = (0..3).map(|i| (got[i] - w[i]).abs()).fold(0.0, f32::max);

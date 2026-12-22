@@ -322,6 +322,7 @@ pub enum HumanBodyBone {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Descriptor {
+    /// In metres from the root, along its axes.
     pub view_position: Vec3,
     pub lip_sync: LipSync,
     pub eyes: Eyes,

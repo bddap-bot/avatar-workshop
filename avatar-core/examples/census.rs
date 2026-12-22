@@ -151,6 +151,7 @@ impl Check<'_> {
         self.nodes();
         self.physbones();
         self.descriptor_colliders();
+        self.view_position();
         self.counts();
         self.renderers();
         self.particle_systems();
@@ -359,6 +360,20 @@ impl Check<'_> {
             faults.push(format!("{placed} enabled with a bone in Unity, {on} in the model"));
         }
         self.report.line(&format!("descriptor colliders ({checked} fields compared; enabled with a bone)"), placed, on, faults);
+    }
+
+    /// Unity holds the view position in the root's scaled space, the model in metres from the root.
+    fn view_position(&mut self) {
+        let axes = |v: &Value| arr(v).iter().map(num).collect::<Vec<f32>>();
+        let (view, scale) = (axes(&self.census["viewPosition"]), axes(&self.census["rootScale"]));
+        let metres = view.iter().zip(&scale).map(|(v, s)| jf(v * s)).collect::<Value>();
+        let model = json!(self.model().descriptor.view_position);
+        let faults = if view.len() == 3 && scale.len() == 3 && values_equal(&mirror(&metres), &model, false, 0) {
+            vec![]
+        } else {
+            vec![format!("Unity {view:?} under a root scaled {scale:?}, model {model}")]
+        };
+        self.report.line("view position in metres from the root", 1, 1, faults);
     }
 
     fn counts(&mut self) {
@@ -1220,6 +1235,21 @@ mod tests {
         let mut report = Report::default();
         Check { avatar: &avatar, census: &census, streams: &[], report: &mut report }.materials();
         report.lines.into_iter().flat_map(|line| line.4).filter(|fault| fault.contains("._Cutoff (") || fault.contains("._Color (")).collect()
+    }
+
+    #[test]
+    fn a_view_position_matches_in_metres_from_a_scaled_root() {
+        let mut avatar = avatar_core::read(include_bytes!("../fixtures/unity-synthetic.glb")).unwrap();
+        let census = json!({"viewPosition": [0.5, 60.0, 4.0], "rootScale": [0.5, 0.25, 0.125]});
+        let mut faults = |view: [f32; 3]| {
+            avatar.model.descriptor.view_position = view;
+            let mut report = Report::default();
+            Check { avatar: &avatar, census: &census, streams: &[], report: &mut report }.view_position();
+            report.lines.into_iter().map(|line| line.4.len()).sum::<usize>()
+        };
+        assert_eq!(faults([-0.25, 15.0, 0.5]), 0);
+        assert_eq!(faults([-0.5, 60.0, 4.0]), 1, "in the root's scaled space");
+        assert_eq!(faults([0.25, 15.0, 0.5]), 1, "unmirrored");
     }
 
     #[test]

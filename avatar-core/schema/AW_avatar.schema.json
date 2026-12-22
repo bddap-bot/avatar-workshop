@@ -925,6 +925,7 @@
       "type": "object",
       "properties": {
         "viewPosition": {
+          "description": "In metres from the root, along its axes.",
           "type": "array",
           "items": {
             "type": "number",

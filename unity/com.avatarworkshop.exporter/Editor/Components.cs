@@ -312,7 +312,7 @@ namespace AvatarWorkshop.Exporter
                 record.Add("rotation", Space.Q(c.rotation));
                 colliders.Add(slot, record);
             }
-            return new Obj { { "viewPosition", Space.P(d.ViewPosition) }, { "lipSync", lip }, { "eyes", eyes }, { "colliders", colliders } };
+            return new Obj { { "viewPosition", Space.P(Vector3.Scale(root.localScale, d.ViewPosition)) }, { "lipSync", lip }, { "eyes", eyes }, { "colliders", colliders } };
         }
 
         static Obj Curve(AnimationCurve c)

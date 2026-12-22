@@ -537,6 +537,29 @@ fn a_fixed_pose_space_delay_counts_the_sdk_s_single_precision_clock() {
     assert_eq!(frames_to_view(4213), Some(25));
 }
 
+/// A head at rest puts the view where the descriptor does, in metres whatever the root's scale.
+#[test]
+fn a_pose_space_holds_the_view_in_metres_under_a_scaled_root() {
+    use avatar_core::physbones::{Nodes, Transform};
+    let mut avatar = fixture();
+    let nodes = Nodes::read(&avatar).unwrap();
+    let root = nodes.parent.iter().position(Option::is_none).unwrap();
+    avatar.gltf["nodes"][root]["scale"] = serde_json::json!([0.5, 0.5, 0.5]);
+    let nodes = Nodes::read(&avatar).unwrap();
+    let head = avatar.model.humanoid.bones[&avatar_core::model::HumanBodyBone::Head].node.0 as usize;
+    let rest = Transform { scale: glam::Vec3::ONE, ..nodes.world(&nodes.rest)[head] };
+    let lift = glam::Vec3::new(0.0, 0.25, 0.0);
+    let mut a = Animator::new(&avatar);
+    let view = glam::Vec3::from(avatar.model.descriptor.view_position);
+    assert_eq!(a.view, view);
+    a.set_builtin("Seated", 1.0);
+    for _ in 0..60 {
+        a.set_head(Transform { translation: rest.translation + lift, ..rest });
+        a.step(1.0 / 60.0);
+    }
+    assert!((a.view - view - lift).length() < 1e-5, "view {} for a head raised {lift} from {view}", a.view);
+}
+
 #[test]
 fn saved_parameters_survive_a_reload() {
     let mut a = Animator::new(&fixture());

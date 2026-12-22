@@ -63,6 +63,8 @@ namespace AvatarWorkshop.Exporter
                     { "colliders", all.OfType<VRCPhysBoneColliderBase>().Select(c => (object)Reference(c)).ToList() },
                     { "contacts", all.OfType<ContactBase>().Select(c => (object)new Obj { { "sender", c is ContactSender }, { "box", c.shapeType == ContactBase.ShapeType.Box }, { "enabled", c.enabled } }).ToList() },
                     { "descriptorColliders", DescriptorColliders() },
+                    { "viewPosition", Value(new SerializedObject(descriptor).FindProperty("ViewPosition")) },
+                    { "rootScale", Value(new SerializedObject(root).FindProperty("m_LocalScale")) },
                     { "constraints", all.Where(c => c is VRCConstraintBase || c is IConstraint).Select(c => (object)new Obj { { "type", c.GetType().Name }, { "enabled", ((Behaviour)c).enabled } }).ToList() },
                 };
                 var renderers = all.OfType<Renderer>().Where(r => r is SkinnedMeshRenderer || r is MeshRenderer || (r is ParticleSystemRenderer && r.GetComponent<ParticleSystem>() != null)).ToList();

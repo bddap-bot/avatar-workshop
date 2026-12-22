@@ -336,12 +336,11 @@ pub struct Animator {
     /// What tracking-control behaviours last set for each of [`TRACKED_PARTS`]; NoChange until one does.
     pub tracking: [TrackingType; 10],
     pub locomotion_disabled: bool,
-    /// The view position in the avatar's space, moved by temporary pose spaces.
+    /// The view position in metres from the root, moved by temporary pose spaces.
     pub view: glam::Vec3,
     default_view: glam::Vec3,
-    /// The avatar root's scale, and the view position in metres in the head bone's rest space: the host gives the
-    /// head's pose in metres from the root.
-    head_view: Option<(glam::Vec3, glam::Vec3)>,
+    /// The view position in metres in the head bone's rest space.
+    head_view: Option<glam::Vec3>,
     /// The head bone's pose in the avatar's space after this frame's animation, from the host.
     head: Option<crate::physbones::Transform>,
     pose_spaces: Vec<PoseSpace>,
@@ -767,9 +766,7 @@ impl Animator {
             }
             let root = nodes.rest[chain.pop()?];
             let rest = chain.iter().rev().fold(crate::physbones::Transform::IDENTITY, |t, &n| t.mul(&nodes.rest[n]));
-            let s = root.scale;
-            let rest_m = crate::physbones::Transform { translation: s * rest.translation, ..rest };
-            Some((s, rest_m.rotation.inverse() * (s * view - rest_m.translation)))
+            Some(rest.rotation.inverse() * (view - root.scale * rest.translation))
         });
         for pi in 0..playables.len() {
             let bound_by = |ps: &[Playable], t: &u32| ps.iter().any(|p| p.bound.binary_search(t).is_ok());
@@ -1970,7 +1967,7 @@ impl Animator {
                 continue;
             }
             self.view = match (s.enter, self.head, self.head_view) {
-                (true, Some(h), Some((scale, v))) => h.point(v) / scale,
+                (true, Some(h), Some(v)) => h.point(v),
                 (true, _, _) => self.view,
                 (false, _, _) => self.default_view,
             };

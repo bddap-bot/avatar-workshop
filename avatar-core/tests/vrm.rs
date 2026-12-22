@@ -269,6 +269,11 @@ fn faces_map_to_the_descriptor_and_clips() {
         let view = Vec3::from(d.view_position);
         assert!((view - world[head].translation).length() < 0.3, "{name}: view {view} far from the head");
         assert!(view.y > 0.5, "{name}: view {view}");
+        let nodes = Nodes::read(&avatar).unwrap();
+        let senders = avatar_core::contacts::standard_senders(d, &avatar.model.humanoid, &nodes);
+        let sender = senders.iter().find(|s| s.collision_tags.iter().any(|t| t == "Head")).unwrap();
+        let at = world[head].point(Vec3::from(sender.position));
+        assert!((at.y - view.y).abs() < 1e-4 || name == "twist-1.0", "{name}: head sender {at} off the view {view}");
         let names: Vec<&str> = avatar.model.clips.iter().map(|c| c.name.as_str()).collect();
         for preset in ["aa", "ih", "ou", "ee", "oh"] {
             assert!(names.contains(&preset), "{name} has no {preset} clip: {names:?}");

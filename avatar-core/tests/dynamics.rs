@@ -544,6 +544,29 @@ fn automatic_palms_and_head_lie_where_the_client_put_them() {
     }
 }
 
+/// An avatar twice the size under its root's scale, its view position in metres doubled with it, has the same automatic
+/// head sender on its head.
+#[test]
+fn an_automatic_head_reads_the_view_position_in_metres() {
+    use avatar_core::model::DescriptorColliderState as State;
+    let (mut nodes, humanoid, mut descriptor) = client_build("fixture");
+    let c = &mut descriptor.colliders;
+    for slot in [&mut c.torso, &mut c.hand_left, &mut c.hand_right, &mut c.foot_left, &mut c.foot_right, &mut c.finger_index_left, &mut c.finger_middle_left, &mut c.finger_ring_left, &mut c.finger_little_left, &mut c.finger_index_right, &mut c.finger_middle_right, &mut c.finger_ring_right, &mut c.finger_little_right] {
+        *slot = stale(State::Disabled, None);
+    }
+    c.head = stale(State::Automatic, None);
+    let head = |d: &_, n: &_| {
+        let senders = avatar_core::contacts::standard_senders(d, &humanoid, n);
+        ends(senders.iter().find(|s| s.collision_tags.iter().any(|t| t == "Head")).unwrap())
+    };
+    let (a, ra) = head(&descriptor, &nodes);
+    let root = nodes.parent.iter().position(Option::is_none).unwrap();
+    nodes.rest[root].scale *= 2.0;
+    descriptor.view_position = descriptor.view_position.map(|v| v * 2.0);
+    let (b, rb) = head(&descriptor, &nodes);
+    assert!((a[0] - b[0]).length() < 1e-5 && (ra - rb).abs() < 1e-5, "{a:?} {ra} and {b:?} {rb}");
+}
+
 /// A receiver listening for the wearer's own hand hears the standard sender on it, and only while it allows self.
 #[test]
 fn a_receiver_hears_the_wearers_own_hand() {
