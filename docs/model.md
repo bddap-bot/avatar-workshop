@@ -304,7 +304,7 @@ corpus avatar or VRChat default controller uses either. Frames past the bounds (
 | humanoid composition, rotation, Loop Pose drift, Feet height, dense clip, blend, layering, sample time, frame-grid rule, generic and dynamics probes | 4,616,724 | 0 | none |
 | additive crossfade probe | 106,680 | 33 | animator 33 |
 | frame-grid fill and hold probe | 138,810 | 0 | none |
-| corpus 1 | 205,269 | 120 | tracked 60 |
+| corpus 1 | 190,638 | 159 | tracked 61 |
 | corpus 2 | 1,093,019 | 120 | tracked 60 |
 | corpus 3 | 190,638 | 120 | tracked 60 |
 | corpus 4 | 1,567,893 | 4 | tracked 2 |
