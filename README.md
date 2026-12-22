@@ -1103,7 +1103,7 @@ then draws it again without multisampling, with each
 glTF material unlit in a colour naming its index (red and green the index, blue 200; cut-out and blended materials keep
 their texture's holes) into `OUT/id/render/`, with the model's material records in `OUT/id/materials.json`. The camera
 and light stand where the harness set them, from the avatar root's pose on the recording's first frame; the avatar root
-follows `track.tsv`. Both passes draw the rows up from the bottom, as OpenGL draws into a render texture: through a
+follows `track.tsv`. A project holding the addon draws a recording in its own renderer by the same camera and light through `addons/avatar_workshop/reference.gd`. Both passes draw the rows up from the bottom, as OpenGL draws into a render texture: through a
 one-view XR interface whose projection negates its rows, so the view and every lookup a shader makes in it stay the
 camera's while screen positions turn with the rows, with every triangle's corners reversed so it faces and culls as
 authored, and the image turned upright; a node drawing geometry other than meshes and multimeshes is refused. It sets `avatar_workshop/rendering/square_root_scene_buffer` from a probe of how its engine mixes

@@ -5,6 +5,7 @@ extends SceneTree
 ## for each of two frames, which is not the frame over the rate, and checks each against the same material with its hue
 ## set to where it has turned by that time. A `renders.tsv` without the time is refused.
 
+const Reference = preload("res://addons/avatar_workshop/reference.gd")
 const Render = preload("res://replay/render.gd")
 const Toon = preload("res://addons/avatar_workshop/toon.gd")
 const RenderState = preload("res://addons/avatar_workshop/render_state.gd")
@@ -84,9 +85,9 @@ func run() -> void:
 	var lines := PackedStringArray()
 	for frame in RECORDED:
 		lines.append("render/%04d.png\t%d\t0\t-\tstep\t%s" % [lines.size(), frame, RECORDED[frame]])
-	var untimed: Variant = Render.read_renders(recording("untimed", PackedStringArray(["render/0000.png\t75\t0\t-\tstep"])))
+	var untimed: Variant = Reference.renders(recording("untimed", PackedStringArray(["render/0000.png\t75\t0\t-\tstep"])))
 	check(untimed is String and "shader time" in untimed, "a renders.tsv without the shader time is refused: %s" % [untimed])
-	var renders: Variant = Render.read_renders(recording("timed", lines))
+	var renders: Variant = Reference.renders(recording("timed", lines))
 	if not (renders is Dictionary and renders.size() == RECORDED.size()):
 		printerr("FAIL: the synthetic renders.tsv reads back: %s" % [renders])
 		quit(1)

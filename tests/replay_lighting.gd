@@ -5,7 +5,7 @@ extends SceneTree
 ## direction refused, and the environment map drawn the way the harness lays it out (`reference/Editor/Lighting.cs`),
 ## seen as a sky along six directions.
 
-const Render = preload("res://replay/render.gd")
+const Reference = preload("res://addons/avatar_workshop/reference.gd")
 const W := 256
 const H := 128
 var failures := 0
@@ -48,7 +48,7 @@ func run() -> void:
 	DirAccess.make_dir_recursive_absolute(dir)
 	check(direction_map().save_exr(dir.path_join("environment.exr")) == OK, "the test's environment map saves")
 	var spec := {"lighting": {"light_color": [2.0, 1.0, 0.5], "ambient_sh": flat_sh(Vector3(0.1, 0.2, 0.3)), "environment": "environment.exr"}}
-	var lit: Variant = Render.lighting(spec, dir)
+	var lit: Variant = Reference.lighting(spec, dir)
 	check(lit is Dictionary, "a flat probe lights: %s" % [lit])
 	if failures > 0:
 		quit(1)
@@ -64,14 +64,14 @@ func run() -> void:
 		var v: Array = (sh[k] as Array).duplicate()
 		v[1] = 0.01
 		sh[k] = v
-		var refused: Variant = Render.lighting({"lighting": {"light_color": [1.0, 1.0, 1.0], "ambient_sh": sh, "environment": "environment.exr"}}, dir)
+		var refused: Variant = Reference.lighting({"lighting": {"light_color": [1.0, 1.0, 1.0], "ambient_sh": sh, "environment": "environment.exr"}}, dir)
 		check(refused is String and (refused as String).contains(k), "a probe whose %s varies with direction is refused: %s" % [k, refused])
-	check(Render.lighting({}, dir) is String, "a recording without lighting is refused")
+	check(Reference.lighting({}, dir) is String, "a recording without lighting is refused")
 	var partial := flat_sh(Vector3.ZERO)
 	partial.erase("unity_SHBg")
-	check(Render.lighting({"lighting": {"light_color": [1.0, 1.0, 1.0], "ambient_sh": partial, "environment": "environment.exr"}}, dir) is String, "a probe missing a coefficient is refused")
-	check(Render.lighting({"lighting": {"light_color": [1.0, 1.0], "ambient_sh": flat_sh(Vector3.ZERO), "environment": "environment.exr"}}, dir) is String, "a short light colour is refused")
-	check(Render.lighting({"lighting": {"light_color": [1.0, 1.0, 1.0], "ambient_sh": flat_sh(Vector3.ZERO), "environment": "absent.exr"}}, dir) is String, "a missing environment map is refused")
+	check(Reference.lighting({"lighting": {"light_color": [1.0, 1.0, 1.0], "ambient_sh": partial, "environment": "environment.exr"}}, dir) is String, "a probe missing a coefficient is refused")
+	check(Reference.lighting({"lighting": {"light_color": [1.0, 1.0], "ambient_sh": flat_sh(Vector3.ZERO), "environment": "environment.exr"}}, dir) is String, "a short light colour is refused")
+	check(Reference.lighting({"lighting": {"light_color": [1.0, 1.0, 1.0], "ambient_sh": flat_sh(Vector3.ZERO), "environment": "absent.exr"}}, dir) is String, "a missing environment map is refused")
 
 	root.size = Vector2i(64, 64)
 	env.background_mode = Environment.BG_SKY
