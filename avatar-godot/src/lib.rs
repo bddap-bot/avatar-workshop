@@ -41,6 +41,20 @@ pub struct AvatarModel {
 
 #[godot_api]
 impl AvatarModel {
+    /// Gives the system back what this process freed, for the end of the thread that read a file: a read frees gigabytes
+    /// in blocks small enough that glibc keeps them for the thread's arena. Does nothing without glibc.
+    #[func]
+    fn release_freed() {
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        {
+            extern "C" {
+                fn malloc_trim(pad: usize) -> i32;
+            }
+            // SAFETY: takes glibc's own locks and touches no live block.
+            unsafe { malloc_trim(0) };
+        }
+    }
+
     /// The model a `.glb` with `AW_avatar` or a VRM 0.x/1.0 holds, or why it holds none.
     #[func]
     fn read(bytes: PackedByteArray) -> Variant {

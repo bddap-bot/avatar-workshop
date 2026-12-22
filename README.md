@@ -192,6 +192,8 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
 - `AvatarModel.read(bytes)` returns the model a `.glb` with `AW_avatar` holds, or a VRM's through the
   importer, or the reason it refuses as a string. `glb()` is the glTF binary the model's indices name and
   `model()` the `AW_avatar` extension as JSON. Both are safe off the main thread.
+- `AvatarModel.release_freed()` at the end of the thread that read a file gives the system back what the read freed,
+  which glibc keeps otherwise: gigabytes over a few large files.
 - `AvatarScene.pack(model)` (`addons/avatar_workshop/avatar_scene.gd`) builds the model's scene once with Godot's
   glTF importer, each image as the import decoded it (a host's `GLTFDocumentExtension` may change it, registered
   before `avatar_scene.gd` loads or without `first_priority`) given mipmaps and a greyscale one widened to RGB so Godot reads it as sRGB, and packs it with what binds an evaluator to it, or returns `{error}`; `AvatarScene.instance(packed)`

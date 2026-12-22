@@ -28,6 +28,7 @@ func _initialize() -> void:
 func run() -> void:
 	GLTFDocument.register_gltf_document_extension(Shrinker.new())
 	off_the_main_thread()
+	freed_memory_goes_back()
 	check(AvatarModel.read(PackedByteArray([1, 2, 3])) is String, "a file that is no glTF binary is refused with a reason")
 	var plain := GLTFDocument.new()
 	var gstate := GLTFState.new()
@@ -150,6 +151,25 @@ func run() -> void:
 		particle_frame(false, scale)
 	print("core: %s (%d checks)" % ["ok" if failures == 0 else "FAILED", checks])
 	quit(0 if failures == 0 else 1)
+
+
+func resident_mb() -> int:
+	return FileAccess.open("/proc/self/statm", FileAccess.READ).get_buffer(256).get_string_from_ascii().get_slice(" ", 1).to_int() * 4096 >> 20
+
+
+func freed_memory_goes_back() -> void:
+	var small := []
+	for i in 100000:
+		var block := PackedByteArray()
+		block.resize(1000)
+		block.fill(1)
+		small.append(block)
+	# The last block, still held, keeps glibc from giving back what lies below it.
+	var last: PackedByteArray = small.pop_back()
+	small.clear()
+	var before := resident_mb()
+	AvatarModel.release_freed()
+	check(before - resident_mb() > 50, "released, 100 MB freed in small blocks leaves the process: %d MB before, %d after, %d held" % [before, resident_mb(), last.size()])
 
 
 ## Before any shader is compiled here: a worker reads, packs and instances models while the main thread waits on it
