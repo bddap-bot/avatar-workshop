@@ -1,5 +1,7 @@
 # Toon materials from material records: feature matrix
 
+Everything an avatar holds besides its materials is in [compatibility.md](compatibility.md).
+
 How closely the Godot runtime draws each material record, by the port that draws it (columns) and the
 feature (rows). **faithful**: drawn following the shader's own code, held by a headless (`tests/<name>.gd`) or
 rendered (`tests/render.sh <name>.gd`, `tests/mobile_render.sh`) test, and no corpus record of that family shows a

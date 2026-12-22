@@ -8,6 +8,8 @@ Copy `addons/avatar_workshop/` into a Godot 4.6 project, with the evaluation cor
 
 The data model every importer writes and every runtime reads, designed from VRChat avatars
 with VRM as one importer, is specified in [docs/model.md](docs/model.md).
+What of a VRChat or VRM avatar the runtime draws, approximates or loses is in
+[docs/compatibility.md](docs/compatibility.md).
 
 The Rust crate [`avatar-core`](avatar-core) holds its types, the `.glb` reader and writer
 (`read`, `write`) and [the `AW_avatar` JSON schema](avatar-core/schema/AW_avatar.schema.json)
