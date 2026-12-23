@@ -12,7 +12,7 @@ use avatar_core::Avatar;
 
 use super::{paths, point, text, tips};
 
-/// The run's four logs, each in `W`: a long recording's run writes gigabytes.
+/// The run's logs, each in `W`: a long recording's run writes gigabytes.
 #[derive(Default, PartialEq, Eq, Debug)]
 pub struct Run<W = String> {
     pub tips: W,

@@ -180,7 +180,8 @@ namespace AvatarWorkshop.Reference
         // and RootT.y alone; each root-motion setting on a clip whose body moves ("moving." and the setting); and
         // each context a clip of each kind plays in ("<context>+<kind>"). Every key also counts ".mirrored" where
         // its state mirrors. Only states a case enters count, and the harness fails a case whose states the
-        // recording never entered or whose partial playable never held a weight strictly between 0 and 1.
+        // recording never entered or whose partial playable never held a weight strictly
+        // between 0 and 1 on 90% of its frames.
         static readonly string[] Kinds = { "goal_curves", "no_goal_curves", "root_t_y_only" };
         static readonly string[] Contexts =
         {
@@ -804,7 +805,7 @@ namespace AvatarWorkshop.Reference
             return TurnKey(clip, kind == "pose") is string turn ? $"feet.{{0}}+{kind}.{turn}.{RotationSetting(settings)}" : null;
         });
 
-        // The dense clip probe's compositions: "dense.<kind>.<keying>.rate_<sample rate>.<tangents>.<speed>". A clip's
+        // The dense clip probe's compositions: "dense.<kind>.<keying>.rate_<sample rate>.<tangents>.quality_<low|high>.<speed>". A clip's
         // probed curves are those with more than two keys, and all of them must share a keying and tangents. Keyings
         // are read against the clip's own frame grid: a key on each frame, on most (a gap of two among gaps of one),
         // on every other, or keys off the grid between its first and last frame.

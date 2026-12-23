@@ -1,5 +1,5 @@
 ## What the reference renderers share: material slots drawn unlit in colours naming their index, which
-## `reference/compare.py`'s `ids` reads back, and the wait for Godot to draw everything in view.
+## `replay/ids.py` reads back, and the wait for Godot to draw everything in view.
 
 const SLOTS := 256
 const SLOT := "shader_type spatial;\nrender_mode unshaded, %s;\nuniform vec4 code : source_color;\nuniform sampler2D tex : hint_default_white;\nuniform vec4 st = vec4(1.0, 1.0, 0.0, 0.0);\nuniform float cutoff = -1.0;\nuniform float alpha = 1.0;\nvoid fragment() {\n\tALBEDO = code.rgb;\n\tif (texture(tex, UV * st.xy + st.zw).a * alpha < cutoff) discard;\n}\n"

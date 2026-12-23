@@ -5,7 +5,8 @@ Reads the texture sampling probe (`reference/run.sh PROJECT OUT sampling`) in RE
 (`replay/render.sh RECORDING RUNTIME`): for every pixel of each probe surface, the mip level its value shows, from
 the level values `sampling.json` records, fractional where a pixel blends two levels. Prints, per surface, its pixels,
 the reference's and the runtime's median level and the share of pixels on which the runtime shows the reference's level
-(within LEVEL_MATCH). Exits 1 if a surface has no pixels or the reference shows a value no level or blend of two holds;
+(within LEVEL_MATCH). Exits 1 if a surface has no pixels or the reference shows, on more
+than UNREADABLE_SHARE of them, a value no level or blend of two holds;
 with `--expect`, also if a surface's share differs by more than SLACK from the one SHARES.tsv names for it, or the two
 name different surfaces."""
 import json

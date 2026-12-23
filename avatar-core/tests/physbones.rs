@@ -4519,7 +4519,7 @@ fn chains_whose_parent_turns_in_one_step() {
     let on = |t: &str| rows.contains(&t.split('/').next().unwrap());
     let mut failed = vec![];
     for (window, what) in [
-        (turn - 1..turn, "the first recorded frame"),
+        (turn - 1..turn, "the frame before the turn"),
         (turn..turn + 1, "the frame after the turn"),
         (turn - 1..turn + 150, "the 150 frames after"),
     ] {

@@ -85,9 +85,9 @@ pub struct Frame {
     /// The avatar root in the world. Its scale is not read: `nodes` carry the avatar's scale.
     pub root: Transform,
     /// Every node's pose relative to the avatar root, scale included, after animation and IK and before
-    /// PhysBones. The core reads it for each PhysBone root's parent and each collider's node.
+    /// PhysBones.
     pub nodes: Vec<Transform>,
-    /// Every node's local pose as animation left it. The core reads it for the bones it simulates.
+    /// Every node's local pose as animation left it.
     pub locals: Vec<Transform>,
     /// Every node's own active flag as animation left it. A PhysBone runs while its object is active in
     /// the hierarchy and the component is enabled.
@@ -98,8 +98,7 @@ pub struct Frame {
     pub hands: Vec<HandCollider>,
 }
 
-/// Another avatar's hand or finger collider: a capsule on a transform, pushing each PhysBone whose collision filter
-/// admits others.
+/// A hand or finger collider: a capsule on a transform, pushing each PhysBone whose collision filter admits its avatar.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HandCollider {
     /// The host's name for the avatar it belongs to; with `part`, names the collider across frames.
@@ -325,7 +324,7 @@ pub struct PhysBones {
     model: Vec<model::PhysBone>,
     /// The chains in the order they step: one reading a node below another's bones steps after it.
     order: Vec<usize>,
-    /// For each chain another reads, every node below its root, parents first.
+    /// For each chain another reads, its root and every node below it, parents first.
     below: Vec<Option<Below>>,
     parent: Vec<Option<usize>>,
     /// The host's latest frame and its time.
@@ -865,13 +864,13 @@ impl PhysBones {
     }
 }
 
-/// Nodes below a chain's root, each with the chain's bone that poses it, if one does.
+/// A chain's root and the nodes below it, each with the chain's bone that poses it, if one does.
 type Below = Vec<(usize, Option<usize>)>;
 
 /// The order chains step in, and what each chain another reads must refresh below it. A chain reads its root's
 /// parent, its immobile node and its colliders' nodes; where one lies below another chain's bones, as when a
 /// chain's root hangs from another chain, it steps after that chain and sees its simulated pose, as three-vrm
-/// orders its joints after their parents' and colliders'. Chains that read each other step in model order.
+/// orders its joints after their parents' and colliders'.
 fn schedule(chains: &[Chain], colliders: &[ColliderAt], nodes: &Nodes) -> (Vec<usize>, Vec<Option<Below>>) {
     let mut posed_by: Vec<Vec<usize>> = vec![vec![]; nodes.parent.len()];
     for (i, c) in chains.iter().enumerate() {
@@ -1629,7 +1628,8 @@ fn limit(direction: Vec3, local_rest: Vec3, frame: Quat, limit: LimitAt) -> Vec3
 /// Pushes a bone's end at `position` out of the collider, or keeps it inside an inside-bounds one; the caller then
 /// puts it back at a length its stretch allows, as VRM's spring bones do. A bone collides with a plane, or with a sphere or
 /// capsule set to treat bones as spheres, as a sphere of its radius at its end, and one of radius 0 passes through spheres
-/// and capsules: as the reference traces show. Other spheres and capsules meet the bone's whole segment ([`touch_segment`]).
+/// and capsules outside which it stays: as the reference traces show. Others outside which it stays meet the bone's whole
+/// segment ([`touch_segment`]).
 fn collide(position: Vec3, radius: f32, collider: &ColliderAt, place: &Transform) -> Vec3 {
     let Some((a, b, r)) = collider.core(place) else {
         let axis = (place.rotation * collider.rotation) * Vec3::Y;

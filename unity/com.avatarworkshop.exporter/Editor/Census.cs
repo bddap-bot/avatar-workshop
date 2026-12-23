@@ -14,8 +14,8 @@ using VRC.SDK3.Avatars.ScriptableObjects;
 
 namespace AvatarWorkshop.Exporter
 {
-    // What Unity holds for the preprocessed avatar, read straight from Unity's APIs and independent of the
-    // exporter's own code, so `avatar-core/examples/census.rs` can compare an export against it. Values stay in
+    // What Unity holds for the preprocessed avatar, read from Unity's APIs, so
+    // `avatar-core/examples/census.rs` can compare an export against it. Values stay in
     // Unity's space except the vertex streams, which follow the documented glTF mapping so they compare exactly.
     public static class Census
     {

@@ -314,8 +314,8 @@ struct LayerIds {
     machines: BTreeSet<u32>,
 }
 
-/// Ids are unique in their controller; a transition, default state or synced state reaches
-/// only what its own animator layer declares.
+/// Ids are unique in their controller; a transition or default state reaches only what its
+/// own animator layer declares, a synced state only what its source layer declares.
 fn validate_controllers(model: &AwAvatar) -> Result<(), Invalid> {
     for (kind, playable) in &model.layers {
         let Some(controller) = &playable.controller else {

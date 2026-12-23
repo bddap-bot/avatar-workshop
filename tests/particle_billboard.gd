@@ -15,9 +15,9 @@ const PARTICLES := 5
 const GREY := "\"_Color\":{\"color\":[0.2,0.2,0.2,1]},\"_EmissionColor\":{\"color\":[0,0,2,1]}"
 const PLAIN := [GREY, ""]
 const GLOWING := [GREY, "\"_EMISSION\""]
-## Grey at no alpha, blended premultiplied: its colour adds unless the shader premultiplies it away.
 ## A legacy tint doubling its alpha of 0.5 to exactly opaque, or of 0.8 past it, added by alpha.
 const TINTED := "\"_TintColor\":{\"color\":[0.2,0.2,0.2,%s]},\"_SrcBlend\":{\"float\":5},\"_DstBlend\":{\"float\":1}"
+## Grey at no alpha, blended premultiplied: its colour adds unless the shader premultiplies it away.
 const FADED := "\"_Color\":{\"color\":[0.5,0.5,0.5,0]},\"_SrcBlend\":{\"float\":1},\"_DstBlend\":{\"float\":10}"
 var failures := 0
 

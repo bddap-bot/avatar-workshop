@@ -10,7 +10,8 @@ using LayerType = VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.AnimLayerType;
 namespace AvatarWorkshop.Exporter
 {
     // The controller and mask each playable layer runs: the avatar's own, or for a layer left at the default the
-    // SDK's sample controller of that layer with the mask imposed on it, as Av3Emulator substitutes them.
+    // SDK's sample controller of that layer with the mask imposed on it, as Av3Emulator substitutes them; an
+    // FX layer without a mask of its own also gets the imposed one.
     public static class Playable
     {
         static readonly Dictionary<LayerType, (string guid, string name)> Defaults = new Dictionary<LayerType, (string, string)>

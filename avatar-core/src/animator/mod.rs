@@ -59,7 +59,8 @@ use machine::{ControllerRt, Entered, From};
 use motion::{axis_index, CompiledClip, Leaf, Target, Targets};
 pub use random::UnityRandom;
 
-/// VRChat's built-in parameters with the value each holds when the host gives none.
+/// VRChat's built-in parameters with the value each holds when the host gives none, but for the eye
+/// heights, which come from the view position.
 pub const BUILT_INS: &[(&str, Kind, f32)] = &[
     ("IsLocal", Kind::Bool, 1.0),
     ("Viseme", Kind::Int, 0.0),
@@ -341,7 +342,7 @@ pub struct Animator {
     default_view: glam::Vec3,
     /// The view position in metres in the head bone's rest space.
     head_view: Option<glam::Vec3>,
-    /// The head bone's pose in the avatar's space after this frame's animation, from the host.
+    /// The head bone's pose in the avatar's space after the last frame's animation and IK, from the host.
     head: Option<crate::physbones::Transform>,
     pose_spaces: Vec<PoseSpace>,
     /// Muscles of bones the avatar lacks, which Unity's human stream holds at rest.
@@ -372,7 +373,7 @@ pub struct Animator {
     parameters: Vec<Parameter>,
     index: HashMap<String, usize>,
     behaviours: Vec<Behaviour>,
-    /// The built-ins in [`BUILT_INS`] order as the host last set them, and as normalized last frame.
+    /// The built-ins in [`BUILT_INS`] order, and as normalized last frame.
     builtins: [f32; BUILT_IN_COUNT],
     normalized: [f32; BUILT_IN_COUNT],
     /// Per built-in, the avatar parameter of its name and kind that it sets.
@@ -959,7 +960,7 @@ impl Animator {
         self.look_y = look_y;
     }
 
-    /// A built-in parameter as the host last set it, or its default.
+    /// A built-in parameter's value.
     pub fn builtin(&self, name: &str) -> Option<f32> {
         BUILT_INS.iter().position(|b| b.0 == name).map(|k| self.builtins[k])
     }
@@ -2241,10 +2242,6 @@ fn leaf_samples(rt: &ControllerRt, layer: usize, state: crate::model::StateId, t
         .collect()
 }
 
-/// One motion at one normalized time: the value of every target it writes, and whether only an animated
-/// transform's undriven components put it there. Under a direct blend tree a leaf at weight zero, its own weight
-/// parameter below zero or its 1D tree's end, still writes its share, nothing, but for transforms and muscles; a
-/// leaf whose parameter is zero does not play.
 #[derive(Clone, Copy)]
 enum Sample {
     /// A normalized state time.
@@ -2253,6 +2250,10 @@ enum Sample {
     Reference,
 }
 
+/// One motion at one normalized time: the value of every target it writes, and whether only an animated
+/// transform's undriven components put it there. Under a direct blend tree a leaf at weight zero, its own weight
+/// parameter below zero or its 1D tree's end, still writes its share, nothing, but for transforms and muscles; a
+/// leaf whose parameter is zero does not play.
 fn motion_pose(rt: &ControllerRt, layer: usize, state: crate::model::StateId, sample: Sample, starts: &[(u32, f32)], clips: &[CompiledClip], defaults: &[f32], additive: bool) -> Rc<Pose> {
     let time = match sample {
         Sample::At(t) => t,

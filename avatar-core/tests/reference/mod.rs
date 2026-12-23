@@ -1,5 +1,5 @@
 //! Replays a reference recording (`reference/` in the repository root) through the core's PhysBones, and scores
-//! the result as `reference/compare.py` does. Shared by the `physbones` example and the tests.
+//! the result as `reference/compare.py` does.
 #![allow(dead_code)]
 
 pub mod animator;

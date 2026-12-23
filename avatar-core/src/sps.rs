@@ -10,7 +10,7 @@ use crate::model::MaterialProperty;
 use crate::physbones::Transform;
 use crate::Avatar;
 
-/// Samples of a plug's curve, evenly spaced from its base to its farthest vertex.
+/// Samples of a plug's curve, evenly spaced from its base to its farthest bending vertex.
 pub const SAMPLES: usize = 32;
 const CHAIN: usize = 5;
 /// The nearest sockets a plug considers, before its tag rules.

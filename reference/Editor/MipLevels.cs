@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace AvatarWorkshop.Reference
 {
-    // Imports two 32-texel images under each mip setting the exporter records, and as a normal map under each filter, and
+    // Imports two 32-texel images under each of Settings, and as a normal map under each filter, and
     // writes, per import, <image>-<setting>.bin: width, height, level count and texture format as little-endian 32-bit
     // integers, then every level's texels as Texture2D.GetPixels32 holds them (RGBA, the first row last), from a
     // readable, uncompressed RGBA32 import. avatar-core/tests/mipmaps.rs and tests/mip_render.gd read them.
