@@ -204,6 +204,15 @@ enum Inherit {
     Current,
 }
 
+#[derive(Clone, Debug)]
+struct Limit {
+    speed: MinMax,
+    dampen: f32,
+    drag: MinMax,
+    drag_by_size: bool,
+    drag_by_speed: bool,
+}
+
 /// Unity's noise module: a smooth field over the simulation space, scrolled over time, that moves each particle as a
 /// velocity it does not keep.
 #[derive(Clone, Debug)]
@@ -253,7 +262,7 @@ struct Spec {
     shape: Option<(Shape, ShapeSpec)>,
     velocity: Option<([MinMax; 3], Space, MinMax)>,
     force: Option<([MinMax; 3], Space)>,
-    limit: Option<(MinMax, f32, MinMax)>,
+    limit: Option<Limit>,
     inherit: Option<(Inherit, MinMax)>,
     noise: Option<Noise>,
     size_over: Option<([MinMax; 3], bool)>,
@@ -547,13 +556,18 @@ impl Particles {
             if let Some((f, f_space)) = &spec.force {
                 p.velocity += in_space(Vec3::new(f[0].at(t, r), f[1].at(t, r), f[2].at(t, r)), *f_space, spec.space, &world) * dt;
             }
-            if let Some((limit, dampen, drag)) = &spec.limit {
+            if let Some(Limit { speed: limit, dampen, drag, drag_by_size, drag_by_speed }) = &spec.limit {
                 let speed = p.velocity.length();
                 let l = limit.at(t, r);
                 if speed > l && speed > 0.0 {
                     p.velocity *= (speed - (speed - l) * dampen) / speed;
                 }
-                p.velocity *= (1.0 - drag.at(t, r) * dt).max(0.0);
+                let speed = p.velocity.length();
+                if speed > 0.0 {
+                    let disc = if *drag_by_size { std::f32::consts::PI * (p.size / 2.0).max_element().powi(2) } else { 1.0 };
+                    let slowed = drag.at(t, r) * disc * if *drag_by_speed { speed * speed } else { 1.0 };
+                    p.velocity *= (1.0 - slowed * dt / speed).max(0.0);
+                }
             }
             let mut v = p.velocity;
             if let Some((c, v_space, modifier)) = &spec.velocity {
@@ -750,15 +764,16 @@ fn next(x: &mut u32) -> f32 {
     (*x >> 8) as f32 / (1u32 << 24) as f32
 }
 
+/// Brings `value_noise`'s mean magnitude to that of Unity's field, twice the strength.
+const NOISE_SPEED: f32 = 3.1;
+
 impl Noise {
     /// The field's velocity at `at` in the simulation's space, `scrolled` along it, `t` through the particle's life.
-    /// Damping divides the strength by the frequency, so a field scaled in size moves particles alike relative to it.
+    /// Unity's field is a slope, so its speed grows with the frequency; damping divides that growth out.
     fn velocity(&self, at: Vec3, scrolled: f32, t: f32, r: f32) -> Vec3 {
         let x = self.strength[0].at(t, r);
         let mut strength = if self.separate { Vec3::new(x, self.strength[1].at(t, r), self.strength[2].at(t, r)) } else { Vec3::splat(x) };
-        if self.damping {
-            strength /= self.frequency.max(1e-4);
-        }
+        strength *= NOISE_SPEED * if self.damping { 1.0 } else { self.frequency };
         let mut q = at * self.frequency + Vec3::splat(scrolled);
         let (mut weight, mut field) = (1.0, Vec3::ZERO);
         for _ in 0..self.octaves {
@@ -852,7 +867,8 @@ fn place(shape: Shape, s: &ShapeSpec, r: &mut impl FnMut() -> f32) -> (Vec3, Vec
         d = d.lerp(on_sphere(r), s.random_direction).normalize_or_zero();
     }
     let t = &s.transform;
-    (t.point(p), (t.rotation * d).normalize_or_zero())
+    // A flat shape emits along the axis its scale leaves nothing of.
+    (t.point(p), (t.rotation * (t.scale * d).normalize_or(d)).normalize_or_zero())
 }
 
 impl Spec {
@@ -920,7 +936,13 @@ impl Spec {
         let space = |f: &BTreeMap<String, Serialized>, k: &str| if matches!(f.get(k), Some(Serialized::Bool(true)) | Some(Serialized::Int(1))) { Space::World } else { Space::Local };
         let velocity = enabled("VelocityModule").map(|f| ([mm(&f, "x"), mm(&f, "y"), mm(&f, "z")], space(&f, "inWorldSpace"), if f.contains_key("speedModifier") { mm(&f, "speedModifier") } else { MinMax::Constant(1.0) }));
         let force = enabled("ForceModule").map(|f| ([mm(&f, "x"), mm(&f, "y"), mm(&f, "z")], space(&f, "inWorldSpace")));
-        let limit = enabled("ClampVelocityModule").map(|f| (mm(&f, "magnitude"), float(f.get("dampen")).unwrap_or(0.0), mm(&f, "drag")));
+        let limit = enabled("ClampVelocityModule").map(|f| Limit {
+            speed: mm(&f, "magnitude"),
+            dampen: float(f.get("dampen")).unwrap_or(0.0),
+            drag: mm(&f, "drag"),
+            drag_by_size: !matches!(f.get("multiplyDragByParticleSize"), Some(Serialized::Bool(false))),
+            drag_by_speed: !matches!(f.get("multiplyDragByParticleVelocity"), Some(Serialized::Bool(false))),
+        });
         let inherit = enabled("InheritVelocityModule").map(|f| (if int(f.get("m_Mode")) == Some(1) { Inherit::Current } else { Inherit::Initial }, mm(&f, "m_Curve")));
         let noise = enabled("NoiseModule").map(|f| Noise {
             strength: [mm(&f, "strength"), mm(&f, "strengthY"), mm(&f, "strengthZ")],
