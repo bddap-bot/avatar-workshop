@@ -378,6 +378,10 @@ func skinned_transform() -> void:
 	var opened := AvatarScene.instance(packed)
 	var meshes := (opened.root as Node).find_children("*", "MeshInstance3D", true, false).filter(func(m: MeshInstance3D) -> bool: return m.skin != null)
 	check(not meshes.is_empty(), "the turned fixture's skinned mesh instances")
+	var spaced := meshes.filter(func(m: MeshInstance3D) -> bool: return packed.spaces.has((opened.root as Node).get_path_to(m)))
+	check(not spaced.is_empty() and spaced.all(func(m: MeshInstance3D) -> bool:
+		var space: Transform3D = packed.spaces[(opened.root as Node).get_path_to(m)]
+		return m.get_instance_shader_parameter("root_space_y") == Vector4(space.basis.x.y, space.basis.y.y, space.basis.z.y, space.origin.y)), "each instance's skinned mesh reads positions in its root bone's space")
 	var before := meshes.map(func(m: MeshInstance3D) -> Transform3D: return m.transform)
 	var ev: AvatarEvaluator = opened.evaluator
 	ev.evaluate(1.0 / 60.0, Transform3D.IDENTITY, [])
@@ -679,4 +683,4 @@ func audio_link() -> void:
 	model = synthetic_with('"_Cutoff":{"float":0.5}', on)
 	if model is AvatarModel:
 		var terms: Variant = (model as AvatarModel).audio_link(0)
-		check(terms is Dictionary and terms.anim_toggle == 1.0 and terms.emission.add.range == [0.0, 2.0] and terms.emission.add.band == "bass" and terms.emission.multiply == null and terms.matcaps == [null, null, null, null], "a material's terms read: %s" % [terms])
+		check(terms is Dictionary and terms.anim_toggle == 1.0 and terms.emissions[0].add.range == [0.0, 2.0] and terms.emissions[0].add.band == "bass" and terms.emissions[0].multiply == null and terms.matcaps == [null, null, null, null], "a material's terms read: %s" % [terms])

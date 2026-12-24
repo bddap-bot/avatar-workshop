@@ -45,12 +45,12 @@ pub struct CenterOut {
     pub range: [f32; 2],
     /// The history value below which it adds `range[0]`.
     pub size: f32,
-    /// How much history spans the surface: from the silhouette inwards when positive, from the centre outwards
+    /// How much history spans the surface: from the centre outwards when positive, from the silhouette inwards
     /// when negative.
     pub duration: f32,
 }
 
-/// The first emission's AudioLink terms.
+/// One emission slot's AudioLink terms.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Emission {
     pub add: Option<Term>,
@@ -78,7 +78,10 @@ pub struct Terms {
     pub smoothing: [f32; 4],
     /// Where in the texture the material reads each band through its smoothing, indexed by [`Band`] (`texel`).
     pub texels: [usize; 5],
-    pub emission: Option<Emission>,
+    /// The bands the material reads, bass to treble, in a world without AudioLink; without them it does nothing there.
+    pub overrides: Option<[f32; 4]>,
+    /// Slot 0 is the emission `_EmissionMap`, slot 1 `_EmissionMap1`, and so on.
+    pub emissions: [Option<Emission>; 4],
     /// Slot 0 is the matcap `_Matcap`, slot 1 `_Matcap2`, and so on.
     pub matcaps: [Option<Matcap>; 4],
 }
@@ -98,6 +101,13 @@ fn pair(material: &Material, name: &str, default: [f32; 2]) -> [f32; 2] {
     }
 }
 
+fn overrides(material: &Material) -> Option<[f32; 4]> {
+    (scalar(material, "_AudioLinkBandOverridesEnabled", 0.0) != 0.0).then(|| match material.resolve("_AudioLinkBandOverrideSliders") {
+        Some((_, MaterialProperty::Vector(value) | MaterialProperty::Color(value))) => *value,
+        _ => [0.0; 4],
+    })
+}
+
 fn band(material: &Material, name: &str) -> Option<Band> {
     Band::from_value(scalar(material, name, 0.0))
 }
@@ -114,24 +124,25 @@ pub fn terms(material: &Material) -> Option<Terms> {
         return None;
     }
     let toggle = "_AudioLinkAnimToggle";
-    let emission = (scalar(material, "_EmissionAL0Enabled", 0.0) != 0.0)
-        .then(|| {
-            let range = pair(material, "_AudioLinkEmission0CenterOut", [0.0; 2]);
-            Emission {
-                add: term(material, "_EmissionAL0StrengthBand", "_EmissionAL0StrengthMod", [0.0; 2]),
-                multiply: term(material, "_EmissionAL0MultipliersBand", "_EmissionAL0Multipliers", [1.0; 2]),
-                center_out: (range != [0.0; 2])
-                    .then(|| band(material, "_AudioLinkEmission0CenterOutBand"))
-                    .flatten()
-                    .map(|band| CenterOut {
+    let emissions = std::array::from_fn(|slot| {
+        (scalar(material, &format!("_EmissionAL{slot}Enabled"), 0.0) != 0.0)
+            .then(|| {
+                let own = |what: &str| format!("_EmissionAL{slot}{what}");
+                let center_out = |what: &str| format!("_AudioLinkEmission{slot}CenterOut{what}");
+                let range = pair(material, &center_out(""), [0.0; 2]);
+                Emission {
+                    add: term(material, &own("StrengthBand"), &own("StrengthMod"), [0.0; 2]),
+                    multiply: term(material, &own("MultipliersBand"), &own("Multipliers"), [1.0; 2]),
+                    center_out: (range != [0.0; 2]).then(|| band(material, &center_out("Band"))).flatten().map(|band| CenterOut {
                         band,
                         range,
-                        size: scalar(material, "_AudioLinkEmission0CenterOutSize", 0.0),
-                        duration: scalar(material, "_AudioLinkEmission0CenterOutDuration", 1.0),
+                        size: scalar(material, &center_out("Size"), 0.0),
+                        duration: scalar(material, &center_out("Duration"), 1.0),
                     }),
-            }
-        })
-        .filter(|e| e.add.is_some() || e.multiply.is_some() || e.center_out.is_some());
+                }
+            })
+            .filter(|e| e.add.is_some() || e.multiply.is_some() || e.center_out.is_some())
+    });
     let matcaps = std::array::from_fn(|slot| {
         (scalar(material, &format!("_Matcap{slot}ALEnabled"), 0.0) != 0.0)
             .then(|| {
@@ -146,7 +157,8 @@ pub fn terms(material: &Material) -> Option<Terms> {
         anim_toggle_property: material.resolve(toggle).map_or(toggle, |(key, _)| key).to_string(),
         smoothing,
         texels: Band::ALL.map(|band| texel(band, smoothing.get(band as usize).copied().unwrap_or(0.0))),
-        emission,
+        overrides: overrides(material),
+        emissions,
         matcaps,
     })
 }
@@ -174,10 +186,10 @@ impl Term {
 
 impl CenterOut {
     /// What it adds where the surface's normal and the view direction have the dot product `n_dot_v`.
-    pub fn value(&self, texture: &[f32; TEXELS], n_dot_v: f32) -> f32 {
+    pub fn value(&self, texture: Option<&[f32; TEXELS]>, n_dot_v: f32) -> f32 {
         let d = self.duration;
         let time = if d >= 0.0 { (1.0 - n_dot_v) * d } else { n_dot_v * n_dot_v * -d / (1.0 - d) }.clamp(0.0, 1.0);
-        let history = texture[at((((time * WIDTH as f32) as usize).min(WIDTH - 1), self.band as usize))];
+        let history = texture.map_or(0.0, |t| t[at((((time * WIDTH as f32) as usize).min(WIDTH - 1), self.band as usize))]);
         let threshold = self.size.min(0.9999);
         lerp(self.range[0], self.range[1], ((history - threshold) / (1.0 - threshold)).clamp(0.0, 1.0))
     }
@@ -185,15 +197,22 @@ impl CenterOut {
 
 impl Terms {
     /// The levels the material reads this frame while its anim toggle, as animation leaves the property
-    /// `anim_toggle_property`, is `anim_toggle`; none while that holds AudioLink off.
-    pub fn levels(&self, texture: &[f32; TEXELS], anim_toggle: f32) -> Option<BandLevels> {
-        (anim_toggle != 0.0).then(|| Band::ALL.map(|band| level(texture, band, self.smoothing.get(band as usize).copied().unwrap_or(0.0))))
+    /// `anim_toggle_property`, is `anim_toggle`: the texture's, or in a world without one the material's overrides;
+    /// none while the toggle holds AudioLink off or there is neither.
+    pub fn levels(&self, texture: Option<&[f32; TEXELS]>, anim_toggle: f32) -> Option<BandLevels> {
+        if anim_toggle == 0.0 {
+            return None;
+        }
+        match texture {
+            Some(texture) => Some(Band::ALL.map(|band| level(texture, band, self.smoothing.get(band as usize).copied().unwrap_or(0.0)))),
+            None => self.overrides.map(|[bass, low_mid, high_mid, treble]| [bass, low_mid, high_mid, treble, 0.0]),
+        }
     }
 
-    /// The first emission's strength from the material's own `strength`, where the surface's normal and the view
+    /// Emission `slot`'s strength from the material's own `strength`, where the surface's normal and the view
     /// direction have the dot product `n_dot_v`, with the anim toggle at `anim_toggle`.
-    pub fn emission_strength(&self, texture: &[f32; TEXELS], anim_toggle: f32, strength: f32, n_dot_v: f32) -> f32 {
-        let (Some(emission), Some(levels)) = (&self.emission, self.levels(texture, anim_toggle)) else { return strength };
+    pub fn emission_strength(&self, slot: usize, texture: Option<&[f32; TEXELS]>, anim_toggle: f32, strength: f32, n_dot_v: f32) -> f32 {
+        let (Some(emission), Some(levels)) = (&self.emissions[slot], self.levels(texture, anim_toggle)) else { return strength };
         let added = strength + emission.add.as_ref().map_or(0.0, |t| t.value(&levels));
         let multiplied = added * emission.multiply.as_ref().map_or(1.0, |t| t.value(&levels));
         multiplied + emission.center_out.as_ref().map_or(0.0, |c| c.value(texture, n_dot_v))

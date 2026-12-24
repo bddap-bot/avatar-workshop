@@ -250,9 +250,9 @@ impl Restyled {
     }
 
     /// What it draws glTF material `source` (index `i`) with: its copy, made by `make` the first time, drawn by
-    /// `restyle` with the values `out` binds whenever they differ from those it last drew with, or `source` where
-    /// `make` makes none.
-    fn drawn(&mut self, i: u32, source: &Gd<Material>, out: &avatar_core::evaluate::Output, restyle: &Callable, make: impl FnOnce() -> Option<Gd<Material>>) -> Gd<Material> {
+    /// `restyle` with the values `out` binds whenever they differ from those it last drew with and then finished by
+    /// `finish`, as a restyle can give a pass another shader or add one; or `source` where `make` makes none.
+    fn drawn(&mut self, i: u32, source: &Gd<Material>, out: &avatar_core::evaluate::Output, restyle: &Callable, make: impl FnOnce() -> Option<Gd<Material>>, finish: impl FnOnce(&Gd<Material>)) -> Gd<Material> {
         let (copy, written) = self.copies.entry(i).or_insert_with(|| make().map_or_else(|| (source.clone(), None), |c| (c, Some(vec![]))));
         let values: Vec<f32> = self.bound.iter().map(|&b| out.materials[b].2).collect();
         if written.as_ref().is_some_and(|w| *w != values) {
@@ -264,6 +264,7 @@ impl Restyled {
                 by_name.set(name, &channels.to_variant());
             }
             restyle.call(&[copy.to_variant(), (i as i64).to_variant(), by_name.to_variant()]);
+            finish(copy);
             *written = Some(values);
         }
         copy.clone()
@@ -301,7 +302,7 @@ fn bake_texture(texels: &[[f32; 4]]) -> Option<Gd<ImageTexture>> {
     ImageTexture::create_from_image(&image)
 }
 
-/// Scale as column lengths, the sign of a mirror on the first; the rotation from the two longest independent columns,
+/// Scale as column lengths, the sign of a mirror on the first; the rotation from two independent columns,
 /// so a bone shrunk to almost nothing (a hidden hand), sheared or flattened along one axis still crosses the boundary.
 fn from_godot(t: Transform3D) -> Transform {
     let col = |v: Vector3| Vec3::new(v.x, v.y, v.z);
@@ -361,14 +362,9 @@ fn faced(look: &Look) -> bool {
 /// (`particle_billboard.gdshaderinc`); none for any other material.
 fn particle_copy(source: &Gd<Material>, look: &Look) -> Option<Gd<Material>> {
     if let Ok(m) = source.clone().try_cast::<ShaderMaterial>() {
-        let define = billboard(look).map(|b| if b == Billboard::Vertical { "PARTICLE_BILLBOARD_Y" } else { "PARTICLE_BILLBOARD" });
-        let copies = chain(&m);
-        for mut c in copies.iter().cloned() {
-            if let Some(v) = define.and_then(|d| variant(&c.get_shader()?, d)) {
-                c.set_shader(&v);
-            }
-        }
-        return copies.into_iter().next().map(Gd::upcast);
+        let copy = chain(&m).into_iter().next()?.upcast();
+        face(&copy, look);
+        return Some(copy);
     }
     let mut m = source.clone().try_cast::<BaseMaterial3D>().ok()?.duplicate_resource();
     m.set_flag(Flags::ALBEDO_FROM_VERTEX_COLOR, false);
@@ -379,6 +375,17 @@ fn particle_copy(source: &Gd<Material>, look: &Look) -> Option<Gd<Material>> {
         None => {}
     }
     Some(m.upcast())
+}
+
+/// Draws every pass of `m` with its shader's variant for the billboard its renderer asks for, where it is not already.
+fn face(m: &Gd<Material>, look: &Look) {
+    let Some(b) = billboard(look) else { return };
+    let define = if b == Billboard::Vertical { "PARTICLE_BILLBOARD_Y" } else { "PARTICLE_BILLBOARD" };
+    for mut pass in passes(m) {
+        if let Some(v) = pass.get_shader().filter(|s| !s.has_meta(PLAIN)).and_then(|s| variant(&s, define)) {
+            pass.set_shader(&v);
+        }
+    }
 }
 
 /// A renderer's own copy of `source`: each pass of a shader material copied, or a standard material duplicated; none
@@ -404,6 +411,9 @@ fn chain(m: &Gd<ShaderMaterial>) -> Vec<Gd<ShaderMaterial>> {
 /// compiles a variant another already has.
 static VARIANTS: LazyLock<Mutex<HashMap<(String, &'static str), Option<SharedShader>>>> = LazyLock::new(Default::default);
 
+/// The metadata a billboard variant names the shader it was made of by (`AvatarScene.PLAIN`).
+const PLAIN: &str = "avatar_workshop_plain";
+
 struct SharedShader(Gd<Shader>);
 
 // A Shader's reference count is atomic and every use of one in `VARIANTS` holds its lock, as `RenderState` shares
@@ -418,6 +428,7 @@ fn variant(shader: &Gd<Shader>, define: &'static str) -> Option<Gd<Shader>> {
         (defined != *code && honours_billboard(code)).then(|| {
             let mut v = Shader::new_gd();
             v.set_code(&defined);
+            v.set_meta(PLAIN, &shader.to_variant());
             SharedShader(v)
         })
     });
@@ -490,7 +501,7 @@ fn dress_particles(s: &mut Scene, e: &Evaluator, slots: &[Vec<u32>]) {
         let material = out.slots.iter().find(|(n, slot, _)| *n == node && *slot == 0).map(|x| x.2).or(authored);
         let drawn = material.and_then(|i| {
             let source = s.materials.get(i as usize)?;
-            Some(draw.restyled.drawn(i, source, out, &s.restyle, || particle_copy(source, &e.particles().look(k))))
+            Some(draw.restyled.drawn(i, source, out, &s.restyle, || particle_copy(source, &e.particles().look(k)), |m| face(m, &e.particles().look(k))))
         });
         if material != draw.material {
             draw.instance.set_material_override(drawn.as_ref());
@@ -510,7 +521,7 @@ fn dress_renderers(s: &mut Scene, e: &Evaluator, slots: &[Vec<u32>]) {
         for (slot, authored) in slots[r].iter().enumerate().take(count) {
             let i = out.slots.iter().find(|(n, at, _)| *n == nodes[r] && *at as usize == slot).map_or(*authored, |x| x.2);
             let Some(source) = s.materials.get(i as usize) else { continue };
-            let copy = draw.restyled.drawn(i, source, out, &s.restyle, || own_copy(source));
+            let copy = draw.restyled.drawn(i, source, out, &s.restyle, || own_copy(source), |_| {});
             for (bending, plug) in s.plugs.iter_mut().zip(e.plugs()) {
                 if plug.materials.contains(&i) {
                     bend_with(bending, &copy);

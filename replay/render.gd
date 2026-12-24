@@ -134,6 +134,8 @@ func _run(args: Array) -> void:
 				_fail(refused_terms)
 				return
 		drawn += 1
+		if drawn == renders.size():
+			break
 	if drawn != renders.size():
 		_fail("drew %d of the %d renders renders.tsv names" % [drawn, renders.size()])
 		return
@@ -176,7 +178,7 @@ static func draw_terms(tree: SceneTree, render: Dictionary, env: Environment, n:
 
 
 ## The harness's camera and light, placed once from the avatar root's pose on the first frame, as Unity's stay, the
-## camera drawing rows up from the bottom as the harness's OpenGL does. A string names what it cannot draw that way.
+## camera drawing rows up from the bottom as OpenGL does. A string names what it cannot draw that way.
 func _stage(spec: Dictionary, lit: Dictionary, at: Transform3D) -> String:
 	root.size = Vector2i(int(spec.width), int(spec.height))
 	var stage := Reference.stage(spec, lit, at)

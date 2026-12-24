@@ -222,6 +222,10 @@ fn a_poiyomi_material_s_terms_come_from_its_resolved_properties() {
             ("_AudioLinkEmission0CenterOut", v(0.5, 2.0)),
             ("_AudioLinkEmission0CenterOutSize", f(0.25)),
             ("_AudioLinkEmission0CenterOutDuration", f(-0.5)),
+            ("_EmissionAL1StrengthMod", v(0.0, 1.0)),
+            ("_EmissionAL2Enabled", f(1.0)),
+            ("_EmissionAL2MultipliersBand", f(1.0)),
+            ("_EmissionAL2Multipliers", v(0.0, 0.0)),
             ("_Matcap0ALEnabled", f(1.0)),
             ("_Matcap0ALAlphaAdd", v(0.0, 0.0)),
             ("_Matcap1ALEnabled", f(1.0)),
@@ -229,6 +233,8 @@ fn a_poiyomi_material_s_terms_come_from_its_resolved_properties() {
             ("_Matcap1ALIntensityAdd", MaterialProperty::Color([-1.0, 1.0, 0.0, 0.0])),
             ("_Matcap2ALEnabled", f(0.0)),
             ("_Matcap2ALAlphaAdd", v(0.0, 1.0)),
+            ("_AudioLinkBandOverridesEnabled", f(1.0)),
+            ("_AudioLinkBandOverrideSliders", MaterialProperty::Vector([0.1, 0.2, 0.3, 0.4])),
         ],
         &[
             ("_AudioLinkAnimToggle", f(1.0)),
@@ -243,11 +249,17 @@ fn a_poiyomi_material_s_terms_come_from_its_resolved_properties() {
             anim_toggle_property: "_AudioLinkAnimToggle_Locked".into(),
             smoothing: [0.75, 0.25, 0.0, 0.0],
             texels: [28 * WIDTH + 3, 29 * WIDTH + 11, 2 * WIDTH, 3 * WIDTH, VU.1 * WIDTH + VU.0],
-            emission: Some(Emission {
-                add: Some(Term { band: Band::HighMid, range: [0.0, 3.0] }),
-                multiply: None,
-                center_out: Some(CenterOut { band: Band::Treble, range: [0.5, 2.0], size: 0.25, duration: -0.5 }),
-            }),
+            overrides: Some([0.1, 0.2, 0.3, 0.4]),
+            emissions: [
+                Some(Emission {
+                    add: Some(Term { band: Band::HighMid, range: [0.0, 3.0] }),
+                    multiply: None,
+                    center_out: Some(CenterOut { band: Band::Treble, range: [0.5, 2.0], size: 0.25, duration: -0.5 }),
+                }),
+                None,
+                Some(Emission { add: None, multiply: Some(Term { band: Band::LowMid, range: [0.0, 0.0] }), center_out: None }),
+                None,
+            ],
             matcaps: [None, Some(Matcap { alpha_add: None, emission_add: None, intensity_add: Some(Term { band: Band::Volume, range: [-1.0, 1.0] }) }), None, None],
         })
     );
@@ -274,7 +286,7 @@ fn other_materials_give_no_terms() {
     assert_eq!(poiyomi::terms(&material(ShaderFamily::Liltoon, &on, &[])), None);
     assert_eq!(poiyomi::terms(&material(ShaderFamily::Poiyomi, &on[1..], &[])), None);
     let unset = poiyomi::terms(&material(ShaderFamily::Poiyomi, &on[..1], &[])).unwrap();
-    assert_eq!((unset.anim_toggle, unset.anim_toggle_property.as_str(), unset.emission, unset.matcaps), (1.0, "_AudioLinkAnimToggle", None, [None, None, None, None]));
+    assert_eq!((unset.anim_toggle, unset.anim_toggle_property.as_str(), unset.overrides, unset.emissions, unset.matcaps), (1.0, "_AudioLinkAnimToggle", None, [None, None, None, None], [None, None, None, None]));
     let ambiguous = material(
         ShaderFamily::Poiyomi,
         &[("_EnableAudioLink", f(1.0)), ("_AudioLinkAnimToggle_A", f(0.5)), ("_AudioLinkAnimToggle_B", f(0.25))],
@@ -283,9 +295,9 @@ fn other_materials_give_no_terms() {
     let ambiguous = poiyomi::terms(&ambiguous).unwrap();
     assert_eq!((ambiguous.anim_toggle, ambiguous.anim_toggle_property.as_str()), (0.75, "_AudioLinkAnimToggle"), "two renamed candidates name neither");
     let at_rest = [("_EnableAudioLink", f(1.0)), ("_EmissionAL0Enabled", f(1.0)), ("_EmissionAL0Multipliers", v(1.0, 1.0)), ("_AudioLinkEmission0CenterOutSize", f(0.5))];
-    assert_eq!(poiyomi::terms(&material(ShaderFamily::Poiyomi, &at_rest, &[])).unwrap().emission, None);
+    assert_eq!(poiyomi::terms(&material(ShaderFamily::Poiyomi, &at_rest, &[])).unwrap().emissions, [None, None, None, None]);
     let unknown_band = [("_EnableAudioLink", f(1.0)), ("_EmissionAL0Enabled", f(1.0)), ("_EmissionAL0StrengthBand", f(5.0)), ("_EmissionAL0StrengthMod", v(0.0, 1.0))];
-    assert_eq!(poiyomi::terms(&material(ShaderFamily::Poiyomi, &unknown_band, &[])).unwrap().emission, None, "a band selector outside Poiyomi's values");
+    assert_eq!(poiyomi::terms(&material(ShaderFamily::Poiyomi, &unknown_band, &[])).unwrap().emissions, [None, None, None, None], "a band selector outside Poiyomi's values");
 }
 
 fn texture(texels: &[((usize, usize), f32)]) -> Box<[f32; TEXELS]> {
@@ -316,25 +328,31 @@ fn poiyomi_s_emission_strength_adds_multiplies_then_adds_the_center_out() {
         anim_toggle_property: "_AudioLinkAnimToggle".into(),
         smoothing: [0.0; 4],
         texels: [0, WIDTH, 2 * WIDTH, 3 * WIDTH, VU.1 * WIDTH + VU.0],
-        emission: Some(Emission { add: Some(Term { band: Band::Bass, range: [1.0, 3.0] }), multiply: Some(Term { band: Band::LowMid, range: [2.0, 6.0] }), center_out: None }),
+        overrides: None,
+        emissions: [None, None, None, Some(Emission { add: Some(Term { band: Band::Bass, range: [1.0, 3.0] }), multiply: Some(Term { band: Band::LowMid, range: [2.0, 6.0] }), center_out: None })],
         matcaps: [None, None, None, None],
     };
-    assert_eq!(terms.emission_strength(&t, 1.0, 1.0, 0.5), (1.0 + 2.0) * 3.0);
+    assert_eq!(terms.emission_strength(3, Some(&t), 1.0, 1.0, 0.5), (1.0 + 2.0) * 3.0);
 
     let center_out = CenterOut { band: Band::Treble, range: [1.0, 5.0], size: 0.2, duration: 0.5 };
     // nDotV 0.2 with duration 0.5 reads 0.4 of the history: column 51.
     t[3 * WIDTH + 51] = 0.6;
-    assert_eq!(center_out.value(&t, 0.2), 1.0 + 4.0 * ((0.6 - 0.2) / 0.8));
-    // A negative duration lays it from the centre: nDotV 0.5 with -1 reads 0.125, column 16.
+    assert_eq!(center_out.value(Some(&t), 0.2), 1.0 + 4.0 * ((0.6 - 0.2) / 0.8));
+    // A negative duration lays it from the silhouette: nDotV 0.5 with -1 reads 0.125, column 16.
     let inward = CenterOut { duration: -1.0, ..center_out.clone() };
     t[3 * WIDTH + 16] = 1.0;
-    assert_eq!(inward.value(&t, 0.5), 5.0);
-    assert_eq!(CenterOut { size: 1.0, ..center_out.clone() }.value(&t, 0.2), 1.0, "a size of 1 counts as 0.9999");
-    assert_eq!(CenterOut { size: 1.0, duration: -1.0, ..center_out.clone() }.value(&t, 0.5), 5.0, "full history passes a size of 1");
+    assert_eq!(inward.value(Some(&t), 0.5), 5.0);
+    assert_eq!(CenterOut { size: 1.0, ..center_out.clone() }.value(Some(&t), 0.2), 1.0, "a size of 1 counts as 0.9999");
+    assert_eq!(CenterOut { size: 1.0, duration: -1.0, ..center_out.clone() }.value(Some(&t), 0.5), 5.0, "full history passes a size of 1");
     t[3 * WIDTH + 127] = 1.0;
-    assert_eq!(CenterOut { duration: 2.0, ..center_out.clone() }.value(&t, -1.0), 5.0, "past the end reads column 127");
+    assert_eq!(CenterOut { duration: 2.0, ..center_out.clone() }.value(Some(&t), -1.0), 5.0, "past the end reads column 127");
 
-    terms.emission.as_mut().unwrap().center_out = Some(center_out);
-    assert_eq!(terms.emission_strength(&t, 1.0, 1.0, 0.2), (1.0 + 2.0) * 3.0 + 1.0 + 4.0 * 0.5);
-    assert_eq!(terms.emission_strength(&t, 0.0, 1.0, 0.2), 1.0, "an animated anim toggle of 0 holds AudioLink off");
+    terms.emissions[3].as_mut().unwrap().center_out = Some(center_out);
+    assert_eq!(terms.emission_strength(3, Some(&t), 1.0, 1.0, 0.2), (1.0 + 2.0) * 3.0 + 1.0 + 4.0 * 0.5);
+    assert_eq!(terms.emission_strength(3, Some(&t), 0.0, 1.0, 0.2), 1.0, "an animated anim toggle of 0 holds AudioLink off");
+    assert_eq!(terms.emission_strength(3, None, 1.0, 1.0, 0.2), 1.0, "a world without AudioLink");
+    terms.overrides = Some([1.0, 0.5, 0.0, 0.0]);
+    assert_eq!(terms.emission_strength(3, None, 1.0, 1.0, 0.2), (1.0 + 3.0) * 4.0 + 1.0, "the overrides stand in for the bands, not for the history");
+    assert_eq!(terms.emission_strength(3, None, 0.0, 1.0, 0.2), 1.0, "the anim toggle holds the overrides off too");
+    assert_eq!(terms.emission_strength(3, Some(&t), 1.0, 1.0, 0.2), (1.0 + 2.0) * 3.0 + 1.0 + 4.0 * 0.5, "a world's AudioLink wins over the overrides");
 }

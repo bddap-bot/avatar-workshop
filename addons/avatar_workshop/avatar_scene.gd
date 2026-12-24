@@ -13,6 +13,8 @@ const DETACHED := &"avatar_workshop_detached"
 ## The meta a restyled material keeps what it was last drawn from in: `{values, read, known}`, the values bound on it and
 ## its record's `RenderState.READ` and `RenderState.KNOWN`.
 const DRAWN := &"avatar_workshop_drawn"
+## The meta a shader the extension makes for a particle billboard keeps the shader it was made of in.
+const PLAIN := &"avatar_workshop_plain"
 ## Unity's Standard particle shaders' own keywords; `_SOFTPARTICLES_ON` is left out, since any shader may compile it.
 const PARTICLE_KEYWORDS: Array[String] = ["_COLOROVERLAY_ON", "_COLORCOLOR_ON", "_COLORADDSUBDIFF_ON", "_FADING_ON", "_DISTORTION_ON"]
 ## The properties shaders bind their pass state to by convention, which the exporter resolves into the record's own
@@ -82,6 +84,7 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 		var mesh := root.get_node(meshes[i]) as MeshInstance3D
 		for k in mini(weights.size(), mesh.get_blend_shape_count()):
 			mesh.set_blend_shape_value(k, float(weights[k]))
+	var spaces := _root_spaces(state, root, meshes)
 	for n in root.find_children("*", "", true, false):
 		n.owner = root
 	var images := _unity_textures(state, model, decoded)
@@ -125,7 +128,7 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 	root.free()
 	if err != OK:
 		return {"error": "pack: %s" % error_string(err)}
-	return {"scene": scene, "model": model, "json": json, "skeletons": skeletons, "bones": bones, "nodes": nodes, "renderers": renderers, "materials": state.get_materials(), "textures": textures, "cubemaps": cubemaps, "particle_meshes": particle_meshes, "unported": unported}
+	return {"scene": scene, "model": model, "json": json, "skeletons": skeletons, "bones": bones, "nodes": nodes, "renderers": renderers, "spaces": spaces, "materials": state.get_materials(), "textures": textures, "cubemaps": cubemaps, "particle_meshes": particle_meshes, "unported": unported}
 
 
 ## Thry's editor label alone is no sign of Poiyomi: other shaders draw their inspectors with it too.
@@ -199,6 +202,23 @@ static func _draws(value: Variant) -> bool:
 	return true
 
 
+## By skinned mesh, what places its vertices in the space its shader reads positions in: Unity draws one in its root
+## bone's, unscaled. The bone's rest stands for its pose.
+static func _root_spaces(state: GLTFState, root: Node, meshes: Array[NodePath]) -> Dictionary:
+	var out := {}
+	var gltf_nodes: Array = state.json.get("nodes", [])
+	for i in mini(gltf_nodes.size(), meshes.size()):
+		var skin: Dictionary = state.json.skins[int(gltf_nodes[i].skin)] if gltf_nodes[i].has("skin") else {}
+		if meshes[i].is_empty() or not skin.has("skeleton"):
+			continue
+		var mesh := root.get_node(meshes[i]) as MeshInstance3D
+		var skeleton := mesh.get_node_or_null(mesh.skeleton) as Skeleton3D
+		var bone := skeleton.find_bone(state.get_nodes()[int(skin.skeleton)].resource_name) if skeleton != null else -1
+		if bone >= 0:
+			out[meshes[i]] = skeleton.get_bone_global_rest(bone).orthonormalized().affine_inverse()
+	return out
+
+
 ## A new instance of a packed scene with its own evaluator bound to it and its own materials, each drawn as `_drawn`
 ## draws its record, and the material values clips bind drawn as `_restyle` draws them: `{root, evaluator}`, or
 ## `{error}`. Safe off the main thread; the root is outside the tree.
@@ -226,6 +246,10 @@ static func instance(packed: Dictionary) -> Dictionary:
 		_restyle(packed, i, values, priorities, plugs, target)
 	evaluator.bind(held, bones, placed, renderers, materials, restyle)
 	evaluator.bind_particles(_particles(packed, evaluator, root))
+	for path: NodePath in packed.spaces:
+		var space: Transform3D = packed.spaces[path]
+		for row in 3:
+			(root.get_node(path) as MeshInstance3D).set_instance_shader_parameter("root_space_" + "xyz"[row], Vector4(space.basis.x[row], space.basis.y[row], space.basis.z[row], space.origin[row]))
 	return {"root": root, "evaluator": evaluator}
 
 
@@ -257,7 +281,8 @@ static func _drawn(packed: Dictionary, i: int, record: Variant, priorities: Arra
 ## Draws `values`, the material properties clips bind on a renderer (`RenderState.animated`), on `target`, that
 ## renderer's own copy of glTF material `i`: the material `_drawn` makes of the record with those values gives each
 ## pass of `target` the uniforms it sets, or a fallback copy its colour, UV scale and offset and roughness. `target` keeps its own
-## shaders, as Unity keeps a material's compiled keywords under animated values. A change to values its builds have read
+## shaders, as Unity keeps a material's compiled keywords under animated values, except under lilToon, whose layers
+## are switched by values it reads as it draws. A change to values its builds have read
 ## none of leaves it as it is: the build is a function of what it reads, and an avatar's clips change values no port
 ## draws on every frame.
 static func _restyle(packed: Dictionary, i: int, values: Dictionary, priorities: Array[int], plugs: PackedInt32Array, target: Material) -> void:
@@ -279,6 +304,8 @@ static func _restyle(packed: Dictionary, i: int, values: Dictionary, priorities:
 			target.set(p, drawn.get(p))
 		return
 	while target is ShaderMaterial and drawn is ShaderMaterial:
+		if str(record.get("shader", "")) == "liltoon" and target.shader.get_meta(PLAIN, target.shader) != drawn.shader:
+			(target as ShaderMaterial).shader = (drawn as ShaderMaterial).shader
 		for u: String in drawn.get_meta(RenderState.PARAMS, []):
 			(target as ShaderMaterial).set_shader_parameter(u, (drawn as ShaderMaterial).get_shader_parameter(u))
 		if target.next_pass == null and drawn.next_pass != null:

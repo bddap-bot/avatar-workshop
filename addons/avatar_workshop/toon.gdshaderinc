@@ -1,4 +1,4 @@
-// Follows square_root_blend.gdshaderinc, sps.gdshaderinc, particle_billboard.gdshaderinc and unity_space.gdshaderinc in each shader toon.gd makes (RenderState.shader_material).
+// Follows square_root_blend.gdshaderinc, sps.gdshaderinc, particle_billboard.gdshaderinc, unity_space.gdshaderinc and liltoon.gdshaderinc in each shader toon.gd makes (RenderState.shader_material).
 uniform vec4 base_color = vec4(1.0);
 uniform sampler2D base_texture : source_color, hint_default_white, FILTER_base_texture, repeat_enable;
 // Unity's tiling (xy) and offset (zw) of the base texture.
@@ -17,7 +17,12 @@ uniform float light_cap = 1.0;
 uniform float monochrome = 0.0;
 uniform vec3 monochrome_weights = vec3(0.333333);
 uniform float unlit = 0.0;
-#if defined(AMBIENT_UNDER_CAP) || defined(RAMP)
+#ifdef AMBIENT_UNDER_CAP
+// Poiyomi's light colour mode: 0 its own, 1 Standard, 2 UTS at its unlit intensity, 3 OpenLit.
+uniform int light_color_mode = 0;
+uniform float light_color_unlit = 1.0;
+#endif
+#if defined(AMBIENT_UNDER_CAP) || defined(RAMP) || defined(LILTOON) || defined(SKIN)
 // The scene's ambient light in linear light (RenderState.set_ambient).
 global uniform vec3 avatar_ambient;
 #endif
@@ -61,6 +66,8 @@ uniform float shadow_main = 0.0;
 uniform float shadow_border = 0.5;
 uniform float shadow_blur = 0.1;
 uniform float shadow_strength = 1.0;
+// How far Poiyomi lights its shadow by the direct light, or its skin's by white, over the ambient light.
+uniform float shadow_unambient = 1.0;
 // How much the light's shadow map darkens the toon band.
 uniform float shadow_receive = 0.0;
 uniform float shadow2_receive = 0.0;
@@ -105,36 +112,113 @@ uniform sampler2D rim0_mask : hint_default_white, FILTER_rim0_mask, repeat_enabl
 uniform sampler2D rim1_mask : hint_default_white, FILTER_rim1_mask, repeat_enable;
 uniform sampler2D matcap0_texture : source_color, hint_default_white, FILTER_matcap0_texture, repeat_enable;
 uniform sampler2D matcap1_texture : source_color, hint_default_white, FILTER_matcap1_texture, repeat_enable;
+uniform sampler2D matcap2_texture : source_color, hint_default_white, FILTER_matcap2_texture, repeat_enable;
+uniform sampler2D matcap3_texture : source_color, hint_default_white, FILTER_matcap3_texture, repeat_enable;
 uniform sampler2D matcap0_mask : hint_default_white, FILTER_matcap0_mask, repeat_enable;
 uniform sampler2D matcap1_mask : hint_default_white, FILTER_matcap1_mask, repeat_enable;
+uniform sampler2D matcap2_mask : hint_default_white, FILTER_matcap2_mask, repeat_enable;
+uniform sampler2D matcap3_mask : hint_default_white, FILTER_matcap3_mask, repeat_enable;
 // 0 normal, 1 top pinch, 2 reflection.
-uniform int matcap_uv_mode[2];
+uniform int matcap_uv_mode[4];
 // How far each matcap turns from the mesh's normal to the normal map's.
-uniform float matcap_normal[2];
-// Poiyomi's normal map, which only its matcaps and rim lights read here.
+uniform float matcap_normal[4];
+// The normal map, which Poiyomi's matcaps and rim lights and lilToon's shading and layers read here.
 uniform sampler2D normal_map : hint_normal, FILTER_normal_map, repeat_enable;
 uniform vec4 normal_map_st = vec4(1.0, 1.0, 0.0, 0.0);
 uniform float normal_scale = 1.0;
-uniform vec4 matcap_st[2];
-uniform vec4 matcap_color[2];
-uniform float matcap_border[2];
-uniform float matcap_rotation[2];
-uniform float matcap_smoothness[2];
-uniform float matcap_base_mix[2];
+uniform vec4 matcap_st[4];
+uniform vec4 matcap_color[4];
+uniform float matcap_border[4];
+uniform float matcap_rotation[4];
+uniform float matcap_smoothness[4];
+uniform float matcap_base_mix[4];
 // Poiyomi's replace, multiply, add and mixed shares.
-uniform vec4 matcap_blend[2];
-uniform float matcap_screen[2];
-uniform float matcap_emission[2];
-uniform float matcap_alpha_override[2];
-uniform vec4 matcap_mask_channel[2];
-uniform vec4 matcap_mask_st[2];
-uniform int matcap_mask_invert[2];
+uniform vec4 matcap_blend[4];
+uniform float matcap_screen[4];
+uniform float matcap_emission[4];
+uniform float matcap_alpha_override[4];
+uniform vec4 matcap_mask_channel[4];
+uniform vec4 matcap_mask_st[4];
+uniform int matcap_mask_invert[4];
 // Enabled, radius and blur of the circle mask over the matcap's UVs.
-uniform vec3 matcap_circle[2];
+uniform vec3 matcap_circle[4];
 // A global mask's index plus one, 0 for none, and how it blends into the mask.
-uniform int matcap_global[2];
-uniform int matcap_global_blend[2];
-uniform float matcap_intensity[2];
+uniform int matcap_global[4];
+uniform int matcap_global_blend[4];
+uniform float matcap_intensity[4];
+// Its hue shift, speed, colour space and whether it shifts or selects, where any matcap shifts.
+uniform vec4 matcap_hue[4];
+uniform int matcap_hued[4];
+#ifdef LIGHT_MASKED
+// How far each matcap hides where the light does not reach.
+uniform float matcap_light_mask[4];
+#ifdef RIM_SHADOWED
+// How far each rim light hides where the light does not reach, whether it hides in the light instead, how far it
+// shrinks in shadow, and whether it reads its own falloff, between the edges `rim_shadow_edges`, over the light map.
+uniform vec4 rim_shadow[2];
+uniform vec2 rim_shadow_edges[2];
+#endif
+// Poiyomi's light map of the record's lighting mode: 0 lit throughout, 1 Flat's forced ramp, 2 the lambert term,
+// 3 the first shadow band's edge.
+uniform int light_map_kind;
+// The layers' result in shadow, by which `light` corrects the albedo, and how much more they emit there.
+varying vec3 layer_dark;
+varying vec3 layer_glow;
+// How much of the layers' result the steps after them leave in the lit colour.
+varying vec3 layer_share;
+#if defined(EMISSION_REPLACE) && defined(POIYOMI_9_3)
+// What those steps add to it.
+#define LAYER_OVER
+varying vec3 layer_over;
+#endif
+#ifdef RIM_SHADOWED
+// What the rims mix over where it is lit, what they emit there, each one's colour under its mask, and each one's bias and
+// how far the surface faces the view.
+varying vec3 layer_under_rims;
+varying vec3 layer_rim_glow;
+varying vec4 layer_rim0;
+varying vec4 layer_rim1;
+varying vec4 layer_rim_reads;
+#endif
+#endif
+#ifdef SKIN
+#ifdef SKIN_SRGB
+uniform sampler2D skin_lut : source_color, hint_default_white, filter_linear, repeat_disable;
+#else
+uniform sampler2D skin_lut : hint_default_white, filter_linear, repeat_disable;
+#endif
+uniform sampler2D skin_thickness : hint_default_black, FILTER_skin_thickness, repeat_enable;
+uniform vec4 skin_thickness_st = vec4(1.0, 1.0, 0.0, 0.0);
+// Whether the thickness map is inverted, and its exponent.
+uniform vec2 skin_thickness_shape = vec2(0.0, 1.0);
+uniform float skin_scatter = 1.0;
+varying float skin_depth;
+#endif
+#ifdef GLITTER
+uniform sampler2D glitter_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_disable;
+uniform vec4 glitter_texture_st = vec4(1.0, 1.0, 0.0, 0.0);
+uniform sampler2D glitter_colors : source_color, hint_default_white, FILTER_glitter_colors, repeat_enable;
+uniform vec4 glitter_colors_st = vec4(1.0, 1.0, 0.0, 0.0);
+uniform sampler2D glitter_mask : hint_default_white, FILTER_glitter_mask, repeat_enable;
+uniform vec4 glitter_mask_st = vec4(1.0, 1.0, 0.0, 0.0);
+uniform vec4 glitter_mask_channel = vec4(1.0, 0.0, 0.0, 0.0);
+// Whether the mask is inverted, and the global mask it blends with and how.
+uniform ivec3 glitter_masking = ivec3(0, 0, 2);
+uniform vec4 glitter_color = vec4(1.0);
+uniform int glitter_layers = 2;
+// Cells across the UV square, how far a grain strays in its cell, and the UVs' panning.
+uniform vec4 glitter_cells;
+// A grain's size, or, where the first is negative, the range each draws its own from.
+uniform vec3 glitter_size;
+// Least and greatest brightness, wobbling speed and the range of angles a grain leans by.
+uniform vec4 glitter_shine;
+// How far a grain faces the view regardless and its glint's exponent.
+uniform vec2 glitter_glint;
+// How far it takes the normal map, the surface's colour, and shadow's hiding.
+uniform vec3 glitter_shares;
+// The range each grain draws its own saturation and value from, or a negative first for none.
+uniform vec4 glitter_hues = vec4(-1.0, 0.0, 0.0, 0.0);
+#endif
 // An unbound decal texture samples white, so its slot draws its colour alone.
 uniform sampler2D decal0_texture : source_color, hint_default_white, FILTER_decal0_texture, repeat_enable;
 uniform sampler2D decal1_texture : source_color, hint_default_white, FILTER_decal1_texture, repeat_enable;
@@ -205,6 +289,25 @@ uniform float clearcoat_exposure_occlusion = 0.0;
 uniform vec2 clearcoat_gsaa = vec2(0.15, 0.1);
 // 1 where the fallback reflection is lit by the light, 0 where it shows as it is.
 uniform float clearcoat_lit_fallback = 1.0;
+#ifdef SURFACE
+uniform samplerCube surface_fallback : hint_default_black, filter_linear_mipmap;
+uniform sampler2D surface_maps : hint_default_white, FILTER_surface_maps, repeat_enable;
+uniform vec4 surface_maps_st = vec4(1.0, 1.0, 0.0, 0.0);
+// Its metallic, smoothness, reflection and specular strengths, each scaled by its channel of the maps, 4 for none.
+uniform vec4 surface_strengths = vec4(0.0, 1.0, 1.0, 1.0);
+uniform ivec4 surface_channels = ivec4(0, 1, 2, 3);
+uniform ivec4 surface_invert = ivec4(0);
+// A second highlight's smoothness and strength.
+uniform vec2 surface_second = vec2(1.0, 0.0);
+uniform vec3 surface_specular_tint = vec3(1.0);
+uniform vec3 surface_reflection_tint = vec3(1.0);
+uniform float surface_fresnel = 0.5;
+uniform vec2 surface_gsaa = vec2(0.15, 0.1);
+uniform float surface_lit_fallback = 1.0;
+// How far it turns from the mesh's normal to the normal map's.
+uniform float surface_normal_share = 1.0;
+uniform bool surface_unshadowed = false;
+#endif
 // Poiyomi's ambient occlusion maps: the least of each channel weighed by its strength, which darkens the coat's
 // reflection and highlight.
 uniform sampler2D occlusion_map : hint_default_white, FILTER_occlusion_map, repeat_enable;
@@ -227,7 +330,7 @@ uniform sampler2D emission3_mask : hint_default_white, FILTER_emission3_mask, re
 uniform vec3 emission_color[4];
 uniform vec4 emission_map_st[4];
 uniform vec4 emission_mask_st[4];
-// Unity's pan of the map (xy) and the mask (zw), in UV a twentieth of a second.
+// Unity's pan of the map (xy) and the mask (zw), in UV per twenty seconds.
 uniform vec4 emission_pan[4];
 uniform vec4 emission_mask_channel[4];
 // The blink's least and greatest strength, its speed and its time offset.
@@ -253,7 +356,11 @@ uniform float emission_scroll_width[4];
 uniform float emission_scroll_offset[4];
 uniform int emission_scroll[4];
 uniform int emission_scroll_vertex_color[4];
-// The mesh's position in Unity's local space, whose X is glTF's negated.
+// Rows that place a vertex in the space Unity gives the mesh: its own, or a skinned mesh's root bone's.
+instance uniform vec4 root_space_x = vec4(1.0, 0.0, 0.0, 0.0);
+instance uniform vec4 root_space_y = vec4(0.0, 1.0, 0.0, 0.0);
+instance uniform vec4 root_space_z = vec4(0.0, 0.0, 1.0, 0.0);
+// The mesh's position there, whose X is glTF's negated.
 varying vec3 emission_local;
 #endif
 uniform float outline_width = 0.0;
@@ -265,8 +372,19 @@ uniform vec4 outline_mask_channel = vec4(1.0, 0.0, 0.0, 0.0);
 uniform vec3 outline_color = vec3(1.0);
 uniform float outline_tint_mix = 0.0;
 
+// Too dark to see.
+const float DARKEST = 1e-4;
 varying vec3 shade;
 varying vec3 shade2;
+#if defined(LILTOON) || defined(LIGHT_MASKED)
+// The share of the lit colour the square-root blend keeps.
+#define BLEND_FIT
+varying vec3 blend_fit;
+#endif
+#if defined(LIGHT_MASKED) || defined(SURFACE)
+// `light` keeps each light as the surface's shading leaves it, read from the lit colour, which stays above DARKEST.
+#define LIT_BY
+#endif
 #ifdef TERM
 // The lit colour, which a term pass replaces with its own.
 varying vec3 term_albedo;
@@ -279,6 +397,16 @@ varying vec3 term_albedo;
 varying vec4 coat;
 varying vec3 coat_reflection;
 #endif
+#if defined(SURFACE) || defined(LIGHT_MASKED)
+varying vec3 mapped_normal;
+#endif
+#ifdef SURFACE
+// Its reflectance at normal incidence and BRDF roughness.
+varying vec4 surface_f0;
+// Its highlight's colour and its second one's roughness.
+varying vec4 surface_shine;
+varying vec3 surface_reflection;
+#endif
 
 void vertex() {
 #if defined(PARTICLE_BILLBOARD) || defined(PARTICLE_BILLBOARD_Y)
@@ -288,7 +416,7 @@ void vertex() {
 	sps_bend(VERTEX_ID, MODEL_MATRIX, VERTEX, NORMAL, TANGENT);
 #endif
 #ifdef EMISSION_SCROLL
-	emission_local = VERTEX * vec3(-1.0, 1.0, 1.0);
+	emission_local = vec3(-dot(root_space_x, vec4(VERTEX, 1.0)), dot(root_space_y, vec4(VERTEX, 1.0)), dot(root_space_z, vec4(VERTEX, 1.0)));
 #endif
 #ifdef OUTLINE
 	float width = outline_width * dot(textureLod(outline_mask, unity_space(UV, outline_mask_st), 0.0), outline_mask_channel);
@@ -313,7 +441,7 @@ const float BAYER[64] = float[](
 	0.671875, 0.421875, 0.609375, 0.359375, 0.65625, 0.40625, 0.59375, 0.34375);
 #endif
 
-#if defined(HUE_SHIFT) || defined(DECAL_HUE)
+#if defined(HUE_SHIFT) || defined(DECAL_HUE) || defined(MATCAP_HUE)
 // Poiyomi's hueShift: `space` mixes OKLab (0) and HSV (1); `select` 1 turns the hue by `shift`, 0 sets it to `shift`.
 vec3 hue_shifted(vec3 c, float shift, float space, float select) {
 	vec3 lms = pow(max(mat3(vec3(0.4122214708, 0.2119034982, 0.0883024619), vec3(0.5363325363, 0.6806995451, 0.2817188376), vec3(0.0514459929, 0.1073969566, 0.6299787005)) * c, vec3(0.0)), vec3(1.0 / 3.0));
@@ -342,7 +470,7 @@ float channel(vec4 mask, vec4 pick, int invert) {
 	return invert != 0 ? 1.0 - m : m;
 }
 
-#if defined(DECAL0) || defined(DECAL1) || defined(DECAL2) || defined(DECAL3) || defined(MATCAP0) || defined(MATCAP1) || defined(CLEARCOAT) || defined(EMITS) || defined(CUBEMAP)
+#if defined(DECAL0) || defined(DECAL1) || defined(DECAL2) || defined(DECAL3) || defined(MATCAPS) || defined(CLEARCOAT) || defined(SURFACE) || defined(EMITS) || defined(CUBEMAP) || defined(GLITTER)
 // Poiyomi's global mask `index` (from 1; 0 is none) at `uv`, one channel of four textures, white where none is bound.
 float global_mask(int index, vec2 uv) {
 	int i = clamp(index - 1, 0, 15);
@@ -451,64 +579,80 @@ void decal(int i, vec4 colour, vec2 uv, vec4 masks, vec2 mesh_uv, bool front, fl
 	glow += c.rgb * c.a * max(decal_emission[i], 0.0);
 }
 
-// One decal slot, its texture sampled with its UVs' gradients, a tiny one across a UV seam as Poiyomi's does.
+// One decal slot, its texture sampled with its UVs' gradients, a tiny one across a UV seam, as Poiyomi's is.
 #define DECAL(I, TEX, TEX_SAMPLING) { \
 	vec2 duv = decal_space(I, decal_uvs[clamp(decal_uv[I], 0, 1)], CLOCK); \
 	vec2 tuv = duv * decal_st[I].xy + decal_st[I].zw; \
 	tuv.y = 1.0 - tuv.y; \
 	bool seam = any(greaterThan(fwidth(duv), vec2(0.5))); \
-	decal(I, aw_sample_grad(TEX, TEX_SAMPLING, tuv, seam ? vec2(0.001) : dFdx(tuv), seam ? vec2(0.001) : dFdy(tuv)), duv, decal_masks, UV, FRONT_FACING, decal_facing, CLOCK, base, EMISSION); \
+	vec2 across = seam ? vec2(0.001) : dFdx(tuv); \
+	vec2 down = seam ? vec2(0.001) : dFdy(tuv); \
+	decal(I, aw_sample_grad(TEX, TEX_SAMPLING, tuv, across, down), duv, decal_masks, UV, FRONT_FACING, decal_facing, CLOCK, base, EMISSION); \
 }
 #endif
 
 #ifdef AUDIO_LINK
-// AudioLink's texture of what the host plays, 128 by 32 texels in AudioLink's layout.
+// AudioLink's texture of what the host plays, 128 by 32 texels in AudioLink's layout; a smaller one is a world without
+// AudioLink.
 global uniform sampler2D audio_link;
 uniform float audio_link_on = 0.0;
+// The four bands a material reads in a world without AudioLink, where it overrides them.
+uniform bool audio_link_overridden = false;
+uniform vec4 audio_link_override = vec4(0.0);
 // The texel, row * 128 + column, each band and the VU is read at through its smoothing.
 uniform int audio_link_texel[5];
-// Each term's band, -1 where it is absent, and its value at a silent and a full band: the first emission's add,
+// Each term's band, -1 where it is absent, and its value at a silent and a full band: each emission's add,
 // multiply and centre-out, then each matcap's intensity, emission and alpha adds.
-uniform int audio_link_band[9];
-uniform vec2 audio_link_range[9];
-uniform vec2 audio_link_center_out = vec2(0.0, 1.0);
+uniform int audio_link_band[24];
+uniform vec2 audio_link_range[24];
+// Each emission's centre-out size and duration.
+uniform vec2 audio_link_center_out[4];
+
+bool audio_link_present() {
+	return textureSize(audio_link, 0).x > 16;
+}
 
 float audio_link_at(int texel) {
-	return texelFetch(audio_link, ivec2(texel % 128, texel / 128), 0).r;
+	return audio_link_present() ? texelFetch(audio_link, ivec2(texel % 128, texel / 128), 0).r : 0.0;
 }
 
 // avatar_core's Term::value of term `k`, at silence while the anim toggle holds AudioLink off; its lerp spelled out
 // since `mix` rounds otherwise.
 float audio_link_term(int k) {
 	vec2 r = audio_link_range[k];
-	float level = audio_link_on != 0.0 ? audio_link_at(audio_link_texel[audio_link_band[k]]) : 0.0;
+	int band = audio_link_band[k];
+	float level = 0.0;
+	if (audio_link_on != 0.0) {
+		level = audio_link_present() ? audio_link_at(audio_link_texel[band]) : audio_link_overridden && band < 4 ? audio_link_override[band] : 0.0;
+	}
 	return r.x + (r.y - r.x) * level;
 }
 
-// avatar_core's Terms::emission_strength over `strength` where the surface faces the view by `n_dot_v`.
-float audio_link_strength(float strength, float n_dot_v) {
-	if (audio_link_on == 0.0) {
+// avatar_core's Terms::emission_strength of emission `i` over `strength` where the surface faces the view by `n_dot_v`.
+float audio_link_strength(int i, float strength, float n_dot_v) {
+	if (audio_link_on == 0.0 || !audio_link_present() && !audio_link_overridden) {
 		return strength;
 	}
-	if (audio_link_band[0] >= 0) {
-		strength += audio_link_term(0);
+	int k = i * 3;
+	if (audio_link_band[k] >= 0) {
+		strength += audio_link_term(k);
 	}
-	if (audio_link_band[1] >= 0) {
-		strength *= audio_link_term(1);
+	if (audio_link_band[k + 1] >= 0) {
+		strength *= audio_link_term(k + 1);
 	}
-	if (audio_link_band[2] >= 0) {
-		float d = audio_link_center_out.y;
+	if (audio_link_band[k + 2] >= 0) {
+		float d = audio_link_center_out[i].y;
 		float time = clamp(d >= 0.0 ? (1.0 - n_dot_v) * d : n_dot_v * n_dot_v * -d / (1.0 - d), 0.0, 1.0);
-		float history = audio_link_at(audio_link_band[2] * 128 + min(int(time * 128.0), 127));
-		float threshold = min(audio_link_center_out.x, 0.9999);
-		vec2 r = audio_link_range[2];
+		float history = audio_link_at(audio_link_band[k + 2] * 128 + min(int(time * 128.0), 127));
+		float threshold = min(audio_link_center_out[i].x, 0.9999);
+		vec2 r = audio_link_range[k + 2];
 		strength += r.x + (r.y - r.x) * clamp((history - threshold) / (1.0 - threshold), 0.0, 1.0);
 	}
 	return strength;
 }
 #endif
 
-#if defined(MATCAP0) || defined(MATCAP1)
+#ifdef MATCAPS
 // Matcap `i`'s UVs in Unity's texture space, before its tiling and offset.
 vec2 matcap_uv(int i, vec3 normal, vec3 view, vec3 world_normal, vec3 world_view, mat3 to_view) {
 	vec2 st;
@@ -532,14 +676,31 @@ vec2 matcap_uv(int i, vec3 normal, vec3 view, vec3 world_normal, vec3 world_view
 	return st * matcap_st[i].xy + matcap_st[i].zw;
 }
 
-// Mixes matcap `i`, its texture sample `colour` at `st`, into the base colour, alpha and emission by Poiyomi's
-// blendMatcap.
-void matcap(int i, vec4 colour, vec4 masks, vec2 st, vec2 mesh_uv, inout vec4 base, inout vec3 glow) {
+// Mixes matcap `i`'s colour into the base colour and emission by its share, by Poiyomi's blendMatcap.
+void mix_matcap(int i, vec3 c, float share, float lit, float time, inout vec3 base, inout vec3 glow) {
+	c = mix(c, c * base, matcap_base_mix[i]);
+#ifdef MATCAP_HUE
+	// Unity's _Time.x is seconds over 20.
+	if (matcap_hued[i] != 0) {
+		c = hue_shifted(c, matcap_hue[i].x + time / 20.0 * matcap_hue[i].y, matcap_hue[i].z, matcap_hue[i].w);
+	}
+#endif
+	base = mix(base, c, matcap_blend[i].x * share * 0.999999);
+	base *= mix(vec3(1.0), c, matcap_blend[i].y * share);
+	base += c * matcap_blend[i].z * share;
+	base = mix(base, 1.0 - (1.0 - base) * (1.0 - c), matcap_screen[i] * share);
+	base = mix(base, base + base * c, matcap_blend[i].w * share);
+	glow += c * lit * share;
+}
+
+// Matcap `i`'s colour from its texture sample `colour` at `st`, with its share of the surface in alpha, and its
+// emission `lit`; the base alpha takes its override.
+vec4 matcap(int i, vec4 colour, vec4 masks, vec2 st, vec2 mesh_uv, inout float alpha, out float lit) {
 	vec4 c = colour * matcap_color[i];
 	float intensity = matcap_intensity[i];
-	float lit = matcap_emission[i];
+	lit = matcap_emission[i];
 #ifdef AUDIO_LINK
-	int k = 3 + i * 3;
+	int k = 12 + i * 3;
 	if (audio_link_band[k] >= 0) {
 		intensity = max(0.0, intensity + audio_link_term(k));
 	}
@@ -551,24 +712,22 @@ void matcap(int i, vec4 colour, vec4 masks, vec2 st, vec2 mesh_uv, inout vec4 ba
 	}
 #endif
 	c.rgb *= intensity;
-	c.rgb = mix(c.rgb, c.rgb * base.rgb, matcap_base_mix[i]);
 	float m = channel(masks, matcap_mask_channel[i], matcap_mask_invert[i]);
 	if (matcap_circle[i].x != 0.0) {
 		float d = distance(vec2(0.5), st);
 		float w = fwidth(d);
 		m *= 1.0 - clamp(smoothstep(clamp(matcap_circle[i].y - matcap_circle[i].z * 0.5, 0.0, 1.0) - w, clamp(matcap_circle[i].y + matcap_circle[i].z * 0.5, 0.0, 1.0) + w, d), 0.0, 1.0);
 	}
-	base.a *= mix(1.0, c.a, m * matcap_alpha_override[i]);
+	alpha *= mix(1.0, c.a, m * matcap_alpha_override[i]);
 	m = masked(m, matcap_global[i], matcap_global_blend[i], mesh_uv);
-	float share = m * c.a;
-	base.rgb = mix(base.rgb, c.rgb, matcap_blend[i].x * share * 0.999999);
-	base.rgb *= mix(vec3(1.0), c.rgb, matcap_blend[i].y * share);
-	base.rgb += c.rgb * matcap_blend[i].z * share;
-	base.rgb = mix(base.rgb, 1.0 - (1.0 - base.rgb) * (1.0 - c.rgb), matcap_screen[i] * share);
-	base.rgb = mix(base.rgb, base.rgb + base.rgb * c.rgb, matcap_blend[i].w * share);
-	glow += c.rgb * lit * share;
+	return vec4(c.rgb, m * c.a);
 }
 
+#ifdef LIGHT_MASKED
+#define MIX_MATCAP(I, C, LIT) mix_matcap(I, C.rgb, C.a, LIT, CLOCK, base.rgb, EMISSION); mix_matcap(I, C.rgb, C.a * (1.0 - matcap_light_mask[I]), LIT, CLOCK, dark, dark_glow);
+#else
+#define MIX_MATCAP(I, C, LIT) mix_matcap(I, C.rgb, C.a, LIT, CLOCK, base.rgb, EMISSION);
+#endif
 // One matcap slot, its texture sampled at the mip level its smoothness picks among the texture's.
 #define MATCAP(I, TEX, TEX_SAMPLING, MASK, MASK_SAMPLING) { \
 	vec3 n = normalize(mix(NORMAL, mapped, matcap_normal[I])); \
@@ -576,7 +735,109 @@ void matcap(int i, vec4 colour, vec4 masks, vec2 st, vec2 mesh_uv, inout vec4 ba
 	ivec2 size = textureSize(TEX, 0); \
 	float lod = (1.0 - matcap_smoothness[I]) * floor(log2(float(max(size.x, size.y)))); \
 	lod = (TEX_SAMPLING).x > 0.0 ? floor(lod + 0.5) : lod; \
-	matcap(I, textureLod(TEX, vec2(st.x, 1.0 - st.y), lod), aw_sample(MASK, MASK_SAMPLING, unity_space(UV, matcap_mask_st[I])), st, UV, base, EMISSION); \
+	float lit; \
+	vec4 c = matcap(I, textureLod(TEX, vec2(st.x, 1.0 - st.y), lod), aw_sample(MASK, MASK_SAMPLING, unity_space(UV, matcap_mask_st[I])), st, UV, base.a, lit); \
+	MIX_MATCAP(I, c, lit) \
+}
+#endif
+
+#ifdef GLITTER
+#ifdef POIYOMI_9_3
+// How each version makes two seeds of one number.
+#define GLITTER_SPREAD vec2(1.0, 1.3)
+vec3 glitter_mixed(vec2 seed) {
+	vec3 p = fract(seed.xyx * 0.1031);
+	return p + dot(p, p.yzx + 33.33);
+}
+
+vec2 glitter_grain(vec2 seed) {
+	vec3 p = glitter_mixed(seed);
+	return fract((p.xx + p.yz) * p.zy);
+}
+
+float glitter_random(vec2 seed) {
+	vec3 p = glitter_mixed(seed);
+	return fract((p.x + p.y) * p.z);
+}
+
+vec3 glitter_lean(vec2 seed) {
+	vec3 p = glitter_mixed(seed);
+	return fract((p.xxy + p.yzz) * p.zyx) * 2.0 - 1.0;
+}
+#else
+#define GLITTER_SPREAD vec2(1.0)
+vec2 glitter_grain(vec2 seed) {
+	return fract(sin(vec2(dot(seed, vec2(127.1, 311.7)), dot(seed, vec2(269.5, 183.3)))) * 43758.5453);
+}
+
+float glitter_random(vec2 seed) {
+	return fract(sin(dot(seed, vec2(12.9898, 78.2383))) * 43758.5453123);
+}
+#endif
+
+vec3 glitter_wobble(vec2 seed) {
+	return fract(sin(vec3(dot(seed, vec2(12.9898, 78.233)), dot(seed.yx, vec2(12.9898, 78.233)), dot(vec2(seed.x * seed.y, seed.y + seed.x), vec2(12.9898, 78.233)))) * 43758.5453) * 2.0 - 1.0;
+}
+
+// What Poiyomi's glitter emits at Unity's `uv`, whose derivatives are `dx` and `dy`, under Unity's world `normal` and `view`.
+vec3 glitter(vec2 uv, vec2 dx, vec2 dy, vec3 normal, vec3 view, vec3 base, vec3 tint, float time) {
+	vec3 sum = vec3(0.0);
+	vec2 at = (uv + glitter_cells.zw * time / 20.0) * glitter_cells.x;
+	for (int layer = 0; layer < glitter_layers; layer++) {
+		float d = 10.0;
+		vec2 off = vec2(0.0);
+		vec2 seed = vec2(0.0);
+		for (int j = -1; j <= 1; j++) {
+			for (int i = -1; i <= 1; i++) {
+				vec2 cell = vec2(float(i), float(j));
+				vec2 grain = glitter_grain(floor(at) + cell + float(layer) * 0.5141);
+				vec2 to = cell + grain * glitter_cells.y - fract(at);
+				if (length(to) < d) {
+					off = to;
+					d = length(to);
+					seed = grain;
+				}
+			}
+		}
+		float size = glitter_size.x < 0.0 ? mix(glitter_size.y, glitter_size.z, glitter_random(seed)) : glitter_size.x;
+		float cover = clamp((size - d) / clamp(fwidth(d), 0.0001, 1.0), 0.0, 1.0);
+		vec3 lean = glitter_shine.z > 0.0 ? sin((time / 20.0 + glitter_wobble(seed) * PI) * (1.0 + glitter_shine.z))
+#ifdef POIYOMI_9_3
+			: glitter_lean(seed);
+#else
+			: glitter_wobble(seed);
+#endif
+		lean = radians(lean * glitter_shine.w);
+		vec3 c = cos(lean);
+		vec3 s = sin(lean);
+		vec3 facing = vec3(c.z * normal.x - s.z * normal.y, s.z * normal.x + c.z * normal.y, normal.z);
+		facing = vec3(c.y * facing.x + s.y * facing.z, facing.y, c.y * facing.z - s.y * facing.x);
+		facing = vec3(facing.x, c.x * facing.y - s.x * facing.z, s.x * facing.y + c.x * facing.z);
+		float glint = pow(clamp(dot(mix(normalize(facing), view, glitter_glint.x), view), 0.0, 1.0), glitter_glint.y);
+		glint = (mix(0.0, glitter_shine.x * cover, cover) + glint) * cover;
+		vec2 on = clamp((off + size) / (2.0 * size), 0.0, 1.0) * glitter_texture_st.xy + glitter_texture_st.zw;
+		vec4 grain = textureGrad(glitter_texture, vec2(on.x, 1.0 - on.y), dx, dy);
+		vec3 color = tint * grain.rgb * grain.a;
+		if (glitter_hues.x >= 0.0) {
+			vec2 own = glitter_grain((seed.x + seed.y) * GLITTER_SPREAD);
+			float hue = glitter_grain((own.x + own.y) * GLITTER_SPREAD).x;
+			color *= mix(glitter_hues.z, glitter_hues.w, own.y) * mix(vec3(1.0), clamp(abs(fract(vec3(hue) + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0), mix(glitter_hues.x, glitter_hues.y, own.x));
+		}
+		sum += glint * color;
+	}
+	return sum * mix(vec3(1.0), base, glitter_shares.y) * glitter_shine.y;
+}
+#endif
+
+#if defined(CLEARCOAT) || defined(SURFACE)
+// Geometric specular anti-aliasing of the perceptual roughness `rough` by how `normal` bends across the pixel; `gsaa`
+// holds its variance, negative when it is off, and its threshold.
+float gsaa_rough(vec3 du, vec3 dv, float rough, vec2 gsaa) {
+	if (gsaa.x < 0.0) {
+		return rough;
+	}
+	float kernel = min(2.0 * gsaa.x * (dot(du, du) + dot(dv, dv)), gsaa.y);
+	return sqrt(sqrt(clamp(rough * rough * rough * rough + kernel, 0.0, 1.0)));
 }
 #endif
 
@@ -601,9 +862,7 @@ void emit(int i, vec4 map, float m, vec3 base, vec3 at, float time, float facing
 	vec3 c = map.rgb * mix(vec3(1.0), base, emission_base_mix[i]) * emission_color[i];
 	float strength = emission_strength[i];
 #ifdef AUDIO_LINK
-	if (i == 0) {
-		strength = audio_link_strength(strength, facing);
-	}
+	strength = audio_link_strength(i, strength, facing);
 #endif
 	strength *= map.a;
 #ifdef EMISSION_SCROLL
@@ -643,9 +902,14 @@ vec2 emission_map_space(int i, vec2 uv, float facing, float time) {
 #endif
 
 #if defined(RIM0) || defined(RIM1)
-void rim(int i, vec4 tex, vec4 mask, float facing, inout vec3 base, inout vec3 glow) {
-	float m = channel(mask, rim_mask_channel[i], rim_mask_invert[i]);
-	float v = pow(rim_invert[i] != 0 ? 1.0 - facing : facing, rim_power[i]) * mix(1.0, mask.a, rim_bias[i]);
+// Rim light `i` over the surface: `tex` is its colour under its mask, and `reads` holds its bias and how far the surface
+// faces the view. The light map reads `light_map` there, and the normal and the light give the half lambert `lambert`.
+void rim(int i, vec4 tex, vec2 reads, float light_map, float lambert, inout vec3 base, inout vec3 glow) {
+	float v = pow(rim_invert[i] != 0 ? 1.0 - reads.y : reads.y, rim_power[i]);
+#ifdef RIM_SHADOWED
+	v += (1.0 - lambert) * 3.0 * rim_shadow[i].z;
+#endif
+	v *= mix(1.0, reads.x, rim_bias[i]);
 #ifdef RIM_LEGACY
 	// Poiyomi 6 and 7 take the width as the edge itself, where later Poiyomi maps a slider onto it.
 	float width = rim_width[i];
@@ -654,7 +918,14 @@ void rim(int i, vec4 tex, vec4 mask, float facing, inout vec3 base, inout vec3 g
 #endif
 	vec4 color = tex * rim_color[i];
 	// Poiyomi weighs the rim by its colour's alpha twice, once through the tinted texture.
-	float r = (1.0 - smoothstep(min(rim_sharpness[i], width), width, v)) * rim_color[i].a * color.a * m;
+	float r = (1.0 - smoothstep(min(rim_sharpness[i], width), width, v)) * rim_color[i].a * color.a;
+#ifdef RIM_SHADOWED
+	vec2 edges = rim_shadow_edges[i];
+	float reached = rim_shadow[i].w != 0.0 ? lambert : light_map;
+	reached = rim_shadow[i].y != 0.0 ? 1.0 - reached : reached;
+	reached = rim_shadow[i].w != 0.0 ? smoothstep(edges.x, max(edges.y, edges.x + 1e-5), reached) : reached;
+	r *= mix(1.0, reached, rim_shadow[i].x);
+#endif
 #ifdef RIM_LEGACY
 	// They lean the colour toward the rim's by its bias and brighten it, then emit the result leaned again.
 	base = mix(base, mix(base, color.rgb, rim_blend[i]) * (1.0 + rim_brightness[i]), r);
@@ -682,9 +953,54 @@ void rim(int i, vec4 tex, vec4 mask, float facing, inout vec3 base, inout vec3 g
 	glow += c * r * rim_emission[i];
 #endif
 }
+#define RIM_READS(I, TEX, MASK, FACING) vec4 tint = TEX; vec4 mask = MASK; tint.a *= channel(mask, rim_mask_channel[I], rim_mask_invert[I]); vec2 reads = vec2(mask.a, FACING)
+#if defined(RIM_SHADOWED)
+#define RIM(I, TEX, MASK, FACING, KEPT, KEPT_READS) { RIM_READS(I, TEX, MASK, FACING); rim(I, tint, reads, 1.0, 1.0, base.rgb, EMISSION); KEPT = tint; KEPT_READS = reads; }
+#define LIT_RIM(I, KEPT, KEPT_READS) { vec4 tint = KEPT; vec2 reads = KEPT_READS; rim(I, tint, reads, light_map, lambert, layered, glow); }
+#elif defined(LIGHT_MASKED)
+#define RIM(I, TEX, MASK, FACING, KEPT, KEPT_READS) { RIM_READS(I, TEX, MASK, FACING); rim(I, tint, reads, 1.0, 1.0, base.rgb, EMISSION); rim(I, tint, reads, 0.0, 0.0, dark, dark_glow); }
+#else
+#define RIM(I, TEX, MASK, FACING, KEPT, KEPT_READS) { RIM_READS(I, TEX, MASK, FACING); rim(I, tint, reads, 1.0, 1.0, base.rgb, EMISSION); }
+#endif
+#endif
+
+#if defined(ALPHA_MASK) || defined(LIL_LAYER)
+// `alpha` with `by` replacing it (1), multiplied into it (2), added (3) or subtracted (4).
+float alpha_combined(float alpha, float by, int mode) {
+	return mode == 1 ? by : mode == 2 ? alpha * by : clamp(mode == 3 ? alpha + by : alpha - by, 0.0, 1.0);
+}
+#endif
+
+#ifdef ALPHA_MASK
+uniform sampler2D alpha_mask : hint_default_white, FILTER_alpha_mask, repeat_enable;
+uniform vec4 alpha_mask_st = vec4(1.0, 1.0, 0.0, 0.0);
+// As `alpha_combined` takes it.
+uniform int alpha_mask_mode = 0;
+// Scale and offset.
+uniform vec2 alpha_mask_range = vec2(1.0, 0.0);
+uniform bool alpha_mask_invert = false;
+
+float alpha_masked(float alpha, float mask) {
+	mask = clamp(mask * alpha_mask_range.x + alpha_mask_range.y, 0.0, 1.0);
+	mask = alpha_mask_invert ? 1.0 - mask : mask;
+	return alpha_combined(alpha, mask, alpha_mask_mode);
+}
+#endif
+
+// Scales the lit colour, and with it what the light leaves of the layers that hide in shadow.
+#if defined(LAYER_OVER)
+#define DIM(BY) { base.rgb *= BY; layer_share *= BY; layer_over *= BY; }
+#elif defined(LIGHT_MASKED)
+#define DIM(BY) { base.rgb *= BY; layer_share *= BY; }
+#else
+#define DIM(BY) { base.rgb *= BY; }
 #endif
 
 void fragment() {
+#ifdef SKIN
+	float thickness = aw_sample(skin_thickness, SAMPLING_skin_thickness, unity_space(UV, skin_thickness_st)).r;
+	skin_depth = clamp(pow(skin_thickness_shape.x != 0.0 ? thickness : 1.0 - thickness, skin_thickness_shape.y) * skin_scatter * 2.0, 0.0, 1.0);
+#endif
 	vec4 base = base_color * aw_sample(base_texture, SAMPLING_base_texture, unity_space(UV, uv_transform));
 #ifdef COLOR_ADJUST
 	vec4 adjust = aw_sample(adjust_mask, SAMPLING_adjust_mask, unity_space(UV, adjust_mask_st));
@@ -701,11 +1017,18 @@ void fragment() {
 	base.rgb = mix(base.rgb, vec3(dot(base.rgb, vec3(0.3, 0.59, 0.11))), -saturation * adjust.b);
 	base.rgb = clamp(mix(base.rgb, base.rgb * (brightness + 1.0), adjust.g), 0.0, 1.0);
 #endif
+#if defined(ALPHA_MASK) && !defined(LILTOON)
+	base.a = alpha_masked(base.a, aw_sample(alpha_mask, SAMPLING_alpha_mask, unity_space(UV, alpha_mask_st)).r);
+#endif
 	base.a = clamp(base.a + alpha_offset, 0.0, 1.0);
 #ifdef OUTLINE
 	base.rgb = mix(vec3(1.0), base.rgb, outline_tint_mix) * outline_color;
 	// Godot turns a back face's normal toward the view; Unity lights the outline's back faces by their own normals.
 	NORMAL = FRONT_FACING ? NORMAL : -NORMAL;
+#endif
+#if defined(SHADOW) && !defined(LILTOON)
+	// Poiyomi shades before its layers go on.
+	vec3 shaded = base.rgb;
 #endif
 #ifdef DITHER
 	// Unity counts screen pixels up from the bottom. Godot's projection turns its rows upside down when they run down
@@ -720,13 +1043,82 @@ void fragment() {
 #elif defined(FALLBACK_EMISSION)
 	EMISSION = emission * aw_sample(emission_texture, SAMPLING_emission_texture, UV * emission_uv.xy + emission_uv.zw).rgb;
 #endif
-#if defined(MATCAP0) || defined(MATCAP1) || defined(RIM0) || defined(RIM1) || defined(DECAL_HUE) || defined(CUBEMAP)
+#if defined(LILTOON) && !defined(OUTLINE)
+	// Godot turns a back face's normal toward the view; lilToon does so only where the record asks.
+	NORMAL = FRONT_FACING || lil_flip_normal ? NORMAL : -NORMAL;
+#endif
+#if defined(MATCAPS) || defined(SURFACE) || defined(RIM0) || defined(RIM1) || defined(DECAL_HUE) || defined(CUBEMAP) || defined(GLITTER) || defined(LILTOON)
 	vec3 mapped = NORMAL;
 #ifdef NORMAL_MAPPED
 	// Unity's UnpackScaleNormal: x and y scaled, z rebuilt.
 	vec2 bump = (aw_sample(normal_map, SAMPLING_normal_map, unity_space(UV, normal_map_st)).xy * 2.0 - 1.0) * normal_scale;
 	vec3 bent = TANGENT * bump.x + BINORMAL * bump.y + NORMAL * sqrt(clamp(1.0 - dot(bump, bump), 0.0, 1.0));
 	mapped = dot(TANGENT, TANGENT) > 0.0 ? normalize(bent) : NORMAL;
+#endif
+#endif
+#ifdef LILTOON
+	lil_mesh_normal = NORMAL;
+	lil_normal = mapped;
+	lil_front = FRONT_FACING ? 1.0 : 0.0;
+#ifdef LIL_LAYER
+	vec2 layer_mesh_uv = lil_layer_modes.x == 1 ? UV2 : UV;
+	vec2 layer_uv = lil_layer_space(vec2(layer_mesh_uv.x, 1.0 - layer_mesh_uv.y), CLOCK);
+	lil_layer = lil_layer_color * aw_sample(lil_layer_texture, SAMPLING_lil_layer_texture, vec2(layer_uv.x, 1.0 - layer_uv.y));
+	lil_layer.a *= aw_sample(lil_layer_mask, SAMPLING_lil_layer_mask, unity_space(UV, uv_transform)).r;
+	if (lil_layer_decal) {
+		vec2 within = 0.5 - abs(layer_uv - 0.5);
+		vec2 inside = clamp(within / clamp(fwidth(within), vec2(0.0001), vec2(max(clamp(dot(mapped, VIEW), 0.0, 1.0) - 0.05, 0.0001))), 0.0, 1.0);
+		lil_layer.a *= inside.x * inside.y;
+	}
+	lil_layer.a *= lil_layer_modes.w == 1 && FRONT_FACING || lil_layer_modes.w == 2 && !FRONT_FACING ? 0.0 : 1.0;
+#if defined(BLEND) || defined(CUTOUT)
+	if (lil_layer_modes.z != 0) {
+		base.a = alpha_combined(base.a, lil_layer.a, lil_layer_modes.z);
+		lil_layer.a = 1.0;
+	}
+#endif
+	base.rgb = lil_blend(base.rgb, lil_layer.rgb, vec3(lil_layer.a * lil_layer_lighting), lil_layer_modes.y);
+#endif
+#if defined(ALPHA_MASK) && defined(LILTOON)
+	base.a = alpha_masked(base.a, aw_sample(alpha_mask, SAMPLING_alpha_mask, unity_space(UV, alpha_mask_st)).r);
+#endif
+#ifdef LIL_RIM_SHADE
+	lil_rim_shaded = pow(clamp(1.0 - abs(dot(mix(NORMAL, mapped, lil_rim_shade_edge.x), VIEW)), 0.0, 1.0), lil_rim_shade_edge.w);
+	lil_rim_shaded = lil_edge(lil_rim_shaded, lil_rim_shade_edge.y, lil_rim_shade_edge.z, 0.0) * lil_rim_shade_color.a * aw_sample(lil_rim_shade_mask, SAMPLING_lil_rim_shade_mask, unity_space(UV, uv_transform)).r;
+#endif
+#ifdef LIL_REFLECTION
+	lil_reflected = lil_reflection_color * aw_sample(lil_reflection_texture, SAMPLING_lil_reflection_texture, unity_space(UV, lil_reflection_texture_st));
+	lil_polish.x = lil_surface.x * aw_sample(lil_smoothness_texture, SAMPLING_lil_smoothness_texture, unity_space(UV, lil_smoothness_texture_st)).r;
+	vec3 dn_x = dFdx(mapped);
+	vec3 dn_y = dFdy(mapped);
+	float bend = max(dot(dn_x, dn_x), dot(dn_y, dn_y));
+	lil_polish.x = min(lil_polish.x, clamp(1.0 - bend / (bend * 5.0 + 0.002) * lil_surface.w, 0.0, 1.0));
+	lil_polish.y = lil_surface.y * aw_sample(lil_metallic_texture, SAMPLING_lil_metallic_texture, unity_space(UV, lil_metallic_texture_st)).r;
+#endif
+#if defined(LIL_MATCAP0) || defined(LIL_MATCAP1)
+	vec3 world_up = mat3(VIEW_MATRIX) * vec3(0.0, 1.0, 0.0);
+	vec2 ball;
+#endif
+#ifdef LIL_MATCAP0
+	ball = lil_matcap_uv(0, VIEW, world_up);
+	lil_matcap0 = lil_matcap_color[0] * textureLod(lil_matcap0_texture, vec2(ball.x, 1.0 - ball.y), lil_matcap_lod[0]);
+	lil_matcap0_share = aw_sample(lil_matcap0_mask, SAMPLING_lil_matcap0_mask, unity_space(UV, lil_matcap_mask_st[0])).rgb;
+#endif
+#ifdef LIL_MATCAP1
+	ball = lil_matcap_uv(1, VIEW, world_up);
+	lil_matcap1 = lil_matcap_color[1] * textureLod(lil_matcap1_texture, vec2(ball.x, 1.0 - ball.y), lil_matcap_lod[1]);
+	lil_matcap1_share = aw_sample(lil_matcap1_mask, SAMPLING_lil_matcap1_mask, unity_space(UV, lil_matcap_mask_st[1])).rgb;
+#endif
+#ifdef LIL_RIM
+	lil_rim_tint = aw_sample(lil_rim_texture, SAMPLING_lil_rim_texture, unity_space(UV, lil_rim_texture_st));
+#endif
+#ifdef BLEND
+	if (base.a < alpha_cutoff) {
+		discard;
+	}
+	lil_alpha = base.a;
+#else
+	lil_alpha = 1.0;
 #endif
 #endif
 #if defined(DECAL0) || defined(DECAL1) || defined(DECAL2) || defined(DECAL3)
@@ -781,7 +1173,12 @@ void fragment() {
 		EMISSION += cube.rgb * cubemap_strengths.y * cube_mask * cube.a;
 	}
 #endif
-#if defined(MATCAP0) || defined(MATCAP1)
+#ifdef LIGHT_MASKED
+	mapped_normal = mapped;
+	vec3 dark = base.rgb;
+	vec3 dark_glow = EMISSION;
+#endif
+#ifdef MATCAPS
 	vec3 world_view = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz);
 #endif
 #ifdef MATCAP0
@@ -790,11 +1187,51 @@ void fragment() {
 #ifdef MATCAP1
 	MATCAP(1, matcap1_texture, SAMPLING_matcap1_texture, matcap1_mask, SAMPLING_matcap1_mask)
 #endif
+#ifdef MATCAP2
+	MATCAP(2, matcap2_texture, SAMPLING_matcap2_texture, matcap2_mask, SAMPLING_matcap2_mask)
+#endif
+#ifdef MATCAP3
+	MATCAP(3, matcap3_texture, SAMPLING_matcap3_texture, matcap3_mask, SAMPLING_matcap3_mask)
+#endif
+#ifdef RIM_SHADOWED
+	layer_dark = dark;
+	layer_under_rims = base.rgb;
+	layer_glow = dark_glow - EMISSION;
+	layer_rim_glow = EMISSION;
+#endif
 #ifdef RIM0
-	rim(0, aw_sample(rim0_texture, SAMPLING_rim0_texture, unity_space(UV, rim_texture_st[0])), aw_sample(rim0_mask, SAMPLING_rim0_mask, unity_space(UV, rim_mask_st[0])), abs(dot(VIEW, mix(NORMAL, mapped, rim_normal[0]))), base.rgb, EMISSION);
+	RIM(0, aw_sample(rim0_texture, SAMPLING_rim0_texture, unity_space(UV, rim_texture_st[0])), aw_sample(rim0_mask, SAMPLING_rim0_mask, unity_space(UV, rim_mask_st[0])), abs(dot(VIEW, mix(NORMAL, mapped, rim_normal[0]))), layer_rim0, layer_rim_reads.xy)
 #endif
 #ifdef RIM1
-	rim(1, aw_sample(rim1_texture, SAMPLING_rim1_texture, unity_space(UV, rim_texture_st[1])), aw_sample(rim1_mask, SAMPLING_rim1_mask, unity_space(UV, rim_mask_st[1])), abs(dot(VIEW, mix(NORMAL, mapped, rim_normal[1]))), base.rgb, EMISSION);
+	RIM(1, aw_sample(rim1_texture, SAMPLING_rim1_texture, unity_space(UV, rim_texture_st[1])), aw_sample(rim1_mask, SAMPLING_rim1_mask, unity_space(UV, rim_mask_st[1])), abs(dot(VIEW, mix(NORMAL, mapped, rim_normal[1]))), layer_rim1, layer_rim_reads.zw)
+#endif
+#ifdef LIGHT_MASKED
+#ifdef RIM_SHADOWED
+	layer_rim_glow = EMISSION - layer_rim_glow;
+#else
+	layer_dark = dark;
+	layer_glow = dark_glow - EMISSION;
+#endif
+	layer_share = vec3(1.0);
+#endif
+#ifdef GLITTER
+	{
+		vec3 facing = normalize((INV_VIEW_MATRIX * vec4(mix(NORMAL, mapped, glitter_shares.x), 0.0)).xyz) * vec3(-1.0, 1.0, 1.0);
+		vec3 viewed = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz) * vec3(-1.0, 1.0, 1.0);
+		vec3 tint = glitter_color.rgb * aw_sample(glitter_colors, SAMPLING_glitter_colors, unity_space(UV, glitter_colors_st)).rgb;
+		float mask = channel(aw_sample(glitter_mask, SAMPLING_glitter_mask, unity_space(UV, glitter_mask_st)), glitter_mask_channel, glitter_masking.x);
+		vec3 glints = glitter(vec2(UV.x, 1.0 - UV.y), dFdx(UV), dFdy(UV), facing, viewed, base.rgb, tint, CLOCK) * masked(mask * glitter_color.a, glitter_masking.y, glitter_masking.z, UV);
+		EMISSION += glints;
+#ifdef LIGHT_MASKED
+		layer_glow -= glints * glitter_shares.z;
+#endif
+	}
+#endif
+#ifdef LAYER_OVER
+	layer_over = vec3(0.0);
+#endif
+#if defined(PREMULTIPLIED) && !defined(POIYOMI_9_3)
+	DIM(base.a)
 #endif
 #ifdef EMITS
 	vec3 replaced = vec3(0.0);
@@ -858,8 +1295,63 @@ void fragment() {
 	// Poiyomi's lerp overshoots past a greatest channel of one and clamps the lit colour at zero; a lit share below
 	// zero would darken the emission added past it instead.
 	float lerp_by = max(replaced.r, max(replaced.g, replaced.b));
-	float keep = max(1.0 - lerp_by, 0.0);
-	EMISSION += clamp(replaced, 0.0, 1.0) * lerp_by;
+	float keep = max(1.0 - lerp_by, DARKEST);
+	replaced = clamp(replaced, 0.0, 1.0) * lerp_by;
+#ifdef POIYOMI_9_3
+	// 9.3 replaces the colour before it is lit.
+	DIM(keep)
+	base.rgb += replaced;
+#ifdef LAYER_OVER
+	layer_over += replaced;
+#endif
+#else
+	EMISSION += replaced;
+#endif
+#endif
+#if defined(PREMULTIPLIED) && defined(POIYOMI_9_3)
+	DIM(base.a)
+#endif
+#if defined(CLEARCOAT) || defined(SURFACE)
+	float occlusion = 1.0;
+#ifdef OCCLUSION
+	vec4 ao = mix(vec4(1.0), aw_sample(occlusion_map, SAMPLING_occlusion_map, unity_space(occlusion_uv == 1 ? UV2 : UV, occlusion_map_st)), occlusion_strengths);
+	occlusion = min(min(ao.r, ao.g), min(ao.b, ao.a));
+	occlusion = occlusion_global > 0 ? mask_blend(occlusion, global_mask(occlusion_global, UV), occlusion_global_blend) : occlusion;
+#endif
+#endif
+#ifdef SURFACE
+	{
+		vec4 maps = aw_sample(surface_maps, SAMPLING_surface_maps, unity_space(UV, surface_maps_st));
+		vec4 strength = surface_strengths;
+		float smooth2 = surface_second.x;
+		for (int k = 0; k < 4; k++) {
+			float map = surface_channels[k] < 4 ? maps[clamp(surface_channels[k], 0, 3)] : 1.0;
+			strength[k] = surface_invert[k] != 0 ? 1.0 - strength[k] * map : strength[k] * map;
+			smooth2 = k != 1 ? smooth2 : surface_invert[k] != 0 ? 1.0 - smooth2 * map : smooth2 * map;
+		}
+		mapped_normal = mapped;
+		vec3 surface_normal = mix(NORMAL, mapped, surface_normal_share);
+		vec3 du = dFdx(surface_normal);
+		vec3 dv = dFdy(surface_normal);
+		float rough = gsaa_rough(du, dv, 1.0 - strength.y, surface_gsaa);
+		float rough2 = gsaa_rough(du, dv, 1.0 - smooth2, surface_gsaa);
+		surface_f0 = vec4(mix(vec3(0.04), base.rgb, strength.x), max(rough * rough, 0.002));
+		surface_shine = vec4(surface_specular_tint * strength.w * occlusion, max(rough2 * rough2, 0.002));
+		// Unity's world X is glTF's negated; Unity's lowest of seven reflection mips is the roughest.
+		vec3 mirrored = (INV_VIEW_MATRIX * vec4(mix(reflect(-VIEW, NORMAL), reflect(-VIEW, mapped), surface_normal_share), 0.0)).xyz;
+		vec3 environment = textureLod(surface_fallback, vec3(-mirrored.x, mirrored.yz), rough * 6.0).rgb;
+		vec3 f0 = surface_f0.rgb;
+		vec3 f90 = f0 + mix(f0, vec3(1.0), surface_fresnel) * surface_fresnel;
+		float grazing = pow(1.0 - min(abs(dot(surface_normal, VIEW)), 1.0), 5.0);
+		surface_reflection = environment * mix(f0, f90, grazing) / (surface_f0.a * surface_f0.a + 1.0) * surface_reflection_tint * strength.z * occlusion;
+		EMISSION += surface_reflection * (1.0 - surface_lit_fallback);
+		// Poiyomi dims the lit colour by what the surface reflects.
+		float matte = mix(1.0, 0.96 * (1.0 - strength.x), strength.z);
+		DIM(matte)
+	}
+#endif
+#ifdef LIT_BY
+	base.rgb = max(base.rgb, vec3(DARKEST));
 #endif
 	ALBEDO = base.rgb;
 #ifdef CLEARCOAT
@@ -872,12 +1364,7 @@ void fragment() {
 	}
 	float rough = 1.0 - strength.y;
 	vec3 coat_normal = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz;
-	if (clearcoat_gsaa.x >= 0.0) {
-		vec3 du = dFdx(coat_normal);
-		vec3 dv = dFdy(coat_normal);
-		float kernel = min(2.0 * clearcoat_gsaa.x * (dot(du, du) + dot(dv, dv)), clearcoat_gsaa.y);
-		rough = sqrt(sqrt(clamp(rough * rough * rough * rough + kernel, 0.0, 1.0)));
-	}
+	rough = gsaa_rough(dFdx(coat_normal), dFdy(coat_normal), rough, clearcoat_gsaa);
 	float brdf = max(rough * rough, 0.002);
 	float facing = abs(dot(NORMAL, VIEW));
 	// Unity's world X is glTF's negated; Unity's lowest of seven reflection mips is the roughest.
@@ -885,12 +1372,6 @@ void fragment() {
 	vec3 environment = textureLod(clearcoat_fallback, vec3(-mirrored.x, mirrored.yz), rough * 6.0).rgb;
 	float f90 = CLEARCOAT_F0 + mix(CLEARCOAT_F0, 1.0, clearcoat_fresnel) * clearcoat_fresnel;
 	float grazing = pow(1.0 - facing, 5.0);
-	float occlusion = 1.0;
-#ifdef OCCLUSION
-	vec4 ao = mix(vec4(1.0), aw_sample(occlusion_map, SAMPLING_occlusion_map, unity_space(occlusion_uv == 1 ? UV2 : UV, occlusion_map_st)), occlusion_strengths);
-	occlusion = min(min(ao.r, ao.g), min(ao.b, ao.a));
-	occlusion = occlusion_global > 0 ? mask_blend(occlusion, global_mask(occlusion_global, UV), occlusion_global_blend) : occlusion;
-#endif
 	coat_reflection = environment * mix(CLEARCOAT_F0, f90, grazing) / (brdf * brdf + 1.0) * clearcoat_reflection_tint * strength.z * occlusion;
 	coat = vec4(strength.x, strength.w * occlusion, brdf, facing);
 	EMISSION += clamp(coat_reflection * coat_visibility(brdf, vec3(1.0), facing) * strength.x, 0.0, 1.0) * (1.0 - clearcoat_lit_fallback);
@@ -901,32 +1382,58 @@ void fragment() {
 		aw_sample(ramp_shadow_mask, SAMPLING_ramp_shadow_mask, unity_space(UV, ramp_shadow_mask_st)).r * ramp_shadow);
 #endif
 #ifdef SHADOW
+#ifdef LILTOON
+	vec3 shaded = base.rgb;
+#endif
 #ifdef SHADOW_OWN_ST
 	vec4 tex = aw_sample(shadow_texture, SAMPLING_shadow_texture, unity_space(UV, shadow_st));
 #else
 	vec4 tex = aw_sample(shadow_texture, SAMPLING_shadow_texture, unity_space(UV, uv_transform));
 #endif
 	shade = mix(mix(base.rgb, tex.rgb, tex.a), base.rgb * mix(vec3(1.0), tex.rgb, tex.a), shadow_texture_tints) * shadow_color;
-	shade = mix(shade, shade * base.rgb, shadow_main);
+	shade = mix(shade, shade * shaded, shadow_main);
 	shade2 = base.rgb * shadow2_color.rgb;
-	shade2 = mix(shade2, shade2 * base.rgb, shadow_main);
+	shade2 = mix(shade2, shade2 * shaded, shadow_main);
 #endif
-#ifdef EMISSION_REPLACE
+#if defined(EMISSION_REPLACE) && !defined(POIYOMI_9_3)
 	ALBEDO *= keep;
+#ifdef LIGHT_MASKED
+	layer_share *= keep;
+#endif
 #ifdef SHADOW
 	shade *= keep;
 	shade2 *= keep;
 #endif
 #endif
+#ifdef BLEND_FIT
+	blend_fit = vec3(1.0);
+#endif
 	ROUGHNESS = 1.0;
 	METALLIC = 0.0;
 	SPECULAR = 0.0;
 #if defined(SQUARE_ROOT_BLEND)
-	vec4 fit = square_root_blend(ALBEDO + EMISSION, base.a);
+	vec3 shown = ALBEDO + EMISSION;
+#ifdef SURFACE
+	shown += surface_reflection * surface_lit_fallback;
+#endif
+	vec4 fit = square_root_blend(shown, base.a);
 	ALBEDO *= fit.rgb;
+#ifdef LIGHT_MASKED
+	layer_share *= fit.rgb;
+#ifdef LAYER_OVER
+	layer_over *= fit.rgb;
+#endif
+#endif
 	EMISSION *= fit.rgb;
 	shade *= fit.rgb;
 	shade2 *= fit.rgb;
+#ifdef BLEND_FIT
+	blend_fit = fit.rgb;
+#endif
+#ifdef SURFACE
+	surface_shine.rgb *= fit.rgb;
+	surface_reflection *= fit.rgb;
+#endif
 	ALPHA = fit.a;
 #elif defined(BLEND)
 	ALPHA = base.a;
@@ -950,12 +1457,84 @@ void fragment() {
 #endif
 }
 
-// lilToon's toon edge: 0 below the border's blurred band, 1 above it.
-float edge(float value, float border, float blur, float range) {
-	float low = clamp(border - 0.5 * blur - range, 0.0, 1.0);
-	float high = clamp(border + 0.5 * blur, 0.0, 1.0);
-	return clamp((value - low) / max(high - low, 1e-4), 0.0, 1.0);
+#ifdef LILTOON
+// lilToon's lit colour of the light `light` along `to_light`, over `albedo`: the directional light's own pass, or, `added`,
+// another light's.
+vec3 lil_lit(vec3 light, vec3 to_light, vec3 view, float cast, bool added, vec3 albedo) {
+#ifdef OUTLINE
+	float along = dot(normalize(lil_mesh_normal.xy), normalize(to_light.xy)) * 0.5 + 0.5;
+	float lifted = clamp(along * lil_outline_lit.x + lil_outline_lit.y, 0.0, 1.0) * lil_outline_lit_color.a * mix(1.0, cast, lil_outline_lit.z);
+	vec3 line = mix(albedo * lil_outline_color, lil_outline_lit_color.rgb * mix(blend_fit, albedo, lil_outline_lit.w), lifted);
+	line *= added ? light * lil_outline_lighting : mix(vec3(1.0), light, lil_outline_lighting);
+	// A line that multiplies by its alpha in the shader and again in its blend.
+	return lil_outline_squared ? line * lil_alpha : line;
+#else
+	vec3 direct = albedo * light;
+	vec3 lit = direct;
+	float band = 1.0;
+#ifdef SHADOW
+	float first = clamp(dot(to_light, mix(lil_mesh_normal, lil_normal, lil_shadow_normal.x)) * 0.5 + 0.5, 0.0, 1.0) * mix(1.0, cast, shadow_receive);
+	float second = clamp(dot(to_light, mix(lil_mesh_normal, lil_normal, lil_shadow_normal.y)) * 0.5 + 0.5, 0.0, 1.0) * mix(1.0, cast, shadow2_receive);
+	band = lil_edge(first, shadow_border, shadow_blur, 0.0);
+	vec3 dark = mix(shade, shade2, shadow2_color.a * (1.0 - lil_edge(second, shadow2_border, shadow2_blur, 0.0)));
+	dark = mix(min(dark, albedo), albedo, lil_edge(first, shadow_border, shadow_blur, shadow_edge_range) * shadow_edge_color) * light;
+	lit = mix(dark, direct, mix(1.0, band, shadow_strength));
+#endif
+#ifdef LIL_LAYER
+	lit = added ? lit * (1.0 - lil_layer.a * (1.0 - lil_layer_lighting)) : lil_blend(lit, lil_layer.rgb * blend_fit, vec3(lil_layer.a * (1.0 - lil_layer_lighting)), lil_layer_modes.y);
+#endif
+#ifdef LIL_RIM_SHADE
+	lit = mix(lit, lit * lil_rim_shade_color.rgb, lil_rim_shaded);
+#endif
+	// lilToon premultiplies here, so a layer that does not fade by the alpha shows past it.
+	lit *= lil_alpha;
+#ifdef LIL_REFLECTION
+	lit -= lil_polish.y * lit;
+	if (added ? lil_specular_modes.x * lil_specular_modes.y != 0 : lil_specular_modes.x != 0) {
+		vec3 shine = lil_specular(view, to_light, mix(vec3(lil_surface.z), albedo, lil_polish.y), added ? band * cast : band);
+		lit = lil_blend(lit, lil_reflected.rgb * light * blend_fit, shine * lil_reflected.a * (lil_reflection_fades ? lil_alpha : 1.0), lil_specular_modes.w);
+	}
+#endif
+#ifdef LIL_MATCAP0
+	vec3 share0 = lil_matcap0_share;
+	lit = lil_matcap(0, vec4(lil_matcap0.rgb * blend_fit, lil_matcap0.a), share0, albedo, light, band, added, lit);
+#endif
+#ifdef LIL_MATCAP1
+	vec3 share1 = lil_matcap1_share;
+	lit = lil_matcap(1, vec4(lil_matcap1.rgb * blend_fit, lil_matcap1.a), share1, albedo, light, band, added, lit);
+#endif
+#ifdef LIL_RIM
+	{
+		vec4 tint = lil_rim_color * lil_rim_tint;
+		vec4 indirect = lil_rim_indirect_color * lil_rim_tint;
+		tint.rgb = mix(tint.rgb, tint.rgb * albedo, lil_rim_shares.x);
+		vec3 n = mix(lil_mesh_normal, lil_normal, lil_rim_edge.x);
+		float facing = dot(to_light, n) * 0.5 + 0.5;
+		float edge_on = pow(clamp(1.0 - abs(dot(n, view)), 0.0, 1.0), lil_rim_edge.w) * (lil_rim_back_hidden ? lil_front : 1.0);
+		float toward = clamp((facing + lil_rim_direction.x) / (1.0 + lil_rim_direction.x), 0.0, 1.0);
+		float past = clamp((1.0 - facing + lil_rim_direction.y) / (1.0 + lil_rim_direction.y), 0.0, 1.0);
+		toward = lil_edge(mix(edge_on, edge_on * toward, lil_rim_shares.w), lil_rim_edge.y, lil_rim_edge.z, 0.0);
+		past = lil_edge(edge_on * past * lil_rim_shares.w, lil_rim_direction.z, lil_rim_direction.w, 0.0);
+		float shown = mix(1.0, band, lil_rim_shares.z) * (lil_rim_fades ? lil_alpha : 1.0);
+		vec3 by = added ? (lil_rim_blend < 3 ? light * lil_rim_shares.y : vec3(1.0)) : mix(vec3(1.0), light, lil_rim_shares.y);
+		lit = lil_blend(lit, tint.rgb * by * blend_fit, vec3(toward * shown * tint.a), lil_rim_blend);
+		lit = lil_blend(lit, indirect.rgb * by * blend_fit, vec3(past * shown * indirect.a), lil_rim_blend);
+	}
+#endif
+	return lit / max(lil_alpha, 1e-3);
+#endif
 }
+#endif
+
+#ifdef AMBIENT_UNDER_CAP
+// The light Poiyomi's shadows are lit by where they do not ignore the ambient probe.
+vec3 indirect_light() {
+	vec3 indirect = light_color_mode == 2 ? clamp(max(avatar_ambient, vec3(0.05)) * light_color_unlit, 0.0, 1.0) : avatar_ambient;
+	// OpenLit raises the direct light alone to the floor.
+	indirect = max(indirect, vec3(light_color_mode == 3 ? 0.0 : light_floor));
+	return min(mix(indirect, vec3(dot(indirect, monochrome_weights)), monochrome), vec3(light_cap));
+}
+#endif
 
 void light() {
 #ifdef TERM
@@ -965,19 +1544,32 @@ void light() {
 #endif
 	vec3 light = LIGHT_COLOR / PI * (LIGHT_IS_DIRECTIONAL ? 1.0 : ATTENUATION);
 #ifdef AMBIENT_UNDER_CAP
-	// Poiyomi's own light colour takes the ambient probe into the directional light, each weighed by its luminance
-	// (the weights its monochrome takes), before the cap. Godot adds its ambient past the cap; it comes off the
-	// diffuse light below.
+	// Poiyomi takes the ambient probe into the directional light before the cap: its own light colour weighs each by its
+	// luminance (the weights its monochrome takes), Standard leaves it out, UTS takes the greater and OpenLit the sum.
+	// Godot adds its ambient past the cap; it comes off the diffuse light below.
 	if (LIGHT_IS_DIRECTIONAL) {
-		vec3 normal_light = light + avatar_ambient;
-		float a = dot(avatar_ambient, monochrome_weights);
-		float l = dot(normal_light, monochrome_weights);
-		light = (avatar_ambient + normal_light) * (a * a + l * l) / max((a + l) * (a + l), 1e-8);
+		if (light_color_mode == 0) {
+			vec3 normal_light = light + avatar_ambient;
+			float a = dot(avatar_ambient, monochrome_weights);
+			float l = dot(normal_light, monochrome_weights);
+			light = (avatar_ambient + normal_light) * (a * a + l * l) / max((a + l) * (a + l), 1e-8);
+		} else if (light_color_mode == 2) {
+			light = max(light, indirect_light());
+		} else if (light_color_mode == 3) {
+			light += avatar_ambient;
+		}
 	}
 #endif
+#ifdef LILTOON
+	// lilToon clamps the directional light together with the ambient light, which Godot adds past the cap and which comes off
+	// again below; the others take the cap alone, and an unlit record leaves them out.
+	light = clamp(light + (LIGHT_IS_DIRECTIONAL ? avatar_ambient : vec3(0.0)), vec3(LIGHT_IS_DIRECTIONAL ? light_floor : 0.0), vec3(light_cap));
+	light = mix(light, vec3(dot(light, monochrome_weights)), monochrome);
+	light = mix(light, vec3(LIGHT_IS_DIRECTIONAL ? 1.0 : 0.0), unlit);
+#else
 	light = clamp(light, vec3(light_floor), vec3(light_cap));
 	light = mix(light, vec3(dot(light, monochrome_weights)), monochrome);
-	light = mix(light, vec3(1.0), unlit);
+#endif
 #ifdef CLEARCOAT
 	{
 		vec3 half_way = normalize(LIGHT + VIEW);
@@ -997,22 +1589,65 @@ void light() {
 		SPECULAR_LIGHT += clamp((specular + reflected) * coat.x, 0.0, 1.0);
 	}
 #endif
-#if defined(LAMBERT)
+#ifdef SURFACE
+	{
+		vec3 half_way = normalize(LIGHT + VIEW);
+		vec3 surface_normal = mix(NORMAL, mapped_normal, surface_normal_share);
+		float ndl = dot(surface_normal, LIGHT);
+		float ndv = abs(dot(surface_normal, VIEW));
+		float ndh = dot(surface_normal, half_way);
+		float shine = max(ggx_highlight(ndl, ndv, ndh, surface_f0.a), surface_second.y * ggx_highlight(ndl, ndv, ndh, surface_shine.a));
+		vec3 fresnel = surface_f0.rgb + (1.0 - surface_f0.rgb) * pow(1.0 - max(0.00001, dot(LIGHT, half_way)), 5.0);
+		float reached = LIGHT_IS_DIRECTIONAL ? min(clamp(dot(mapped_normal, LIGHT), 0.0, 1.0), surface_unshadowed ? 1.0 : ATTENUATION) : 1.0;
+		SPECULAR_LIGHT += light * shine * reached * fresnel * surface_shine.rgb;
+	}
+#endif
+#ifdef LIT_BY
+	vec3 lit_by = light;
+#endif
+#ifdef LIGHT_MASKED
+	float light_map = light_map_kind == 1 ? smoothstep(0.4, 0.6, 0.5 * dot(mapped_normal, LIGHT) + 0.5) : light_map_kind == 2 ? clamp(dot(mapped_normal, LIGHT), 0.0, 1.0) : 1.0;
+#endif
+#if defined(LILTOON)
+	SPECULAR_LIGHT += lil_lit(light, LIGHT, VIEW, LIGHT_IS_DIRECTIONAL ? ATTENUATION : 1.0, !LIGHT_IS_DIRECTIONAL, LIT_ALBEDO) - (LIGHT_IS_DIRECTIONAL ? LIT_ALBEDO * avatar_ambient : vec3(0.0));
+#elif defined(LAMBERT)
 	DIFFUSE_LIGHT += light * max(dot(NORMAL, LIGHT), 0.0) * (LIGHT_IS_DIRECTIONAL ? ATTENUATION : 1.0);
+#ifdef LIT_BY
+	lit_by *= max(dot(NORMAL, LIGHT), 0.0) * (LIGHT_IS_DIRECTIONAL ? ATTENUATION : 1.0);
+#endif
 #elif defined(SHADOW)
 	float lambert = clamp(0.5 * dot(NORMAL, LIGHT) + 0.5, 0.0, 1.0);
 	float cast = LIGHT_IS_DIRECTIONAL ? ATTENUATION : 1.0;
 	float received = lambert * mix(1.0, cast, shadow_receive);
-	float lit = mix(1.0, edge(received, shadow_border, shadow_blur, 0.0), shadow_strength);
-	float edged = edge(received, shadow_border, shadow_blur, shadow_edge_range);
-	vec3 dark = mix(shade, shade2, shadow2_color.a * (1.0 - edge(lambert * mix(1.0, cast, shadow2_receive), shadow2_border, shadow2_blur, 0.0)));
+	float lit = mix(1.0, edge(received, shadow_border, shadow_blur, 0.0, 0.0), shadow_strength);
+	float edged = edge(received, shadow_border, shadow_blur, shadow_edge_range, 0.0);
+	vec3 dark = mix(shade, shade2, shadow2_color.a * (1.0 - edge(lambert * mix(1.0, cast, shadow2_receive), shadow2_border, shadow2_blur, 0.0, 0.0)));
 	// Godot multiplies DIFFUSE_LIGHT by ALBEDO, the lit colour; the shadow colour's share goes past it.
 	dark = mix(min(dark, LIT_ALBEDO), LIT_ALBEDO, edged * shadow_edge_color);
 	DIFFUSE_LIGHT += light * lit;
+#ifdef AMBIENT_UNDER_CAP
+	dark *= LIGHT_IS_DIRECTIONAL ? mix(indirect_light() / max(light, vec3(1e-4)), vec3(1.0), shadow_unambient) : vec3(1.0);
+#endif
 	SPECULAR_LIGHT += light * (1.0 - lit) * dark;
+#ifdef LIT_BY
+	lit_by *= lit + (1.0 - lit) * dark / max(LIT_ALBEDO, vec3(1e-12));
+#endif
+#ifdef LIGHT_MASKED
+	light_map = light_map_kind == 3 ? edge(received, shadow_border, shadow_blur, 0.0, 0.0) : light_map;
+#endif
 #ifdef TERM
 	band = lit;
 #endif
+#elif defined(SKIN)
+	{
+		vec3 scattered = texture(skin_lut, vec2(0.5 * dot(NORMAL, LIGHT) + 0.5, 1.0 - skin_depth * dot(light, vec3(0.2126, 0.7152, 0.0722)))).rgb;
+		vec3 under = LIGHT_IS_DIRECTIONAL ? mix(indirect_light(), vec3(1.0), shadow_unambient) * shadow_color : vec3(0.0);
+		vec3 lit = mix(light, min(under + scattered * (0.5 * dot(NORMAL, LIGHT) + 0.5) * light, light), shadow_strength);
+		DIFFUSE_LIGHT += lit;
+#ifdef LIT_BY
+		lit_by = lit;
+#endif
+	}
 #elif defined(RAMP)
 	if (LIGHT_IS_DIRECTIONAL) {
 		// The ambient probe is flat (the replay refuses another), so its length, its value below and its value along
@@ -1028,20 +1663,57 @@ void light() {
 		float grey = dot(lit_color, vec3(1.0 / 3.0));
 		float map = smoothstep(0.0, grey, (0.5 * dot(NORMAL, LIGHT) + 0.5) * grey * mix(1.0, ATTENUATION, ramp_attenuation)) * ramp_masks.y;
 		vec3 ramped = mix(vec3(1.0), texture(toon_ramp, vec2(map + ramp_offset)).rgb, ramp_masks.z);
-		vec3 lit_by = ramp_type == 0 ? mix(indirect * ramp_masks.x, direct, ramped)
+		vec3 ramp_lit = ramp_type == 0 ? mix(indirect * ramp_masks.x, direct, ramped)
 			: ramp_type == 3 ? mix(clamp(direct * ramp_start_color, 0.0, 1.0), clamp(indirect * ramp_end_color * ramp_masks.x, 0.0, 1.0), smoothstep(ramp_gradient.x, ramp_gradient.y, 1.0 - map))
 			: mix(ramped * direct * ramp_masks.x, direct, ramped);
-		DIFFUSE_LIGHT += max(lit_by, vec3(ramp_floor)) - avatar_ambient;
+		ramp_lit = max(ramp_lit, vec3(ramp_floor));
+		DIFFUSE_LIGHT += ramp_lit - avatar_ambient;
+#ifdef LIT_BY
+		lit_by = ramp_lit;
+#endif
 #ifdef TERM
 		band = ramped.r;
 #endif
 	} else {
 		DIFFUSE_LIGHT += light * max(dot(NORMAL, LIGHT), 0.0);
+#ifdef LIT_BY
+		lit_by *= max(dot(NORMAL, LIGHT), 0.0);
+#endif
 	}
-#elif defined(AMBIENT_UNDER_CAP)
-	DIFFUSE_LIGHT += light - (LIGHT_IS_DIRECTIONAL ? avatar_ambient : vec3(0.0));
 #else
 	DIFFUSE_LIGHT += light;
+#endif
+#ifdef AMBIENT_UNDER_CAP
+	DIFFUSE_LIGHT -= LIGHT_IS_DIRECTIONAL ? avatar_ambient : vec3(0.0);
+#endif
+#ifdef SURFACE
+	SPECULAR_LIGHT += surface_reflection * surface_lit_fallback * lit_by;
+#endif
+#ifdef LIGHT_MASKED
+	if (LIGHT_IS_DIRECTIONAL) {
+		vec3 glow = layer_glow * (1.0 - light_map);
+#ifdef RIM_SHADOWED
+		vec3 layered = mix(layer_dark, layer_under_rims, light_map);
+		glow -= layer_rim_glow;
+		float lambert = 0.5 * dot(mapped_normal, LIGHT) + 0.5;
+#ifdef RIM0
+		LIT_RIM(0, layer_rim0, layer_rim_reads.xy)
+#endif
+#ifdef RIM1
+		LIT_RIM(1, layer_rim1, layer_rim_reads.zw)
+#endif
+#else
+		vec3 layered = layer_dark;
+#endif
+		vec3 turned = layered * layer_share - LIT_ALBEDO;
+#ifdef LAYER_OVER
+		turned += layer_over;
+#endif
+#ifndef RIM_SHADOWED
+		turned *= 1.0 - light_map;
+#endif
+		SPECULAR_LIGHT += turned * lit_by + glow * emission_post * blend_fit;
+	}
 #endif
 #ifdef TERM
 	if (TERM > 0) {

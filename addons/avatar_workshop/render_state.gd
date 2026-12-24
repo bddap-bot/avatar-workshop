@@ -50,10 +50,12 @@ const PARAMS := &"avatar_workshop_params"
 const BLENDED := Vector3i(0, 0, 1)
 ## Godot's samplers blend two mip levels at the viewports' one anisotropy, so a texture that reads one level, or blends
 ## at another anisotropy (`SAMPLING_<uniform>`, `vec2(one_level, anisotropy)`), is read with a level-of-detail bias that
-## lands the sampler on the level, or the blend, Unity's sampler takes. Under explicit gradients a one-level read is
-## set at its level outright and a blend is left to the sampler; no probe measures either. Both are computed as llvmpipe computes a level of detail it clamps or biases: half the piecewise linear log2
+## lands the sampler on the level, or the blend, Unity's sampler takes. Both are computed as llvmpipe computes a level of
+## detail it clamps or biases: half the piecewise linear log2
 ## of the squared step, an anisotropic step the major axis over the ratio clamped to the anisotropy, an isotropic one
 ## the largest gradient component; the one level is that rounded. Exact where the GPU computes as llvmpipe does.
+## Under explicit gradients (`aw_sample_grad`) llvmpipe filters isotropically at any anisotropy, so a one-level read
+## scales the gradients to land on that level.
 ## Macros, since Godot takes no two samplers of different filters as one function's argument.
 const _SAMPLE_FUNCTIONS := """float aw_lod(vec2 dx, vec2 dy, float anisotropy) {
 	float x2 = dot(dx, dx);
@@ -67,12 +69,16 @@ const _SAMPLE_FUNCTIONS := """float aw_lod(vec2 dx, vec2 dy, float anisotropy) {
 float aw_level(vec2 dx, vec2 dy, float anisotropy) {
 	return max(floor(aw_lod(dx, dy, anisotropy) + 0.5), 0.0);
 }
+float aw_landed(vec2 dx, vec2 dy, float one_level) {
+	float iso = max(max(max(abs(dx.x), abs(dx.y)), max(abs(dy.x), abs(dy.y))), 1e-6);
+	return one_level > 0.0 ? exp2(aw_level(dx, dy, 1.0)) / iso : 1.0;
+}
 float aw_bias(vec2 dx, vec2 dy, vec2 sampling) {
 	float lod = sampling.x > 0.0 ? aw_level(dx, dy, sampling.y) : aw_lod(dx, dy, sampling.y);
 	return lod - aw_lod(dx, dy, sampling.y > 1.0 ? AW_SAMPLER_ANISOTROPY : 1.0);
 }
 #define aw_sample(T, S, UV) ((S).x == 0.0 && ((S).y == 1.0 || (S).y == AW_SAMPLER_ANISOTROPY) ? texture(T, UV) : texture(T, UV, aw_bias(dFdx(UV) * vec2(textureSize(T, 0)), dFdy(UV) * vec2(textureSize(T, 0)), S)))
-#define aw_sample_grad(T, S, UV, DX, DY) ((S).x == 0.0 ? textureGrad(T, UV, DX, DY) : textureLod(T, UV, aw_level((DX) * vec2(textureSize(T, 0)), (DY) * vec2(textureSize(T, 0)), (S).y)))
+#define aw_sample_grad(T, S, UV, DX, DY) textureGrad(T, UV, (DX) * aw_landed((DX) * vec2(textureSize(T, 0)), (DY) * vec2(textureSize(T, 0)), (S).x), (DY) * aw_landed((DX) * vec2(textureSize(T, 0)), (DY) * vec2(textureSize(T, 0)), (S).x))
 """
 ## The `BaseMaterial3D.TextureFilter` a texture sampling `how` (`SAMPLING`) takes where no shader biases its level.
 static func texture_filter(how: Vector3i) -> BaseMaterial3D.TextureFilter:
@@ -635,14 +641,14 @@ static func declare_ambient() -> void:
 	_lock.unlock()
 
 
-## Declares `AUDIO_LINK_UNIFORM`, which a shader reading it needs before it compiles, unless the project declares it.
+## Declares `AUDIO_LINK_UNIFORM`, which a shader reading it needs before it compiles, unless the project declares it:
+## one texel, which a material reads as a world without AudioLink.
 static func declare_audio_link() -> void:
 	_lock.lock()
 	if not _audio_link_declared:
 		if not ProjectSettings.has_setting("shader_globals/%s" % AUDIO_LINK_UNIFORM):
-			# Godot binds white for an unset sampler, which would read every band as full.
-			var silence := ImageTexture.create_from_image(Image.create(128, 32, false, Image.FORMAT_RF))
-			RenderingServer.global_shader_parameter_add(AUDIO_LINK_UNIFORM, RenderingServer.GLOBAL_VAR_TYPE_SAMPLER2D, silence)
+			var absent := ImageTexture.create_from_image(Image.create(1, 1, false, Image.FORMAT_RF))
+			RenderingServer.global_shader_parameter_add(AUDIO_LINK_UNIFORM, RenderingServer.GLOBAL_VAR_TYPE_SAMPLER2D, absent)
 		_audio_link_declared = true
 	_lock.unlock()
 

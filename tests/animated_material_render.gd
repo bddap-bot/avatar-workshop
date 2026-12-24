@@ -149,6 +149,7 @@ func run() -> void:
 		print("%s: animated against saved %.5f, unbound against saved %.5f, cover %.3f" % [shader_name, same.x, apart.x, same.y])
 	outlines()
 	smoothness()
+	layers()
 	print("animated_material_render: %s" % ("ok" if failures == 0 else "%d failed" % failures))
 	quit(1 if failures else 0)
 
@@ -177,6 +178,22 @@ func outlines() -> void:
 			check(drawn_width is float and is_equal_approx(drawn_width, width / 100.0), "a bound width of %s over a saved %s reaches the outline: %s" % [width, pair.x, drawn_width])
 		else:
 			check(drawn != null and outline == null, "a bound outline width of 0 draws no outline")
+		body.free()
+
+
+## A bound toggle switches a lilToon layer its record saves off, and one it saves on.
+func layers() -> void:
+	for value: int in [0, 1]:
+		var edits := family(1, "lilToon/Transparent", "", SAVED)
+		edits["\"declared\":{\"_Color\":{\"color\":%s}}" % SAVED] = "\"declared\":{\"_Color\":{\"color\":%s},\"_UseMain2ndTex\":{\"float\":%d}}" % [SAVED, 1 - value]
+		edits["\"property\":\"_Color.r\"},\"curve\":{\"keys\":[{\"time\":0.0,\"value\":0.5,"] = "\"property\":\"_UseMain2ndTex\"},\"curve\":{\"keys\":[{\"time\":0.0,\"value\":%d," % value
+		var opened := AvatarScene.instance(AvatarScene.pack(edited(edits)))
+		var body: Node = opened.root
+		root.add_child(body)
+		opened.evaluator.evaluate(1.0 / 60.0, Transform3D.IDENTITY, [])
+		opened.evaluator.apply()
+		var drawn := (body.find_children("Body", "MeshInstance3D", true, false)[0] as MeshInstance3D).get_surface_override_material(0) as ShaderMaterial
+		check(drawn != null and drawn.shader.code.contains("#define LIL_LAYER\n") == (value == 1), "a bound toggle of %d switches lilToon's second layer" % value)
 		body.free()
 
 

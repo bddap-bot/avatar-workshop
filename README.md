@@ -36,7 +36,7 @@ from the glTF node tree; `advance(dt, &frame)` steps every chain at the fixed `S
 host calls it, interpolating the host's frames for steps between them and extrapolating past the last one, and
 `local(physbone)` returns each simulated bone's local pose at the host's current time, blended between the
 steps around it. A `Frame` carries, in the avatar's own space and scale (glTF axes, metres): the avatar root in
-the world, every node's pose relative to it after animation and IK, every node's animated local pose (read only
+the world, every node's pose relative to it after animation and IK, every node's animated local pose (read
 for chains marked animated; others keep the authored rest), every node's active flag and every component's
 enabled flag. A chain runs while its component is enabled and active in the hierarchy. `grab`, `hold`,
 `release` and `unpose` drive a hand, honouring the grab and pose filters; `parameters(physbone)` gives
@@ -68,7 +68,7 @@ allows.
 `cargo test --test physbones` replays recordings in `avatar-core/fixtures/reference/` (the probe, the
 fixture's motion and its grabs, trimmed to what the replays read) and checks each field's probe, the chains under the probe's jumping parents
 through the 150 frames after each jump, the fixture's median error, grabs, poses and their filters, the parameters, and that 72, 90 and 120 Hz hosts agree with 60 Hz
-within 1% of chain length. `cargo run --release --example physbones -- RECORDING AVATAR.glb [--chains]` scores
+within 1% of chain length, or the bound `rate_bound` names for a chain. `cargo run --release --example physbones -- RECORDING AVATAR.glb [--chains]` scores
 any recording (`--names` prints chain names), and `--example physbones_cost -- AVATAR.glb` times a joint step.
 
 `avatar_core::constraints` solves VRChat's six constraint kinds and `avatar_core::contacts` its contacts, as the
@@ -79,7 +79,7 @@ and sets fields a curve drives with `set`. Each frame it then calls `Contacts::a
 senders outside the avatar (`Sender`: another player's part or a hand it tracks, the wearer's or another's, each
 with an id that names it across frames); the avatar's own senders include the standard ones on the descriptor's
 colliders (`contacts::standard_senders`), so the wearer's own body parts on enabled colliders need no `Sender`. It
-reads each receiver's parameter from `values()`: none while a receiver is not running, which leaves the parameter to
+reads each receiver's parameter from `values()`: 0 on the frame a receiver stops running, then none while it is not running, which leaves the parameter to
 the animator. `cargo test --test dynamics` replays the dynamics probe and the fixture from
 `avatar-core/fixtures/reference/` (trimmed to what the replay reads), placing what PhysBones move where
 `moved.tsv` holds it, requiring every constrained target within
@@ -136,7 +136,7 @@ frame with no time passed), applies its node transforms and the humanoid bones i
 contact fields over the rest pose, places the host's poses, solves the constraints before PhysBones, advances
 PhysBones (a stopped chain's bones hold the pose its last step left where animation does not pose them, or return to
 animation if it resets when disabled; on the first `evaluate` or `evaluate_animated` every chain
-starts at the rest pose and takes one step there, as the SDK's chains do on the frame the avatar loads, before its
+starts at the rest pose and takes 1.2 steps there, as the SDK's chains do on the frame the avatar loads, before its
 animator first poses it, and one more for each frame `stand` says the avatar stood loaded before that, and that
 frame's time then steps them toward its pose; no hand collider pushes a chain in
 the first two steps after load, which the SDK's take before the hand colliders a recording adds on its first frame
@@ -148,13 +148,13 @@ renderer's enabled flag, and the blendshape weights, material properties and slo
 reference replays drive it with what the recording's animation left (`evaluate_animated`) and, for the dynamics
 replay, with the SDK's PhysBone output in place of the core's (`Input::held`); a runtime uses neither. Each replay
 gives the recording's first frame a full step at any host rate, as the run does: on the probe scene's first recorded
-frame its gravity chains have already moved as far as two steps from the file's pose take them.
+frame its gravity chains have already moved as far as 2.2 steps from the file's pose take them.
 
 `cargo run --release --example run -- RECORDING AVATAR.glb OUT [--frames N]` writes the core's reference run
 of a model under a recording's scripted input: each frame the parameters `inputs.tsv` sets, the root of `track.tsv`,
 and the humanoid trunk and limbs as `poses.tsv` holds them, every one from the first frame, as a host gives the pose
 its IK solved (fingers, eyes and jaw stay the animator's), each frame stepped through `evaluate_clocked` by the harness's fixed frame time and its animator by the change in the emulator's graph time (`time.tsv`, which starts at 0 and on some avatars first advances a frame after the SDK's PhysBones first step). The harness counts frames from the editor's first and records from the one the emulator attaches on, `time.tsv`'s first, so the run has the avatar `stand` that many frames at the file's pose before it. `OUT/tips.tsv` holds every PhysBone tip each frame, and `params.tsv`,
-`states.tsv` and `output.tsv` the animator's parameters, each layer's state and the frame output as change logs. Another runtime feeds its own evaluator the same script through `avatar_core::replay`: `Replay::new(&avatar, file)` reads it, and each `step(&mut evaluator)` plays its next frame on an evaluator never evaluated before the first.
+`states.tsv` and `output.tsv` the animator's parameters, each layer's state and the frame output as change logs. Another runtime feeds its own evaluator the same script through `avatar_core::replay`: `Replay::new(&avatar, &mut evaluator, file)` reads it, and each `step(&mut evaluator)` plays its next frame on an evaluator never evaluated before the first.
 Two runs write the same bytes; `cargo test --test evaluate` checks that on the fixture's recording.
 
 `avatar_core::sps` bends plugs into sockets as VRCFury's SPS does in VRChat. VRCFury's build leaves three kinds of
@@ -198,7 +198,7 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
   glTF importer, each image as the import decoded it (a host's `GLTFDocumentExtension` may change it, registered
   before `avatar_scene.gd` loads or without `first_priority`) given mipmaps and a greyscale one widened to RGB so Godot reads it as sRGB, and packs it with what binds an evaluator to it, or returns `{error}`; `AvatarScene.instance(packed)`
   instantiates it with its own evaluator, `{root, evaluator}`, for each avatar wearing the model. It draws each
-  lilToon and Poiyomi record with `toon.gd` (below) and every other record that is neither MToon nor a Unity particle shader's with its glTF fallback,
+  lilToon and Poiyomi record with `toon.gd` (below), each VRChat Mobile Toon Standard one with `toon_standard.gd`, and every other record that is neither MToon nor a Unity particle shader's with its glTF fallback,
   but a record of a shader no port covers (an unknown family, or a VRChat mobile shader without a port of its own) by
   its nearest port (`AvatarScene.nearest_port`): Poiyomi's where it declares Thry's editor label and a Poiyomi lighting
   mode, lilToon's where it declares `_lilToonVersion`, the particle shaders' where it is compiled under one of Unity's
@@ -219,10 +219,10 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
   main thread; the root is outside the tree.
 - `AvatarEvaluator` drives `Evaluator`: `set_parameter`, `set_builtin`, `set_eyes`, `set_head`, `pose(node,
   root_space)` for the bones the host moves, `evaluate(dt, root, others)`, `root` the avatar's root in Godot's global space (a host keeping its avatars in another space passes that space's global transform times the root), with each other avatar's `hands(player)` and `sockets(player)` (and
-  `pose_parts`, `set_head_parts` and `evaluate_parts`, which take a pose's position, rotation and scale as given and, for a replay, an animator clock of its own; `stand` before the first frame;
+  `pose_parts`, `set_head_parts` and `evaluate_parts`, which take a pose's position and rotation, and `pose_parts` its scale, as given and, for a replay, an animator clock of its own; `stand` before the first frame;
   `pose_all` and `pose_bones`, which pose many nodes in one call, the latter from a skeleton's bones; `replay(model, dir)`
   before the first frame, which plays the script of the reference recording in `dir` through the core's `Replay`, one frame
-  each `step()`, which returns the recording's frame number, -1 at its end),
+  each `step()`, which returns the recording's frame number, null at its end),
   `grab`, `hold`, `release`, then `apply()` writes node poses, each bound particle system's live particles
   (`bind_particles`, after `bind`; `particle_look(system)` gives its render mode, alignment, mesh and node) and the
   material each draws, the one in its renderer's first slot as the frame's slot choices leave it, as its own copy
@@ -232,7 +232,7 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
   A renderer or particle system that clips bind material properties on draws its own copy of each material its slots
   hold, as Unity's renderer hands every material it draws the values it binds: when a value its builds have read changes,
   `bind`'s `restyle` callable (`AvatarScene._restyle`) builds the record again with them, through the builder that drew
-  it (`toon.gd`, `mtoon.gd`, `RenderState.particles`, or `RenderState.apply` for the glTF fallback, which takes the
+  it (`toon.gd`, `toon_standard.gd`, `mtoon.gd`, `RenderState.particles`, or `RenderState.apply` for the glTF fallback, which takes the
   record's `_Color` sRGB-encoded and unclamped, as Unity's shaders do, `_MainTex`'s tiling and offset, and a Standard record's `_Glossiness` as its roughness where no texture holds its smoothness, and a metallic-setup Standard record's linear colour times 0.96, the diffuse share Unity's dielectric keeps and Godot's does not), and gives the copy every uniform that build set, keeping the copy's shaders as
   Unity keeps a material's keywords; a value that leaves the record no outline draws none. `shown`, `space`, `local`,
   `parameters`, `saved`, `states`, `physbone_bones`, `parent` (a top node, -1, is the core's avatar root) and `materials` (the animated material properties)
@@ -304,9 +304,9 @@ For multiple avatars add `-awAvatar "name of the root object"`. Otherwise leave 
 Each texture is written at its imported size for the active build target; a PNG or JPEG source is copied
 unchanged only when the import keeps its size. Any other texture that is readable 8-bit RGBA and no normal map is
 stored as its own bytes, as a plug's bake needs them; the rest are drawn into an 8-bit target first.
-A cube texture is written at every mip level Unity holds, so a convolved reflection keeps Unity's blurred
+A cube texture is written at every mip level Unity holds (a partial chain at its base level only), so a convolved reflection keeps Unity's blurred
 levels. `avatar-core/fixtures/unity-cubemap.glb` is the fixture exported with a cube texture imported with Unity's
-specular convolution, and `fixtures/reference/cubemap/levels.tsv` that texture's texels at each level as Unity holds
+specular convolution, and `avatar-core/fixtures/reference/cubemap/levels.tsv` that texture's texels at each level as Unity holds
 them; `reference/Editor/CubemapLevels.cs` writes both (run it with
 `-executeMethod AvatarWorkshop.Reference.CubemapLevels.Run` and `AW_OUT` in a project with the VRChat SDK), and
 `cargo test --test contract` requires the export to equal them.
@@ -318,7 +318,9 @@ texture sampling probe (below) shows. `AvatarScene` samples each texture by them
 nearest or blended texels, anisotropic at the project's `rendering/textures/default_filters/anisotropic_filtering_level`
 (16x here; Godot offers no 9x), and a texture that reads one mip level, or blends two at an anisotropy other than the
 sampler's, is read with a level-of-detail bias that lands Godot's sampler on the level, or the blend, llvmpipe's sampler
-takes at the texture's own anisotropy; under explicit gradients (decals) a one-level read is set at its level outright, unmeasured.
+takes at the texture's own anisotropy. Poiyomi samples its decals with explicit
+gradients, which llvmpipe filters isotropically whatever the anisotropy; a decal that reads one mip level reads the one that
+filtering picks.
 A material drawn by the glTF fallback takes its base colour texture's filter without that bias.
 Each glTF image has an `imageMipmaps` record of its texture's mip import settings (filter, border, fade, coverage);
 the runtime builds its levels from it (`avatar_core::mipmaps::chain`), and an export without it takes box-filtered
@@ -350,7 +352,7 @@ missing from `unsupported`.
 `avatar_core::vrm::import(bytes)` reads a VRM 0.x or 1.0 file into the model. Its accessors, skins, mesh
 targets and binary chunk stay as they were, so meshes, skins and blendshapes arrive unchanged; a mesh's morph
 target names move to its `extras.targetNames`, and the VRM extensions are removed. A VRM 0.x avatar, which faces
--Z, has its scene's root nodes turned half a turn about Y, and its thumbs, expression presets, collider offsets
+-Z, has its scene's root nodes turned half a turn about Y, a skinned mesh's own node left as it is, and its thumbs, expression presets, collider offsets
 and MToon properties are read as VRM 0.x holds them; nothing outside the importer sees VRM 0.x.
 
 - Humanoid bones become Unity's HumanBodyBones (VRM 1.0's thumb metacarpal is Unity's thumb proximal), with every
@@ -376,8 +378,8 @@ and MToon properties are read as VRM 0.x holds them; nothing outside the importe
 sources and licences are listed there) and checks that each round-trips through the writer and keeps its
 skinned vertices under a bend and its blendshapes, that every MToon property reaches its record, that each
 avatar faces +Z, that its visemes, eyelids, expression clips and `unsupported` report match the file, and, for
-the two fixtures with spring bones and six synthetic VRMs the test builds (a spring with a center, in VRM 0.x and
-1.0; a spring hanging from another spring's joint; gravity on short bones; upward gravity; a chain under a scaled
+the two fixtures with spring bones and the synthetic VRMs the test builds (a spring with a center, in VRM 0.x and
+1.0; a skeleton under a skinned mesh's node; a spring hanging from another spring's joint; gravity on short bones; upward gravity; a chain under a scaled
 node and a collider on one), that every spring tip run through the core's PhysBones stays within 5% of its path length
 of three-vrm's tip under the same motion, on every frame. `cargo run --release --example vrm -- AVATAR.vrm
 [--bend] [--out MODEL.glb] [--springs RECORDING.tsv]` imports any file and prints its `unsupported` report, with
@@ -413,19 +415,25 @@ values fall back to MToon's defaults. [`vrm-reference/mtoon`](vrm-reference/mtoo
 it from the record's saved properties (`toon.gdshaderinc`) in the record's render state.
 When lilToon's first emission layer is enabled and additive, it adds the linear tint times the map to the lit
 surface, weighted by the blend amount and both alphas. The map uses its own tiling and offset on UV0 and defaults
-to white. Otherwise the material keeps the glTF fallback's emission. The second layer, other UV sets, scrolling, rotation, parallax, blend masks,
+to white. Otherwise the material keeps the glTF fallback's emission. The second emission layer, other UV sets, scrolling, rotation, parallax, blend masks,
 gradients, blinking, fluorescence, main colour mixing and transparent surface alpha in this term are omitted.
+lilToon's second colour layer (its tiling, scroll, turn, decal placement, blend, alpha mode, mask, side and lighting share),
+alpha mask, normal map, two matcaps, rim with its lit and unlit sides, rim shade, highlight and metallic follow its own
+code (`liltoon.gdshaderinc`) in its order, and its outline, where the record names an outline shader, is the record's
+next pass, by its width, mask, fixed-size share, texture and colours. Its third layer, the second layer's mirroring, MSDF, dissolve, distance fade, animation and
+UV modes past UV1, matcaps' own normal maps and UV1 share, environment reflection, second normal map, anisotropy, backlight,
+third shadow, shadow masks, backface colour, glitter, parallax, the main colour's dissolve and outline width by vertex colour or vector map are not drawn.
 The base colour and texture, with Unity's tiling and offset, are lit by each light's colour clamped to the
 shader's minimum and maximum, as both shaders clamp theirs, so a flat-lit surface lit past the maximum keeps its texture's
 colour, whichever way it faces. lilToon with shadows on darkens toward its shadow colour (with its shadow colour
 texture and main colour share) by its border, blur and strength over the half-Lambert term, then toward its second
 shadow colour by that colour's alpha, border and blur, with its border colour across the band's range; its
-monochrome and unlit shares apply. Poiyomi lights by its lighting mode: Flat by the light colour alone (in its own
-light colour mode, the directional light and the scene's ambient light weighed by their luminance, as Poiyomi weighs
-the light and its ambient probe, before the cap), Multilayer
-Math with lilToon's shadows under the same property names, Realistic as Lambert, and every other mode as one shadow
-band in its shadow tint (ShadeMap's first shade colour), the nearest toon form; its light cap, minimum brightness,
-monochrome and alpha offset apply, and its alpha dithering lowers alpha by an 8x8 Bayer threshold over screen pixels,
+monochrome and unlit shares apply. Poiyomi lights by its lighting mode: Flat by the light colour alone, Multilayer
+Math with lilToon's shadows under the same property names, Realistic as Lambert, Skin by its lookup texture at the half-Lambert term
+and its thickness map's scattering, and every other mode as one shadow
+band in its shadow tint (ShadeMap's first shade colour), the nearest toon form. `_LightingIgnoreAmbientColor` says how far the shadow
+of Multilayer Math and Skin leaves the ambient light out. Poiyomi's light cap, minimum brightness,
+monochrome, alpha mask (replacing, multiplying, adding or subtracting, offset and inverted), alpha offset and premultiplication by alpha (before its emissions, or after them in 9.3) apply, and its alpha dithering lowers alpha by an 8x8 Bayer threshold over screen pixels,
 counted up from the image's bottom as Unity counts them, whichever way the rows are drawn, less its bias, times its gradient and alpha's distance from one. Its colour
 adjustment turns the base colour's hue (in OKLab, HSV or a mix; shifting or selecting it, replacing by the
 adjustment mask's red or offsetting by it, turning at its speed), then applies its gamma, saturation and brightness,
@@ -437,8 +445,8 @@ its name, `_` and a suffix), else as the material saved it, which a locked shade
 colour first: each placed, scaled, side-offset, turned, tiled or clipped and mirrored by its symmetry mode on its UV
 set, limited to front or back faces, cut by its mask channel and global mask, blended by its blend type at its alpha
 and intensity, with its alpha override and emission, its colour first turned by its hue shift (in OKLab or HSV, set or
-shifted, plus its angle strength times the view's facing on the normal map's normal, and its speed over time); a decal without a texture draws its colour alone. Then its two
-matcaps, one implementation for both, mix in by replace, multiply, add, screen and mixed shares, colour, intensity,
+shifted, plus its angle strength times the view's facing on the normal map's normal, and its speed over time); a decal without a texture draws its colour alone. Then its four
+matcaps, one implementation for all, mix in by replace, multiply, add, screen and mixed shares, colour, intensity,
 border, rotation, base colour share, mask, circle mask, global mask and alpha override, in the normal, top-pinch or
 reflected UV mode, turned toward the normal map's normal by their normal strength and blurred by smoothness through
 the texture's mip levels; and then each of its two rim lights in Poiyomi's own style, by how far the view turns from the
@@ -455,14 +463,15 @@ scrolling over the mesh's position or vertex colour and blinking at their speeds
 the lit colour toward their clamped sum by its greatest channel, and then all of them add past it. Past a greatest
 channel of one, Poiyomi's lerp overshoots and clamps the lit colour at zero before they add; here none of the lit
 colour is left, which agrees where the lit colour or that channel of the replacing colour is zero. The lerp also takes
-from point and spot lights, which Poiyomi adds after it. AudioLink moves the first emission's strength and each
-matcap's intensity, emission and alpha ([below](#audiolink)). The post-processing emission multiplier scales all of Poiyomi's emission. Godot adds the scene's ambient light outside that clamp and unshadowed, and clamps each light
-on its own, so several lights or strong ambient light read brighter than either shader draws them; Poiyomi's Flat
-mode in its own light colour mode takes the ambient light under its cap once the host gives `RenderState.set_ambient`
+from point and spot lights, which Poiyomi adds after it. AudioLink moves each emission's strength and each
+matcap's intensity, emission and alpha ([below](#audiolink)). The post-processing emission multiplier scales all of Poiyomi's emission. lilToon clamps the
+directional light and the ambient light together, and so does Poiyomi in every lighting mode but Realistic, by its light
+colour mode: its own weighs the two by their luminance, Standard leaves the ambient light out, UTS takes the greater and
+OpenLit their sum. Both do so here once the host gives `RenderState.set_ambient`
 the environment, again whenever its ambient light changes, which must be a colour source (one global value, whichever
-viewport draws), and
-Godot's ambient comes off each directional light's share, so a second directional light reads darker by it. Until
-then, its ambient light adds past the cap as elsewhere. Poiyomi's outline in its
+viewport draws); Godot's own ambient comes off each directional light's share, so a second directional light reads darker
+by it. Without it, and under Realistic, the ambient light adds past the cap, unshadowed. Each light is clamped on
+its own, so several lights read brighter than either shader draws them. Poiyomi's outline in its
 basic mode is the record's next pass: the surface pushed out along its normals by the line width in centimetres (in the
 mesh's space, or the world's when the record picks world space), scaled by the outline mask's channel and its fixed-size
 term (its share of the camera distance up to its maximum), culled as the record's outline sets, blended as the base
@@ -476,10 +485,18 @@ its rotation, mask panning and other mask UV modes, hue shift, colour adjustment
 at the mip level its roughness picks (raised by geometric specular anti-aliasing), at its fresnel's reflectance, by
 its strength, smoothness, reflection and specular maps, masks and tints, both darkened by its ambient occlusion maps
 (the least of their channels, each weighed by its strength, read from UV0 or UV1, unpanned) and their global mask, lit by each light or unlit by its lit-fallback
-share, each saturated on its own, so several lights can carry it past one where Poiyomi saturates the sum. Its other outline modes, lilToon's outlines, normal maps, lilToon's matcaps, rim lights and hue
-shift, Poiyomi's rim lights in other styles and their hue shifts, shadow masks and alpha, its gradient and
+share, each saturated on its own, so several lights can carry it past one where Poiyomi saturates the sum. Poiyomi's metallic and
+specular layer (its `MOCHIE_PBR`) darkens the lit colour by its metallic share and adds past it two GGX highlights and its
+fallback cube's reflection, by its packed maps, the same way, but the reflection takes the light as the surface's shading
+leaves it (under Realistic, without the ambient light); the environment's own reflection, where no cube is bound, is not
+drawn. Its glitter scatters round grains in the cells of its frequency, by the hash its version draws from (9.3, told by
+`_Anisotropy`, changed it), each glinting as its leaning normal meets the view, into the emission. Matcaps, rim lights
+and glitter that hide in shadow do so by the light map of the lighting mode, from the directional light alone; Poiyomi 6's and 7's do not hide.
+The post-processing emission multiplier scales a matcap's light add too, which Poiyomi adds past it.
+Its other outline modes, lilToon's hue shift, Poiyomi's rim lights in other styles and their hue shifts, its environment rim, matcaps' own normal maps, anisotropics,
+glitter's other modes, shapes, blend, rotation and hue shift, the metallic layer's global masks, split sampling and map panning, shadow masks, its alpha mask's panning and UV sets past UV0, its gradient and
 light-direction matcap UV modes, its decals' mirrored UV modes, its emissions' fluorescence, glow in the dark, hue
-shift, scrolling curve, theme hue speed and UV sets past the second, depth, hue shift and audio link, its PBR layer and dissolve are not drawn. Malformed values
+shift, scrolling curve, theme hue speed and UV sets past the second, and dissolve are not drawn. Malformed values
 fall back to the shaders' defaults.
 
 Poiyomi 6 and 7 records, which save `_LightingType` and no `_LightingMode`, light by their ramp texture. The light map is
@@ -540,7 +557,7 @@ left at 0. A step costs about 70 µs on one desktop core (`cargo run --release -
 
 `audio_link::poiyomi::terms(material)` reads what a Poiyomi 9.2 material with AudioLink enabled does with it: its
 anim toggle at rest (AudioLink acts only while it is non-zero) and the property name animation sets it through, which
-a locked shader renames; its smoothing per band; its first emission's add, multiply and centre-out terms; and each
+a locked shader renames; its smoothing per band and band overrides; its four emissions' add, multiply and centre-out terms; and each
 matcap slot's alpha, emission and intensity adds. Terms that change nothing at any band level are left out. Each value
 is read as the material's shader reads it from the [material record](docs/model.md): its declared value, else that of
 its locked shader's renamed property, else its saved value, else Poiyomi's default. `level`, `Terms::levels` and
@@ -549,7 +566,7 @@ shader is checked against; `Terms::texels` names the texel each band is read at 
 
 `AvatarScene.pack` gives each record its terms (`RenderState.AUDIO_LINK_TERMS`), and `toon.gd` draws a Poiyomi record that
 has any with that arithmetic over the global shader uniform `audio_link` (`RenderState.AUDIO_LINK_UNIFORM`), the
-texture the host keeps there: `RenderState.declare_audio_link()` declares it, silent, unless the project does. The anim toggle is a material property like any other, so a clip that animates it turns
+texture the host keeps there: `RenderState.declare_audio_link()` declares it, as in a world without AudioLink, unless the project does: Poiyomi reads a texture 16 texels wide or less as a world without AudioLink. The anim toggle is a material property like any other, so a clip that animates it turns
 AudioLink on and off. The outline pass draws none of it.
 
 `cargo test --test audio_link` checks the bands against values an out-of-tree numpy port of AudioLink's passes gave
@@ -569,7 +586,9 @@ lilToon and Poiyomi materials, `godot4 --headless --path . --script tests/render
 the render state other material records draw with, and `godot4 --headless --path . --script tests/nearest_port.gd`
 each rule of the nearest port and the report of what it leaves undrawn. `godot4 --headless --path . --script tests/skin_bindings.gd` checks skin bindings
 (below). `tests/render.sh particle_billboard.gd` renders particle quads under the lilToon, MToon and Unity
-particle shader billboard variants and an unlit particle record's emission, and `tests/render.sh toon_render.gd` Poiyomi's colour adjustment, alpha dithering and rim lights and Poiyomi 6 and 7's ramp lighting and rim light, with Vulkan
+particle shader billboard variants and an unlit particle record's emission, and `tests/render.sh toon_render.gd` Poiyomi's colour adjustment, alpha dithering and rim lights and Poiyomi 6 and 7's ramp lighting and rim light, and
+`tests/render.sh toon_layers_render.gd` lilToon's layers and Poiyomi's metallic and specular layer, light masks, glitter
+and skin against each shader's arithmetic, with Vulkan
 (`VK_ICD_FILENAMES` naming lavapipe draws them on any host; without a `DISPLAY` it starts a private Xvfb).
 `tests/render.sh depth_test_render.gd` draws, under each shader family's record and the glTF fallback, a quad
 recording depth test `always` over a nearer one and one recording `lessEqual` behind it, and requires the `always`
@@ -591,8 +610,8 @@ hold Unity's own levels (`avatar-core/fixtures/unity-mip-levels`); and one whose
 anisotropic setting, requires each texture's sampling and a toon material's filter and level defines to follow them,
 and, drawing a texture whose every mip level is one colour in 3D, requires a one-level read to land on exactly the
 level llvmpipe's nearest-level sampler takes under isotropic and anisotropic gradients, a blend to mix the two levels
-llvmpipe's blending sampler mixes at the anisotropy asked, and an anisotropic sampler to read a sharper level than an
-isotropic one.
+llvmpipe's blending sampler mixes at the anisotropy asked, an anisotropic sampler to read a sharper level than an
+isotropic one, and explicit gradients to read the isotropic level under either.
 `tests/render.sh sample_positions.gd` requires the replay to draw two samples per pixel as four on lavapipe, draws a thin strip with four samples per pixel as the replay draws its colour
 pass and requires it to face the camera and each edge pixel to cover the strip's share of OpenGL's sample positions,
 and a dithered Poiyomi surface drawn that way to keep its Bayer cells counted from the image's bottom; it checks the
@@ -689,7 +708,7 @@ each muscle sample with the core's sampling of the same clip alone.
 | `time.tsv` | the time of the emulator's playable graph after each frame's evaluation, every frame from the one the graph is created on, so the first evaluation's delta shows; a recording fails if the graph is gone on a frame |
 | `avatar.glb`, `census.json`, `export.txt` | the exporter's model and census of the build this recording runs, written as the last step of its build preprocess, with the build tools' generated names and ids (and, as the emulator skips the SDK's material locking, unlocked shaders); `cargo run --release --example census -- avatar.glb census.json` in `avatar-core/` checks one; `export.txt` lists what the model does not represent |
 | `coverage.json`, `meta.json` | the avatar's feature counts; versions and totals, and as `harness` the commit of the avatar-workshop checkout `run.sh` ran from (`git describe --always --dirty`) |
-| `compositions.json` | the composition, blend duration, layering, clip sample-time, rotation, dense clip, crossfade, generic, frame grid, fill and hold, frame-grid rule, generic-rig playable and generic-rig hold probes' and the dynamics probe's only (the dynamics probe's counts the constraints, receivers and senders with each setting `Coverage.DynamicsSettings` lists): for each composition the probe is authored to play on its own, how many clips (composition probe), states (clip sample-time, rotation, dense clip, frame grid, fill and hold, frame-grid rule, generic-rig playable and generic-rig hold probes), transitions and states (crossfade and generic probes) or states and transitions (the others) are authored to play it |
+| `compositions.json` | the animator probes', and the dynamics and hand collider probes', which count the components with each setting `Coverage.DynamicsSettings` and `Fixture.HandSettings` list: for each composition the probe is authored to play on its own, how many clips (composition probe), states (clip sample-time, rotation, dense clip, frame grid, fill and hold, frame-grid rule, generic-rig playable and generic-rig hold probes), transitions and states (crossfade and generic probes) or states and transitions (the others) are authored to play it |
 
 The fixture (`reference/Editor/Fixture.cs`, licensed as this repository) is a synthetic humanoid
 authored for the harness: PhysBones covering both immobile types, every limit type, gravity with
@@ -708,7 +727,7 @@ The composition probe is the fixture's body with controllers that play one human
 replay can tell apart how Unity's humanoid output stream (`muscle:` in `values.tsv`) composes the body and the four IK goals. Its int parameter `Case`
 picks the composition and 0 plays the rest pose; every state a case enters mirrors on `Mirror`. The harness plays each case for
 150 frames, first unmirrored and then mirrored, with 20 frames at rest after each. Through each case it ramps
-`BlendX` from 0 to 1, `BlendU` from -1 to 1 and `BlendY` up and back down; in the case the Sitting playable plays it
+`BlendX` from 0 to 1, `BlendU` from -1 to 1 and `BlendY` up and back down; in the cases the Sitting playable plays it
 toggles `Seated` every 8 frames, so that playable's 0.25 s blend never completes. The cases cover clips with and
 without IK-goal curves, a clip binding `RootT.y` alone, and each root-motion setting changed alone from keeping the
 original rotation, height and XZ on a walking body. They also play such clips in crossfades, in 1D, 2D and direct
@@ -1102,7 +1121,7 @@ swept step's to `compare-steps.tsv` in `RUNTIME`. Where `RUNTIME/id` holds the r
 
 `replay/render.sh RECORDING OUT` is that runtime for an export: it plays `RECORDING`'s script on `RECORDING/avatar.glb`
 through `AvatarScene` and the core's `Replay` (`AvatarEvaluator.replay`, above) and, at each frame `renders.tsv` names,
-draws it from `camera.json`'s camera, with its `msaa` samples per pixel, or the device's next count where it lacks that one, as the harness's Unity drew on lavapipe, which draws 1, 4 or 8 (a recording's 2 draws as 4), at the positions the harness's OpenGL takes them (an avatar recorded through Vulkan and through OpenGL scores within 0.1 CIE76 per material record of the other), lit as its `lighting` records: the light at its recorded colour, the ambient probe's constant term as Godot's ambient light, given `RenderState.set_ambient` too, and `environment.exr` as the sky Godot reflects, which no background shows, its rougher levels filtered as Godot filters a sky rather than as Unity holds them (a recording without samples or lighting, or whose ambient probe varies with direction, is refused), into `OUT/render/`, under the same names,
+draws it from `camera.json`'s camera, with its `msaa` samples per pixel, or the device's next count where it lacks that one, as the harness's Unity drew on lavapipe, which draws 1, 4 or 8 (a recording's 2 draws as 4), at OpenGL's sample positions (an avatar recorded through Vulkan and through OpenGL scores within 0.1 CIE76 per material record of the other), lit as its `lighting` records: the light at its recorded colour, the ambient probe's constant term as Godot's ambient light, given `RenderState.set_ambient` too, and `environment.exr` as the sky Godot reflects, which no background shows, its rougher levels filtered as Godot filters a sky rather than as Unity holds them (a recording without samples or lighting, or whose ambient probe varies with direction, is refused), into `OUT/render/`, under the same names,
 then draws it again without multisampling, with each
 glTF material unlit in a colour naming its index (red and green the index, blue 200; cut-out and blended materials keep
 their texture's holes) into `OUT/id/render/`, with the model's material records in `OUT/id/materials.json`. The camera
@@ -1160,7 +1179,7 @@ retains its original license notices. The MToon shader follows three-vrm's MToon
 its v0 conversion, under the retained [MIT notice](addons/avatar_workshop/LICENSE-three-vrm), and its screen outline
 UniVRM's MToon shaders, under [theirs](addons/avatar_workshop/LICENSE-UniVRM). `avatar_core::audio_link` ports
 AudioLink's passes, under [its MIT notice](addons/avatar_workshop/LICENSE-AudioLink). The toon port (`toon.gd`,
-`toon.gdshaderinc`) follows Poiyomi Toon's and lilToon's shaders, under [Poiyomi's](addons/avatar_workshop/LICENSE-Poiyomi)
+`toon.gdshaderinc`, `liltoon.gdshaderinc`) follows Poiyomi Toon's and lilToon's shaders, under [Poiyomi's](addons/avatar_workshop/LICENSE-Poiyomi)
 and [lilToon's](addons/avatar_workshop/LICENSE-lilToon) MIT notices.
 
 ## Skin bindings

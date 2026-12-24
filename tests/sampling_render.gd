@@ -7,7 +7,7 @@ extends SceneTree
 ## every level is one colour reads, through `aw_sample`, exactly the one level llvmpipe's `*_MIPMAP_NEAREST` sampler
 ## takes at the anisotropy asked, under isotropic and anisotropic gradients, and a blend of two levels mixes them as
 ## llvmpipe's `*_MIPMAP_LINEAR` sampler does at that anisotropy; and a sampler declared anisotropic reads a sharper
-## level than one that is not, at the project's anisotropy.
+## level than one that is not, at the project's anisotropy; explicit gradients read the isotropic level under either.
 
 const AvatarScene = preload("res://addons/avatar_workshop/avatar_scene.gd")
 const RenderState = preload("res://addons/avatar_workshop/render_state.gd")
@@ -161,10 +161,16 @@ func run() -> void:
 	check(code.contains("#define FILTER_emission_texture filter_linear_mipmap\n#define SAMPLING_emission_texture vec2(0.0, 1.0)\n"), "an unbound texture blends as before")
 
 	var shader := Shader.new()
-	shader.code = "shader_type spatial;\nrender_mode unshaded;\nuniform sampler2D aniso : filter_linear_mipmap_anisotropic;\nuniform sampler2D plain : filter_linear_mipmap;\nuniform vec2 steps;\nuniform vec2 how;\nuniform bool anisotropic;\n#define AW_SAMPLER_ANISOTROPY %d.0\n" % anisotropy + RenderState._SAMPLE_FUNCTIONS + """
+	shader.code = "shader_type spatial;\nrender_mode unshaded;\nuniform sampler2D aniso : filter_linear_mipmap_anisotropic;\nuniform sampler2D plain : filter_linear_mipmap;\nuniform vec2 steps;\nuniform vec2 how;\nuniform bool anisotropic;\nuniform bool graded;\n#define AW_SAMPLER_ANISOTROPY %d.0\n" % anisotropy + RenderState._SAMPLE_FUNCTIONS + """
 void fragment() {
 	vec2 uv = FRAGCOORD.xy * steps / %d.0;
-	ALBEDO = (anisotropic ? aw_sample(aniso, how, uv) : aw_sample(plain, how, uv)).rgb;
+	vec2 across = dFdx(uv);
+	vec2 down = dFdy(uv);
+	if (graded) {
+		ALBEDO = (anisotropic ? aw_sample_grad(aniso, how, uv, across, down) : aw_sample_grad(plain, how, uv, across, down)).rgb;
+	} else {
+		ALBEDO = (anisotropic ? aw_sample(aniso, how, uv) : aw_sample(plain, how, uv)).rgb;
+	}
 }
 """ % SIDE
 	var levels := levelled()
@@ -181,6 +187,11 @@ void fragment() {
 			var one: Array = levels_in(await draw(material))
 			var want := nearest_level(steps.x, steps.y, a)
 			check(one[0] < 2.0 / 255 and one[1] == [want], "steps %s, anisotropy %d: one level, %d, read; %s within %.4f" % [steps, a, want, one[1], one[0]])
+			material.set_shader_parameter("graded", true)
+			one = levels_in(await draw(material))
+			want = nearest_level(steps.x, steps.y, 1.0)
+			check(one[0] < 0.06 and one[1] == [want], "steps %s, anisotropy %d, explicit gradients: the isotropic level, %d, read; %s within %.4f" % [steps, a, want, one[1], one[0]])
+			material.set_shader_parameter("graded", false)
 			material.set_shader_parameter("how", Vector2(0.0, a))
 			var at := clampf(lod(steps.x, steps.y, a), 0.0, LEVELS.size() - 1.0)
 			var below := mini(int(at), LEVELS.size() - 2)
@@ -188,6 +199,12 @@ void fragment() {
 			var blend := (await draw(material)).get_pixel(VIEW / 2, VIEW / 2)
 			var off := maxf(maxf(absf(blend.r - mixed.r), absf(blend.g - mixed.g)), absf(blend.b - mixed.b))
 			check(off < 4.0 / 255, "steps %s, anisotropy %d: a blend of levels %d and %d at %.3f; read %s, %.4f off" % [steps, a, below, below + 1, at - below, blend, off])
+			material.set_shader_parameter("graded", true)
+			at = clampf(lod(steps.x, steps.y, 1.0), 0.0, LEVELS.size() - 1.0)
+			below = mini(int(at), LEVELS.size() - 2)
+			mixed = LEVELS[below].lerp(LEVELS[below + 1], at - below).linear_to_srgb()
+			blend = (await draw(material)).get_pixel(VIEW / 2, VIEW / 2)
+			check(maxf(maxf(absf(blend.r - mixed.r), absf(blend.g - mixed.g)), absf(blend.b - mixed.b)) < 0.06, "steps %s, explicit gradients blend at the isotropic level" % steps)
 	var sharper := ShaderMaterial.new()
 	sharper.shader = shader
 	sharper.set_shader_parameter("aniso", levels)
