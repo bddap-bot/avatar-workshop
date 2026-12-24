@@ -1180,7 +1180,7 @@ its v0 conversion, under the retained [MIT notice](addons/avatar_workshop/LICENS
 UniVRM's MToon shaders, under [theirs](addons/avatar_workshop/LICENSE-UniVRM). `avatar_core::audio_link` ports
 AudioLink's passes, under [its MIT notice](addons/avatar_workshop/LICENSE-AudioLink). The toon port (`toon.gd`,
 `toon.gdshaderinc`, `liltoon.gdshaderinc`) follows Poiyomi Toon's and lilToon's shaders, under [Poiyomi's](addons/avatar_workshop/LICENSE-Poiyomi)
-and [lilToon's](addons/avatar_workshop/LICENSE-lilToon) MIT notices.
+and [lilToon's](addons/avatar_workshop/LICENSE-lilToon) MIT notices; the 9.3 glitter draws its grain by David Hoskins' hash, under [its MIT notice](addons/avatar_workshop/LICENSE-hash-without-sine).
 
 ## Skin bindings
 
