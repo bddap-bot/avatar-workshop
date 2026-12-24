@@ -36,8 +36,6 @@ whatever did not fit) has these losses, and they show as visible faults:
 - One encoding per fact. Nothing is stored twice in different shapes.
 - The importer never edits a mesh: every vertex, weight, UV set, colour and blendshape arrives unchanged.
 - A per-asset fault is fixed in that asset or its importer, never by a runtime override that touches every avatar.
-- Anything the runtime does not support is listed in the file's `unsupported` report and shown to the user, never
-  dropped silently.
 - Capabilities, not identities: the runtime chooses fidelity from measured cost, never from a device or avatar name.
 
 ## File
@@ -98,7 +96,7 @@ by its mesh's `extras.targetNames` entry.
 | `layers` | the playable layers (base, additive, gesture, action, FX, sitting, T-pose, IK pose) each with the controller and mask it runs (the SDK's default controller and imposed mask where the avatar keeps the default): layers with weight, blending (override/additive), avatar mask and sync source; state machines with sub-machines kept; states with speed and its parameter, cycle offset, mirror, motion, write defaults, behaviours; transitions with conditions, exit time, duration (fixed or normalised), offset, interruption source, ordered interruption, can-transition-to-self; blend trees with their algorithm (1D, 2D simple directional, 2D freeform directional, 2D freeform cartesian, direct) and children |
 | `behaviours` | parameter drivers (set, add, random, copy with ranges, local only), tracking control, locomotion control, playable and animator layer control, temporary pose space; play-audio reported unsupported |
 | `clips` | length (zero for a clip without curves, which Unity reports as a second long and counts as none in a blend's duration), sample rate (the frames per second of its frame grid), whether it keeps high-quality curves (Unity's `m_UseHighQualityCurve`: without them, a curve no two of whose keys lie less than a frame apart, a transform property's components counted as one curve, is sampled on its frames and linearly between them, a stepped curve as authored), loop, cycle offset, additive reference pose (a clip and a time), and on a humanoid clip its mirror, loop pose and root-motion settings (bake into pose and based-upon for rotation, height and XZ, and the rotation and height offsets) as Unity's clip settings hold them; and curves with Hermite keys (value, in/out tangents and weights). Each curve binds a typed property: node active, renderer enabled, blendshape weight, material property by name (on the first of the renderer's materials whose shader declares it; a texture's `_ST` tiling and offset by the texture's name), material slot (a real material swap), node translation/rotation/scale, humanoid muscle, animator parameter, physbone/constraint/contact field, particle system property by its serialized path (`EmissionModule.rateOverTime.scalar`). A renderer binding (enabled, material property, material slot) names a particle system renderer by its node as it names a mesh renderer |
-| `unsupported` | every source component or property the importer could not represent, by kind and count, e.g. audio sources, unknown shaders |
+| `unsupported` | source components and properties the importer could not represent, by kind and count, e.g. audio sources, unknown shaders |
 
 The JSON schema is generated from the core's types, so the schema, the reader and the writer cannot drift.
 
@@ -111,7 +109,7 @@ natively, as a Godot extension, or compiled to WebAssembly. A runtime does not r
   which the host drives from its inputs: `GestureLeft/Right` and their weights from hand tracking or controller
   pose, `Viseme` and `Voice` from speech, `IsLocal`, `VelocityX/Y/Z`, `AngularY`, `Grounded`, `Seated`, `AFK`,
   `TrackingType`, `VRMode`, `Upright`, `ScaleFactor` and the rest. An input the host lacks keeps VRChat's
-  documented default and is reported.
+  documented default.
 - Animator: Unity state-machine semantics, including crossfades, interruption, layer masks, additive layers,
   write defaults, every blend-tree algorithm and Hermite clip sampling; behaviours run as VRChat runs them.
 - PhysBones: VRChat's documented semantics on a fixed timestep, in the avatar's own space and scale, with
@@ -121,7 +119,7 @@ natively, as a Godot extension, or compiled to WebAssembly. A runtime does not r
   finger colliders push each chain whose collision filter admits their owner, beside the chain's own colliders: the
   wearer's are the descriptor's hand and finger colliders, capsules placed as their standard senders are; other
   avatars' are host input, each avatar's evaluator giving its own as another's. A hand meets each bone's segment
-  from its parent, where a chain's own colliders but spheres meet its end alone: at the segment's point nearest the hand's
+  from its parent: at the segment's point nearest the hand's
   point nearest the bone's end, but no nearer the parent than the bone's radius, and the bone's end moves by all of
   the push that frees that point. Under simplified integration 0.8 of that push stays out of the bone's next
   velocity; under advanced integration none does. A chain's own collider pushes it only while the collider's object is
@@ -154,16 +152,16 @@ local or world space, hierarchy, local and shape scaling, random seed, maximum p
 distance and bursts with cycles, interval and probability; the shape module's sphere, hemisphere, cone, cone volume,
 box, circle, edge, donut and rectangle with their shells, radius thickness (as Unity fills it: a sphere's and a
 circle's shell evenly, a cone's base from the square root of one less the thickness of its radius out, a donut's tube
-linearly in radius), arc, position, rotation, scale
-and random direction, spherical direction and random position; velocity, force and limit velocity (with drag) over lifetime;
+linearly in radius), arc, position, rotation, scale (which scales the directions particles leave in too)
+and random direction, spherical direction and random position; velocity, force and limit velocity over lifetime, with drag (a deceleration to rest of its value, times the squared speed and the particle's disc area where it multiplies by them);
 inherit velocity in a world-space system (a local-space system's particles move with their emitter already): in
 Initial mode each particle born leaves with its share of its emitter's velocity over the last step, its node's or, for a
 sub-emitter, its parent particle's; in Current mode each moves, in the system's time, with its share of its node's
 present velocity, which a velocity-aligned particle turns along; noise
 as a velocity a particle does not keep, from a smooth value-noise field over the simulation space, one per axis, at
-the strength (per axis where separate) and position amount over lifetime, divided by the frequency under damping,
+the strength (per axis where separate) and position amount over lifetime, at a mean speed of twice the strength under damping and times the frequency without it,
 summed over up to four octaves, each scaled in strength by the octave multiplier and in frequency by the octave scale,
-the field scrolled by the scroll speed (Unity's own noise is its own: the field differs, its scale and strength alike);
+the field scrolled by the scroll speed (Unity's own noise is its own: the field differs, its scale and mean speed alike);
 size, rotation and colour over lifetime. Systems simulate in the world under the whole avatar root, its scale and
 mirror included: hierarchy scaling takes the node's world scale, the root's with it, local scaling the node's own
 scale, shape scaling none; a mirrored root reflects where each emitter sits and, under hierarchy or shape scaling, its
@@ -184,22 +182,15 @@ A clip drives any number a system's serialized properties hold (a module's `enab
 again from its serialized properties with them written over, the one reading import uses, so a clip reaches every
 property listed above. The system keeps its living particles and its emitters; a lower maximum drops its newest.
 
-A particle system renderer's slot and material property bindings are output as a mesh renderer's are. For a mesh
-renderer the Godot extension applies the slot swap and leaves the material properties to the host's material renderer
-(`AvatarEvaluator.materials()`). For a particle system it draws the material in the renderer's first slot after the
-swap, and the particles draw their own copy of it with the bound main colour or tint and main texture tiling and
-offset (`_MainTex_ST`), and under a Unity particle shader that emits its emission colour, written over it where the
-material's shader declares them; no other bound property reaches it.
+A particle system renderer's slot and material property bindings are output as a mesh renderer's are. The Godot
+extension draws each renderer's slots, and a particle system with its renderer's first, after the swap, by their own copy
+of the material drawn with the values clips bind.
 Each copy billboards as the renderer says: a camera-facing billboard (stretched ones draw as these) faces the camera,
 turned by the particle's roll, a vertical one turns about Y alone, both keeping the particle's scale. A `BaseMaterial3D`
-copy does so by its billboard mode and takes the values as albedo and UV1, and no particle's colour. A `ShaderMaterial` copy draws each pass
+copy does so by its billboard mode and takes no particle's colour. A `ShaderMaterial` copy draws each pass
 with its shader's `PARTICLE_BILLBOARD` or `PARTICLE_BILLBOARD_Y` variant where the shader honours it, as the lilToon,
 Poiyomi and MToon shaders and the Unity particle shaders' (`particles.gdshaderinc`) do
-(`particle_billboard.gdshaderinc`), each variant compiled once for every avatar, and takes `_Color` linear as
-`base_color`, `_MainTex_ST` in Unity's UV space as `uv_transform` and a particle shader's `_EmissionColor` linear as
-`emission` where the pass declares them (a legacy particle shader's `_TintColor` doubled as `base_color`, and
-`_EmissionColor` only where `RenderState.particles` set `emission` on a record that emits), as those materials take the record's own; a value the shader does not declare starts from the saved one, as
-`toon.gd` reads it. Each copy is kept for the material it copies, so a clip swapping back reuses it. Any other material
+(`particle_billboard.gdshaderinc`), each variant compiled once for every avatar. Each copy is kept for the material it copies, so a clip swapping back reuses it. Any other material
 is drawn as it is and takes no bound values.
 
 ## Importers
@@ -342,8 +333,8 @@ standard senders. What the recordings showed:
   under such a constraint's target, run after PhysBones; the rest before them; within each, a constraint after
   those whose targets move what it reads, constraints sharing a target in component order. Contacts read the final
   poses.
-- A constraint or receiver first runs the frame after it becomes enabled and active, except that a receiver enabled
-  and active when the avatar loads runs on its first frame, counting what it overlaps as already inside (a proximity
+- A constraint or receiver first runs the frame after it becomes enabled and active, except that one enabled
+  and active when the avatar loads runs on its first frame, a receiver counting what it overlaps as already inside (a proximity
   receiver reads its depth at once); a receiver that
   stops running sets its parameter to 0 on that frame, then leaves it as the animator holds it.
 - Position and parent constraints sum the weighted world positions of their sources, dividing by the total weight

@@ -77,14 +77,14 @@ row says otherwise.
 | Custom simulation space | **unsupported** | Simulated in world space | — | **Not reported** |
 | Prewarm | **unsupported** | Starts empty | — | **Not reported** |
 | Emission over time and distance, bursts | **approximate** | Simulated; distance **unmeasured** | `particles: a_clip_enabling_emission_starts_births_at_a_system_silent_at_rest`; `core.gd` | — |
-| Shapes: sphere, hemisphere, cone, circle, donut, box, edge, rectangle | **approximate** | Simulated; shell thickness as Unity's | `particles: shell_thickness_places_particles_as_unity_does` | — |
+| Shapes: sphere, hemisphere, cone, circle, donut, box, edge, rectangle | **approximate** | Simulated; shell thickness and a scaled shape's directions as Unity's | `particles: shell_thickness_places_particles_as_unity_does`, `particles: a_scaled_shape_scales_its_emission_directions` | — |
 | Box shell and box edge; arc modes; shape texture | **unsupported** | The box's volume; random over the arc; no texture | — | **Not reported** |
 | Shapes: mesh, skinned mesh, mesh renderer, sprite | **unsupported** | **Every particle leaves from one point**, the shape's centre | — | **Not reported** |
 | Velocity over lifetime | **approximate** | Linear and speed modifier; orbital, radial and offset ignored; **unmeasured** | — | **Not reported** |
 | Force over lifetime | **approximate**, **unmeasured** | Simulated | — | — |
-| Limit velocity over lifetime | **approximate**, **unmeasured** | Magnitude, dampen, drag; separate axes ignored | — | **Not reported** |
+| Limit velocity over lifetime | **approximate** | Drag as Unity's, by size and speed; magnitude and dampen **unmeasured**; separate axes ignored | `particles: drag_slows_particles_as_unity_does` | **Not reported** |
 | Inherit velocity | **approximate** | Initial and Current | `particles: particles_inherit_their_share_of_a_moving_emitter_velocity` | — |
-| Noise | **approximate** | Another noise field at the same strength and scale; remap, quality, rotation and size amounts ignored | `particles: noise_moves_particles_smoothly_bounded_and_deterministically` | **Not reported** |
+| Noise | **approximate** | Another noise field at the same mean speed and scale; remap, quality, rotation and size amounts ignored | `particles: noise_moves_particles_smoothly_bounded_and_deterministically` | **Not reported** |
 | Size, rotation, colour over lifetime | **approximate**, **unmeasured** | Simulated | — | — |
 | Size, rotation, colour by speed | **unsupported** | Ignored | — | **Not reported** |
 | Sub-emitters: birth, death | **approximate** | Simulated; inherited properties ignored | `particles: a_burst_lives_its_lifetime_and_its_birth_sub_emitter_follows_each_particle` | **Not reported** (inherited properties) |
@@ -142,7 +142,7 @@ row says otherwise.
 | Eyelids: blend shapes | **approximate**, **unmeasured** | Blink and the lids for a raised or lowered gaze, from the host's `set_eyes`; the host times blinks | `vrm: eye_inputs_mix_authored_weights_and_release`, `tests/eye_render.gd` (VRM files only) | — |
 | Eyelids: bones | **approximate**, **unmeasured** | As above | — | — |
 | Eye or eyelid bone, or eyelid mesh, missing or outside the avatar | **unsupported** | Left out | — | **Not reported** |
-| Body colliders (14 slots) | **faithful** | Contact senders on every slot; the hands and fingers also push PhysBones | census "descriptor colliders"; `dynamics: standard_senders_as_the_reference_placed_them`, automatic_senders_lie_where_the_client_put_them` | file: "avatar descriptor collider bone outside the avatar" |
+| Body colliders (14 slots) | **faithful** | Contact senders on every slot; the hands and fingers also push PhysBones | census "descriptor colliders"; `dynamics: standard_senders_as_the_reference_placed_them`, `automatic_senders_lie_where_the_client_put_them` | file: "avatar descriptor collider bone outside the avatar" |
 | Auto footsteps, force locomotion, scale IPD, portrait camera | **unsupported** | Left out | — | **Not reported** |
 | Expression parameters: int, bool, float; defaults | **faithful** | | census "parameters"; `animator: fixture_follows_the_reference` | — |
 | Saved parameters | **host** | The core lists and restores them; the host stores them. The addon lists them (`saved`) and has no restore: a Godot host sets each with `set_parameter` | `animator: saved_parameters_survive_a_reload` | — |
@@ -162,7 +162,7 @@ The host sets each through `set_builtin`. One it never sets keeps the default, a
 | ScaleModified, ScaleFactor, ScaleFactorInverse, EyeHeightAsMeters, EyeHeightAsPercent | **host** | Default 0; scale factors 1; eye height starts from the view position | — | **Not reported** |
 | VelocityMagnitude | **approximate**, **unmeasured** | Derived from the three velocities | — | — |
 | IsOnFriendsList | **unsupported** | Always false, whatever the host sets | — | **Not reported** |
-| AvatarVersion | **unsupported** | Never written: a controller reads the default it declares, not 3 | — | **Not reported** |
+| AvatarVersion | **approximate**, **unmeasured** | A controller that declares it reads 3 | — | — |
 
 ## Animation
 
