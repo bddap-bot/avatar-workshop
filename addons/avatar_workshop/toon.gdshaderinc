@@ -997,6 +997,10 @@ float alpha_masked(float alpha, float mask) {
 #endif
 
 void fragment() {
+#if defined(AMBIENT_UNDER_CAP) || defined(RAMP) || defined(LILTOON)
+	// Godot's ambient light, which may turn with the normal, gives way to the flat one the light below takes off again.
+	IRRADIANCE = vec4(avatar_ambient, avatar_ambient == vec3(0.0) ? 0.0 : 1.0);
+#endif
 #ifdef SKIN
 	float thickness = aw_sample(skin_thickness, SAMPLING_skin_thickness, unity_space(UV, skin_thickness_st)).r;
 	skin_depth = clamp(pow(skin_thickness_shape.x != 0.0 ? thickness : 1.0 - thickness, skin_thickness_shape.y) * skin_scatter * 2.0, 0.0, 1.0);

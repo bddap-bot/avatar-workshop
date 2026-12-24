@@ -25,6 +25,10 @@ func check(ok: bool, label: String) -> void:
 		failures += 1
 
 
+## Where not negative, the ambient light the scene is drawn in, past the one `RenderState` was given.
+var engine_ambient := -1.0
+
+
 func f(v: float) -> Dictionary:
 	return {"float": v}
 
@@ -50,6 +54,8 @@ func draw(declared: Dictionary, blended := false, textures: Array = [], mesh: Me
 	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.environment.ambient_light_color = Color(ambient, ambient, ambient).linear_to_srgb()
 	RenderState.set_ambient(env.environment)
+	if engine_ambient >= 0.0:
+		env.environment.ambient_light_color = Color(engine_ambient, engine_ambient, engine_ambient).linear_to_srgb()
 	view.add_child(env)
 	var sun := DirectionalLight3D.new()
 	sun.basis = light

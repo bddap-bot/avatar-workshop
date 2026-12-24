@@ -469,8 +469,10 @@ directional light and the ambient light together, and so does Poiyomi in every l
 colour mode: its own weighs the two by their luminance, Standard leaves the ambient light out, UTS takes the greater and
 OpenLit their sum. Both do so here once the host gives `RenderState.set_ambient`
 the environment, again whenever its ambient light changes, which must be a colour source (one global value, whichever
-viewport draws); Godot's own ambient comes off each directional light's share, so a second directional light reads darker
-by it. Without it, and under Realistic, the ambient light adds past the cap, unshadowed. Each light is clamped on
+viewport draws), or sets `RenderState.AMBIENT_UNIFORM` to the mean of its sky, in linear light, after
+`RenderState.declare_ambient`. They then draw by that light in place of Godot's own ambient, and it comes off each
+directional light's share, so a second directional light reads darker by it. Without it, and under Realistic, Godot's
+ambient light adds past the cap, unshadowed. Each light is clamped on
 its own, so several lights read brighter than either shader draws them. Poiyomi's outline in its
 basic mode is the record's next pass: the surface pushed out along its normals by the line width in centimetres (in the
 mesh's space, or the world's when the record picks world space), scaled by the outline mask's channel and its fixed-size

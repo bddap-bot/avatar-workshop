@@ -422,6 +422,13 @@ func run() -> void:
 	check(close(centre(await draw({"_LightingColorMode": f(3)}, false, [], null, front, [], [], Basis(), 1.0, 0.2)), base), "under its cap")
 	check(close(centre(await draw({"_LightingColorMode": f(2), "_Unlit_Intensity": f(4)}, false, [], null, front, [], [], Basis(), 0.5, 0.2)), base * 0.8), "UTS by its unlit intensity")
 
+	# Godot's sky lights each normal by its own; these shaders take the one ambient light they are given.
+	engine_ambient = 0.05
+	check(close(centre(await draw({}, false, [], null, front, [], [], Basis(), 0.5, 0.2, lil)), base * 0.7), "lilToon takes the ambient light it is given, not the scene's")
+	check(close(centre(await draw({"_LightingColorMode": f(3)}, false, [], null, front, [], [], Basis(), 0.5, 0.2)), base * 0.7), "and so does Poiyomi")
+	check(close(centre(await draw({}, false, [], null, front, [], [], Basis(), 0.5, 0.0, lil)), base * 0.55), "given none, the scene's adds to the light")
+	engine_ambient = -1.0
+
 	var data := PackedByteArray()
 	for level in 5:
 		for i in (16 >> level) * (16 >> level):
