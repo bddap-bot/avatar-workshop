@@ -51,7 +51,7 @@ settle render against the Unity harness's render under the recorded lighting: it
 | corpus 2 | Poiyomi | 34,334 px: 1.02 | 23,990: 0.90; 3,923: 1.11; 3,799: 1.57; 2,292: 0.93 |
 | corpus 3 | Poiyomi, particles | 61,750 px: 8.28 | 25,027: 1.99; 18,814: 15.91 (ground cover: random particle layout, not compared); 4,497: 1.38; 4,261: 0.84; 2,480: 77.95 (ground cover, same); 1,901: 2.80; 1,035: 0.89 |
 | corpus 4 | Poiyomi | 39,433 px: 0.88 | 21,572: 0.78; 10,443: 1.05; 3,382: 0.95; 2,746: 0.78; 1,143: 0.90 |
-| corpus 5 | Poiyomi | 38,545 px: 1.20 | 10,551: 1.03; 9,895: 1.69; 5,230: 0.69; 3,488: 0.19; 2,651: 1.31; 1,134: 0.79 |
+| corpus 5 | Poiyomi | 38,545 px: 1.20 | 10,551: 1.02; 9,895: 1.69; 5,230: 0.69; 3,488: 0.19; 2,651: 1.31; 1,134: 0.79 |
 | corpus 6 | VRChat Mobile Toon Standard | 37,827 px: 0.81 | 13,250: 0.83; 9,752: 0.58; 8,650: 0.93; 1,459: 1.01; 1,206: 0.59 |
 | corpus 7 | lilToon | 52,793 px: 1.09 | 37,371: 1.09; 6,279: 0.36; 4,545: 2.09, hair (below); 1,789: 1.83; 1,656: 1.36; 1,153: 1.01 |
 | corpus 8 | lilToon | 51,847 px: 1.32 | 21,822: 0.46; 8,293: 0.87; 7,620: 4.90 (L −1.79, C +1.71), leg garment, **open**; 6,132: 0.83; 5,402: 0.35; 1,119: 5.23 (L −2.11, C +0.84), one strap, **open**; 1,107: 0.40 |

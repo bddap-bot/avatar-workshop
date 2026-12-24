@@ -39,6 +39,13 @@ func lil_at(declared: Dictionary, textures: Array = [], light := Basis(), energy
 	return centre(await draw(declared, blended, textures, null, light, [], [], turn, energy, 0.0, {"shader": "liltoon"}.merged(extra)))
 
 
+func spares_a_varying(declared: Dictionary, keywords: Array, extra := {}) -> bool:
+	var record := {"shader": "poiyomi", "keywords": keywords, "declared": declared, "blend": {"srcColor": "srcAlpha", "dstColor": "oneMinusSrcAlpha", "srcAlpha": "one", "dstAlpha": "one", "colorOp": "add", "alphaOp": "add"}}.merged(extra, true)
+	var shader := Shader.new()
+	shader.code = Toon.material(record, [], null, 0, false).shader.code + "varying float spare;\n"
+	return not shader.get_shader_uniform_list().is_empty()
+
+
 func run() -> void:
 	RenderState.set_clock(5.0)
 	var base := Color(0.8, 0.4, 0.2).srgb_to_linear()
@@ -421,6 +428,13 @@ func run() -> void:
 		check(close(centre(await draw({"_LightingColorMode": f(mode[0])}, false, [], null, front, [], [], Basis(), 0.5, 0.2)), base * mode[1]), "Poiyomi's light colour by %s" % mode[2])
 	check(close(centre(await draw({"_LightingColorMode": f(3)}, false, [], null, front, [], [], Basis(), 1.0, 0.2)), base), "under its cap")
 	check(close(centre(await draw({"_LightingColorMode": f(2), "_Unlit_Intensity": f(4)}, false, [], null, front, [], [], Basis(), 0.5, 0.2)), base * 0.8), "UTS by its unlit intensity")
+
+	# Every layer at once, on a device that passes one varying fewer than this one's 32.
+	var full := {"_Anisotropy": f(0), "_ClearCoatBRDF": f(1), "_MochieBRDF": f(1), "_EnableRimLighting": f(1), "_RimShadowToggle": f(1), "_EnableRim2Lighting": f(1), "_Rim2ShadowToggle": f(1), "_GlitterEnable": f(1), "_GlitterHideInShadow": f(1), "_EnableEmission": f(1), "_EmissionReplace0": f(1), "_ScrollingEmission": f(1)}
+	var full_on := ["POI_CLEARCOAT", "MOCHIE_PBR", "_EMISSION", "_SUNDISK_SIMPLE"]
+	for mode in [1, 3, 5]:
+		check(spares_a_varying(full.merged({"_LightingMode": f(mode)}), full_on), "Poiyomi's lighting mode %d with every layer leaves a varying spare" % mode)
+	check(spares_a_varying({"_UseShadow": f(1), "_UseMain2ndTex": f(1), "_UseRimShade": f(1), "_UseReflection": f(1), "_UseMatCap": f(1), "_UseMatCap2nd": f(1), "_UseRim": f(1)}, [], lil), "and so does lilToon")
 
 	# Godot's sky lights each normal by its own; these shaders take the one ambient light they are given.
 	engine_ambient = 0.05

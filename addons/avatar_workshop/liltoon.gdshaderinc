@@ -91,10 +91,12 @@ uniform vec4 lil_outline_lit = vec4(10.0, -8.0, 0.0, 0.0);
 uniform float lil_outline_lighting = 1.0;
 uniform bool lil_outline_squared = false;
 #endif
-varying vec3 lil_mesh_normal;
-varying vec3 lil_normal;
-varying float lil_alpha;
-varying float lil_front;
+varying vec4 lil_mesh_normal_alpha;
+varying vec4 lil_normal_front;
+#define lil_mesh_normal lil_mesh_normal_alpha.xyz
+#define lil_alpha lil_mesh_normal_alpha.w
+#define lil_normal lil_normal_front.xyz
+#define lil_front lil_normal_front.w
 #ifdef LIL_LAYER
 varying vec4 lil_layer;
 #endif

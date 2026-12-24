@@ -172,13 +172,10 @@ varying vec3 layer_share;
 varying vec3 layer_over;
 #endif
 #ifdef RIM_SHADOWED
-// What the rims mix over where it is lit, what they emit there, each one's colour under its mask, and each one's bias and
-// how far the surface faces the view.
-varying vec3 layer_under_rims;
-varying vec3 layer_rim_glow;
-varying vec4 layer_rim0;
-varying vec4 layer_rim1;
-varying vec4 layer_rim_reads;
+// Each rim's colour under its mask; what the rims mix over where it is lit and the first one's bias, what they emit there
+// and the second one's.
+varying uvec4 layer_rim_tints;
+varying uvec4 layer_rims;
 #endif
 #endif
 #ifdef SKIN
@@ -374,8 +371,24 @@ uniform float outline_tint_mix = 0.0;
 
 // Too dark to see.
 const float DARKEST = 1e-4;
+// Godot counts whatever `fragment` hands `light` against the varyings a device passes between stages, a float as much as
+// a vec4, and leaves the shader 16 where that is 31: what need not be exact goes as halves, eight to one.
+uvec4 halves(vec4 a, vec4 b) {
+	return uvec4(packHalf2x16(a.xy), packHalf2x16(a.zw), packHalf2x16(b.xy), packHalf2x16(b.zw));
+}
+
+vec4 first_four(uvec4 packed) {
+	return vec4(unpackHalf2x16(packed.x), unpackHalf2x16(packed.y));
+}
+
+vec4 last_four(uvec4 packed) {
+	return vec4(unpackHalf2x16(packed.z), unpackHalf2x16(packed.w));
+}
+
+#ifdef SHADOW
 varying vec3 shade;
 varying vec3 shade2;
+#endif
 #if defined(LILTOON) || defined(LIGHT_MASKED)
 // The share of the lit colour the square-root blend keeps.
 #define BLEND_FIT
@@ -393,18 +406,15 @@ varying vec3 term_albedo;
 #define LIT_ALBEDO ALBEDO
 #endif
 #ifdef CLEARCOAT
-// The coat's mask, specular mask, BRDF roughness and how far the surface faces the view.
-varying vec4 coat;
-varying vec3 coat_reflection;
+// The coat's mask, specular mask, BRDF roughness and how far the surface faces the view, then its reflection.
+varying uvec4 coat_halves;
 #endif
 #if defined(SURFACE) || defined(LIGHT_MASKED)
 varying vec3 mapped_normal;
 #endif
 #ifdef SURFACE
-// Its reflectance at normal incidence and BRDF roughness.
-varying vec4 surface_f0;
-// Its highlight's colour and its second one's roughness.
-varying vec4 surface_shine;
+// Its reflectance at normal incidence and BRDF roughness, then its highlight's colour and its second one's roughness.
+varying uvec4 surface_halves;
 varying vec3 surface_reflection;
 #endif
 
@@ -955,12 +965,12 @@ void rim(int i, vec4 tex, vec2 reads, float light_map, float lambert, inout vec3
 }
 #define RIM_READS(I, TEX, MASK, FACING) vec4 tint = TEX; vec4 mask = MASK; tint.a *= channel(mask, rim_mask_channel[I], rim_mask_invert[I]); vec2 reads = vec2(mask.a, FACING)
 #if defined(RIM_SHADOWED)
-#define RIM(I, TEX, MASK, FACING, KEPT, KEPT_READS) { RIM_READS(I, TEX, MASK, FACING); rim(I, tint, reads, 1.0, 1.0, base.rgb, EMISSION); KEPT = tint; KEPT_READS = reads; }
-#define LIT_RIM(I, KEPT, KEPT_READS) { vec4 tint = KEPT; vec2 reads = KEPT_READS; rim(I, tint, reads, light_map, lambert, layered, glow); }
+#define RIM(I, TEX, MASK, FACING) { RIM_READS(I, TEX, MASK, FACING); rim(I, tint, reads, 1.0, 1.0, base.rgb, EMISSION); rim_tints[I] = tint; rim_biases[I] = reads.x; }
+#define LIT_RIM(I, TINT, BIAS) { vec4 tint = TINT; vec2 reads = vec2(BIAS, abs(dot(VIEW, mix(NORMAL, mapped_normal, rim_normal[I])))); rim(I, tint, reads, light_map, lambert, layered, glow); }
 #elif defined(LIGHT_MASKED)
-#define RIM(I, TEX, MASK, FACING, KEPT, KEPT_READS) { RIM_READS(I, TEX, MASK, FACING); rim(I, tint, reads, 1.0, 1.0, base.rgb, EMISSION); rim(I, tint, reads, 0.0, 0.0, dark, dark_glow); }
+#define RIM(I, TEX, MASK, FACING) { RIM_READS(I, TEX, MASK, FACING); rim(I, tint, reads, 1.0, 1.0, base.rgb, EMISSION); rim(I, tint, reads, 0.0, 0.0, dark, dark_glow); }
 #else
-#define RIM(I, TEX, MASK, FACING, KEPT, KEPT_READS) { RIM_READS(I, TEX, MASK, FACING); rim(I, tint, reads, 1.0, 1.0, base.rgb, EMISSION); }
+#define RIM(I, TEX, MASK, FACING) { RIM_READS(I, TEX, MASK, FACING); rim(I, tint, reads, 1.0, 1.0, base.rgb, EMISSION); }
 #endif
 #endif
 
@@ -1199,19 +1209,24 @@ void fragment() {
 #endif
 #ifdef RIM_SHADOWED
 	layer_dark = dark;
-	layer_under_rims = base.rgb;
 	layer_glow = dark_glow - EMISSION;
-	layer_rim_glow = EMISSION;
+	vec3 under_rims = base.rgb;
+	vec3 rim_glow = EMISSION;
+	vec4 rim_tints[2] = {vec4(0.0), vec4(0.0)};
+	vec2 rim_biases = vec2(0.0);
 #endif
 #ifdef RIM0
-	RIM(0, aw_sample(rim0_texture, SAMPLING_rim0_texture, unity_space(UV, rim_texture_st[0])), aw_sample(rim0_mask, SAMPLING_rim0_mask, unity_space(UV, rim_mask_st[0])), abs(dot(VIEW, mix(NORMAL, mapped, rim_normal[0]))), layer_rim0, layer_rim_reads.xy)
+	RIM(0, aw_sample(rim0_texture, SAMPLING_rim0_texture, unity_space(UV, rim_texture_st[0])), aw_sample(rim0_mask, SAMPLING_rim0_mask, unity_space(UV, rim_mask_st[0])), abs(dot(VIEW, mix(NORMAL, mapped, rim_normal[0]))))
 #endif
 #ifdef RIM1
-	RIM(1, aw_sample(rim1_texture, SAMPLING_rim1_texture, unity_space(UV, rim_texture_st[1])), aw_sample(rim1_mask, SAMPLING_rim1_mask, unity_space(UV, rim_mask_st[1])), abs(dot(VIEW, mix(NORMAL, mapped, rim_normal[1]))), layer_rim1, layer_rim_reads.zw)
+	RIM(1, aw_sample(rim1_texture, SAMPLING_rim1_texture, unity_space(UV, rim_texture_st[1])), aw_sample(rim1_mask, SAMPLING_rim1_mask, unity_space(UV, rim_mask_st[1])), abs(dot(VIEW, mix(NORMAL, mapped, rim_normal[1]))))
 #endif
 #ifdef LIGHT_MASKED
 #ifdef RIM_SHADOWED
-	layer_rim_glow = EMISSION - layer_rim_glow;
+	layer_rim_tints = halves(rim_tints[0], rim_tints[1]);
+	layer_rims = halves(vec4(under_rims, rim_biases.x), vec4(EMISSION - rim_glow, rim_biases.y));
+	// The glow as `light` takes it off again, so none is left in shadow.
+	EMISSION = rim_glow + last_four(layer_rims).rgb;
 #else
 	layer_dark = dark;
 	layer_glow = dark_glow - EMISSION;
@@ -1324,6 +1339,8 @@ void fragment() {
 #endif
 #endif
 #ifdef SURFACE
+	vec4 surface_f0;
+	vec4 surface_shine;
 	{
 		vec4 maps = aw_sample(surface_maps, SAMPLING_surface_maps, unity_space(UV, surface_maps_st));
 		vec4 strength = surface_strengths;
@@ -1376,8 +1393,8 @@ void fragment() {
 	vec3 environment = textureLod(clearcoat_fallback, vec3(-mirrored.x, mirrored.yz), rough * 6.0).rgb;
 	float f90 = CLEARCOAT_F0 + mix(CLEARCOAT_F0, 1.0, clearcoat_fresnel) * clearcoat_fresnel;
 	float grazing = pow(1.0 - facing, 5.0);
-	coat_reflection = environment * mix(CLEARCOAT_F0, f90, grazing) / (brdf * brdf + 1.0) * clearcoat_reflection_tint * strength.z * occlusion;
-	coat = vec4(strength.x, strength.w * occlusion, brdf, facing);
+	vec3 coat_reflection = environment * mix(CLEARCOAT_F0, f90, grazing) / (brdf * brdf + 1.0) * clearcoat_reflection_tint * strength.z * occlusion;
+	coat_halves = halves(vec4(strength.x, strength.w * occlusion, brdf, facing), vec4(coat_reflection, 0.0));
 	EMISSION += clamp(coat_reflection * coat_visibility(brdf, vec3(1.0), facing) * strength.x, 0.0, 1.0) * (1.0 - clearcoat_lit_fallback);
 #endif
 #ifdef RAMP
@@ -1429,8 +1446,10 @@ void fragment() {
 #endif
 #endif
 	EMISSION *= fit.rgb;
+#ifdef SHADOW
 	shade *= fit.rgb;
 	shade2 *= fit.rgb;
+#endif
 #ifdef BLEND_FIT
 	blend_fit = fit.rgb;
 #endif
@@ -1444,6 +1463,9 @@ void fragment() {
 #elif defined(CUTOUT)
 	ALPHA = base.a;
 	ALPHA_SCISSOR_THRESHOLD = alpha_cutoff;
+#endif
+#ifdef SURFACE
+	surface_halves = halves(surface_f0, surface_shine);
 #endif
 #ifdef TERM
 	// 1: the lit colour over the base colour, ambient light included; 2: the base colour; 3: the toon band, half
@@ -1576,6 +1598,8 @@ void light() {
 #endif
 #ifdef CLEARCOAT
 	{
+		vec4 coat = first_four(coat_halves);
+		vec3 coat_reflection = last_four(coat_halves).rgb;
 		vec3 half_way = normalize(LIGHT + VIEW);
 		float ndl = dot(NORMAL, LIGHT);
 		float ndh = max(0.00001, dot(NORMAL, half_way));
@@ -1595,6 +1619,8 @@ void light() {
 #endif
 #ifdef SURFACE
 	{
+		vec4 surface_f0 = first_four(surface_halves);
+		vec4 surface_shine = last_four(surface_halves);
 		vec3 half_way = normalize(LIGHT + VIEW);
 		vec3 surface_normal = mix(NORMAL, mapped_normal, surface_normal_share);
 		float ndl = dot(surface_normal, LIGHT);
@@ -1697,14 +1723,16 @@ void light() {
 	if (LIGHT_IS_DIRECTIONAL) {
 		vec3 glow = layer_glow * (1.0 - light_map);
 #ifdef RIM_SHADOWED
-		vec3 layered = mix(layer_dark, layer_under_rims, light_map);
-		glow -= layer_rim_glow;
+		vec4 under_rims = first_four(layer_rims);
+		vec4 rim_glow = last_four(layer_rims);
+		vec3 layered = mix(layer_dark, under_rims.rgb, light_map);
+		glow -= rim_glow.rgb;
 		float lambert = 0.5 * dot(mapped_normal, LIGHT) + 0.5;
 #ifdef RIM0
-		LIT_RIM(0, layer_rim0, layer_rim_reads.xy)
+		LIT_RIM(0, first_four(layer_rim_tints), under_rims.a)
 #endif
 #ifdef RIM1
-		LIT_RIM(1, layer_rim1, layer_rim_reads.zw)
+		LIT_RIM(1, last_four(layer_rim_tints), rim_glow.a)
 #endif
 #else
 		vec3 layered = layer_dark;
