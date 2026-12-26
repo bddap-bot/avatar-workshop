@@ -8,7 +8,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use avatar_core::audio_link::{self, AudioLink};
 use avatar_core::contacts::Sender;
 use avatar_core::evaluate::{Evaluator, Input};
-use avatar_core::model::material_channel;
+use avatar_core::model::{material_channel, AwAvatar};
 use avatar_core::particles::{Alignment, Look, RenderMode};
 use glam::{Quat, Vec3};
 use avatar_core::physbones::{HandCollider, Toucher, Transform};
@@ -95,10 +95,19 @@ impl AvatarModel {
         self.file.0.clone()
     }
 
-    /// The `AW_avatar` extension as JSON.
+    /// Lets go of the bytes the model was read from, which `file`, `cubemap` and `AvatarScene.pack` read, but for the
+    /// few an evaluator does.
+    #[func]
+    fn release_file(&mut self) {
+        self.file = Arc::new(FileBytes(PackedByteArray::new()));
+        self.avatar.release_file();
+    }
+
+    /// The `AW_avatar` extension as JSON, without the clips and layers the evaluator plays: parsed, they run to 160 MB.
     #[func]
     fn model(&self) -> GString {
-        GString::from(serde_json::to_string(&self.avatar.model).expect("a model serializes").as_str())
+        let model = AwAvatar { clips: vec![], layers: Default::default(), ..self.avatar.model.clone() };
+        GString::from(serde_json::to_string(&model).expect("a model serializes").as_str())
     }
 
     /// How glTF texture `texture` samples (`Avatar::texture_sampling`): `Vector3i(nearest, one_level, anisotropy)`, 1

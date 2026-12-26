@@ -3,10 +3,12 @@
 //! its rest pose, the bake. Each frame a plug picks a chain of sockets near it, its own avatar's and others', and walks
 //! a curve through them; the curve sampled along the plug's length is the table a vertex shader bends each vertex by.
 
+use std::collections::BTreeSet;
+
 use glam::Vec3;
 
 use crate::animator::material_default;
-use crate::model::MaterialProperty;
+use crate::model::{Material, MaterialProperty};
 use crate::physbones::Transform;
 use crate::Avatar;
 
@@ -279,8 +281,7 @@ impl Sps {
             let mut groups: Vec<(u32, u32, Vec<u32>)> = vec![];
             for slot in &renderer.materials {
                 let Some(material) = m.materials.get(slot.0 as usize) else { continue };
-                let Some(MaterialProperty::Texture(t)) = material.declared.get("_SPS_Bake") else { continue };
-                let Some(texture) = t.texture else { continue };
+                let Some(texture) = bake(material) else { continue };
                 let float = |name: &str| match material.declared.get(name) {
                     Some(MaterialProperty::Float(v)) => *v,
                     Some(MaterialProperty::Int(v)) => *v as f32,
@@ -290,7 +291,7 @@ impl Sps {
                 match groups.iter_mut().find(|g| g.0 == id) {
                     Some(g) if !g.2.contains(&slot.0) => g.2.push(slot.0),
                     Some(_) => {}
-                    None => groups.push((id, texture.0, vec![slot.0])),
+                    None => groups.push((id, texture, vec![slot.0])),
                 }
             }
             for (id, texture, materials) in groups {
@@ -419,9 +420,25 @@ fn vertex_count(avatar: &Avatar, node: usize) -> Option<usize> {
     Some(g.get("accessors")?.get(accessor)?.get("count")?.as_u64()? as usize)
 }
 
+fn bake(material: &Material) -> Option<u32> {
+    match material.declared.get("_SPS_Bake") {
+        Some(MaterialProperty::Texture(t)) => t.texture.map(|t| t.0),
+        _ => None,
+    }
+}
+
+/// The glTF images [`Sps::new`] reads.
+pub(crate) fn bake_images(avatar: &Avatar) -> BTreeSet<usize> {
+    avatar.model.materials.iter().filter_map(bake).filter_map(|t| source(avatar, t as usize)).collect()
+}
+
+fn source(avatar: &Avatar, texture: usize) -> Option<usize> {
+    Some(avatar.gltf.get("textures")?.get(texture)?.get("source")?.as_u64()? as usize)
+}
+
 /// A glTF texture's texels as 8-bit RGBA, rows bottom first as Unity numbers them.
 fn texture_bytes(avatar: &Avatar, texture: usize) -> Option<Vec<[u8; 4]>> {
-    let image = avatar.gltf.get("textures")?.get(texture)?.get("source")?.as_u64()? as usize;
+    let image = source(avatar, texture)?;
     let (width, height, buf) = avatar.png_rgba(image, png::BitDepth::Eight)?;
     let (width, height) = (width as usize, height as usize);
     let row = |y: usize| buf[(height - 1 - y) * width * 4..(height - y) * width * 4].chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]);

@@ -443,3 +443,14 @@ fn a_tip_runs_a_tenth_of_its_length_past_a_hole_only_with_overrun() {
         assert!(tip.distance(Vec3::new(0.0, 0.0, 0.1 + past)) < 1e-4, "overrun {overrun}: tip {tip}");
     }
 }
+
+#[test]
+fn an_avatar_that_let_go_of_its_file_bends_alike() {
+    let whole = avatar(&[ahead()]);
+    let mut avatar = whole.clone();
+    avatar.release_file();
+    assert!(!avatar.bin.is_empty() && avatar.bin.len() < whole.bin.len());
+    let texels = |a: &Avatar| Evaluator::new(a).unwrap().plugs().iter().map(|p| p.texels.clone()).collect::<Vec<_>>();
+    assert_eq!(texels(&avatar).len(), 1);
+    assert_eq!(texels(&avatar), texels(&whole));
+}

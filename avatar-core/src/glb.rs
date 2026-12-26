@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::{Deref, Range};
 use std::sync::Arc;
@@ -123,6 +124,20 @@ impl Avatar {
         let view = self.gltf.get("bufferViews")?.get(view.as_u64()? as usize)?;
         let start = view.get("byteOffset").and_then(|o| o.as_u64()).unwrap_or(0) as usize;
         self.bin.get(start..start.checked_add(view.get("byteLength")?.as_u64()? as usize)?)
+    }
+
+    /// Lets go of the file, keeping of its binary chunk the images an evaluator reads, the plugs' bakes.
+    pub fn release_file(&mut self) {
+        let views: BTreeMap<usize, Vec<u8>> = crate::sps::bake_images(self)
+            .into_iter()
+            .filter_map(|image| Some((self.gltf["images"][image].get("bufferView")?.as_u64()? as usize, self.image(image)?.to_vec())))
+            .collect();
+        let mut kept = vec![];
+        for (view, bytes) in views {
+            self.gltf["bufferViews"][view]["byteOffset"] = Value::from(kept.len());
+            kept.extend(bytes);
+        }
+        self.bin = kept.into();
     }
 
     /// A glTF image's PNG samples as stored, its first row first, with its width and height; None unless it is an

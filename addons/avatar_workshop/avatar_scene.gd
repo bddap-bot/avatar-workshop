@@ -37,8 +37,12 @@ static func pack(model: AvatarModel, state := GLTFState.new(), decode := decoded
 	if root == null:
 		return {"error": "glTF: no scene"}
 	var records: Array = json.get("materials", [])
+	var held := {}
 	for i in records.size():
 		if records[i] is Dictionary:
+			for table: String in ["declared", "properties"]:
+				if records[i].get(table) is Dictionary:
+					records[i][table] = _held_once(records[i][table], held)
 			records[i][RenderState.RENAMED] = model.renamed_properties(i)
 			var terms: Variant = model.audio_link(i)
 			if terms is Dictionary:
@@ -114,6 +118,15 @@ static func pack(model: AvatarModel, state := GLTFState.new(), decode := decoded
 	if err != OK:
 		return {"error": "pack: %s" % error_string(err)}
 	return {"scene": scene, "model": model, "json": json, "skeletons": skeletons, "bones": bones, "nodes": nodes, "renderers": renderers, "spaces": spaces, "materials": state.get_materials(), "textures": textures, "cubemaps": cubemaps, "particle_meshes": particle_meshes, "unported": unported}
+
+
+## `table` with each name and value it shares with those before it the one `held` keeps: every material saves the
+## thousands of properties its shader has, 400 000 of them in one avatar with 478 values between them.
+static func _held_once(table: Dictionary, held: Dictionary) -> Dictionary:
+	var out := {}
+	for name: String in table:
+		out[held.get_or_add(name, name)] = held.get_or_add(table[name], table[name])
+	return out
 
 
 ## Thry's editor label alone is no sign of Poiyomi: other shaders draw their inspectors with it too.

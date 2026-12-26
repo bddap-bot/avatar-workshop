@@ -48,6 +48,8 @@ func run() -> void:
 			continue
 		var gltf: Dictionary = JSON.parse_string(model.document().get_string_from_utf8())
 		check((packed.textures as Array).size() == (gltf.get("textures", []) as Array).size() and (packed.textures as Array).all(func(t: Variant) -> bool: return t is Texture2D), "%s: each glTF texture by its index" % file)
+		model.release_file()
+		check(model.file().is_empty(), "%s: a packed model instances without its file" % file)
 		var opened := AvatarScene.instance(packed)
 		var twin := AvatarScene.instance(packed)
 		if opened.has("error") or twin.has("error"):
@@ -86,6 +88,7 @@ func run() -> void:
 		check(shared == 0, "%s: each instance draws with its own materials (%d shared)" % [file, shared])
 		twin_root.free()
 		var json: Dictionary = JSON.parse_string(model.model())
+		check(json.get("clips", []).is_empty() and json.get("layers", {}).is_empty() and range((json.get("materials", []) as Array).size()).all(func(i: int) -> bool: return json.materials[i] == null or ["declared", "properties"].all(func(at: String) -> bool: return json.materials[i].get(at) == packed.json.materials[i].get(at))), "%s: its records hold the properties the file saved" % file)
 		var shown := 0
 		for r in json.get("renderers", []).size():
 			shown += 1 if ev.shown(r) else 0
@@ -456,6 +459,7 @@ func authored_weights() -> void:
 func plugs() -> void:
 	var model: Variant = read("sps.glb")
 	var packed := AvatarScene.pack(model)
+	(model as AvatarModel).release_file()
 	var opened := AvatarScene.instance(packed)
 	var ev: AvatarEvaluator = opened.evaluator
 	var bending: PackedInt32Array = ev.sps_materials()
@@ -466,7 +470,7 @@ func plugs() -> void:
 	var material := mesh.get_surface_override_material(0) as ShaderMaterial
 	check(material != null and material.shader.code.contains("#define SPS\n"), "the plug draws with a bending shader")
 	check(material.get_shader_parameter("sps_bake") is Texture2D and material.get_shader_parameter("sps_vertices") == 72, "its bake and vertex count are bound")
-	check(ordered(mesh, model, int(renderers[r].node)), "the imported plug keeps the glTF's vertices in order, the bake's ids")
+	check(ordered(mesh, read("sps.glb"), int(renderers[r].node)), "the imported plug keeps the glTF's vertices in order, the bake's ids")
 	var untangented: Variant = synthetic_with("\"NORMAL\":45,\"TANGENT\":46,", "\"NORMAL\":45,", "sps.glb")
 	var bare := AvatarScene.instance(AvatarScene.pack(untangented))
 	check(ordered((bare.root as Node).get_node(packed.renderers[r]), untangented, int(renderers[r].node)), "and keeps them while Godot generates its tangents")
