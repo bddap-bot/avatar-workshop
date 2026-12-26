@@ -40,8 +40,9 @@ def canonical(path):
     return re.sub(r"\[VF\d+\]", "[VF]", path)
 
 
-def plain(name):
-    return " ".join(name.split())
+def plain(path):
+    """A menu path with whitespace trimmed and collapsed in each part; both sides pass through it, since a name may hold a `/`."""
+    return "/".join(" ".join(name.split()) for name in path.split("/"))
 
 
 def tips(path, window):

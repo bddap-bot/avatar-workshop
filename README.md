@@ -1113,8 +1113,8 @@ VRCFury's per-build object numbers dropped, as the export and the recording may 
 fraction of menu controls that match, mean image error, and rest overlap: the intersection over union of covered pixels
 in the two rest renders, a pixel covered when it differs from `camera.json`'s background by more than 24/255 or lies in a
 hole its render's silhouette encloses. A control matches when the runtime's
-`menu.tsv` lists its name path in the first column, before a tab (names compare with runs of whitespace
-collapsed, so a name may span lines), and each of its swept renders changes the same region from the
+`menu.tsv` lists its name path in the first column, before a tab (names compare with whitespace
+trimmed and collapsed in each control's name, so a name may be blank or span lines), and each of its swept renders changes the same region from the
 control's base render as the reference's (intersection over union of changed pixels at least 0.5, or both unchanged); a control
 the runtime does not offer fails. It writes every source control's result to `compare-controls.tsv` and each
 swept step's to `compare-steps.tsv` in `RUNTIME`. Where `RUNTIME/id` holds the runtime's material id renders and
