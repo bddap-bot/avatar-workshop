@@ -36,18 +36,6 @@ def missing(why):
     sys.exit(2)
 
 
-def erode(mask):
-    p = np.pad(mask, 1, constant_values=False)
-    h, w = mask.shape
-    return np.logical_and.reduce([p[y:y + h, x:x + w] for y in range(3) for x in range(3)])
-
-
-def dilate(mask):
-    p = np.pad(mask, 1, constant_values=False)
-    h, w = mask.shape
-    return np.logical_or.reduce([p[y:y + h, x:x + w] for y in range(3) for x in range(3)])
-
-
 def components(mask):
     """Each 8-connected component of `mask` as an array of (row, column) pairs."""
     seen = np.zeros_like(mask)
@@ -96,7 +84,7 @@ def regions(ref, run, sky, material, pixels):
     ref_cover, run_cover = compare.silhouette(ref, sky), compare.silhouette(run, sky)
     out = []
     for side, mask in (("reference", ref_cover & ~run_cover), ("runtime", run_cover & ~ref_cover)):
-        for part in components(dilate(erode(mask))):
+        for part in components(compare.dilate(compare.erode(mask))):
             if len(part) < pixels:
                 continue
             ys, xs = part[:, 0], part[:, 1]

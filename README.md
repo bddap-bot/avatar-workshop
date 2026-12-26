@@ -1119,9 +1119,14 @@ in the two rest renders, a pixel covered when it differs from `camera.json`'s ba
 hole its render's silhouette encloses. A control matches when the runtime's
 `menu.tsv` lists its name path in the first column, before a tab (names compare with whitespace
 trimmed and collapsed in each control's name, so a name may be blank or span lines), and each of its swept renders changes the same region from the
-control's base render as the reference's (intersection over union of changed pixels at least 0.5, or both unchanged); a control
-the runtime does not offer fails. It writes every source control's result to `compare-controls.tsv` and each
-swept step's to `compare-steps.tsv` in `RUNTIME`. Where `RUNTIME/id` holds the runtime's material id renders and
+control's base render as the reference's (intersection over union of changed pixels at least 0.5), or neither side's control
+changes anything. What a control changes is told from the figure's idle sway: a side's swept render counts only where a
+pixel leaves the range of colours it holds across that side's nearby base renders of the same parameters and pose, less thin
+slivers beside a place that sways. Where only one side's control visibly changes something the step fails whatever the overlap.
+A colour widens the range only where a base render further out is back at the control's own, so a change left on for good
+after its control's reset is no sway; one a later control clears reads as sway. With too few base renders of the same
+parameters and pose near it there is no range, and a control is scored on all it changes. A control the runtime does not offer fails. It writes every source control's result to `compare-controls.tsv` and each
+swept step's to `compare-steps.tsv` in `RUNTIME`, with the pixels changed and the control's part of them as fractions of the image; `tests/compare.sh` checks the score on a figure whose hair sways. Where `RUNTIME/id` holds the runtime's material id renders and
 `materials.json` (below), `image_error_by_family` is the mean image error over the pixels each material record's
 `shader` family covers in the id renders, with their count, over every render.
 

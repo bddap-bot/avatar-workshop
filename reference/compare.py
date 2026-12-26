@@ -9,6 +9,7 @@ reference over its id pixels and how many of them lie over the reference's backg
 RUNTIME_DIR/compare-records.tsv."""
 import collections
 import csv
+import functools
 import json
 import math
 import re
@@ -27,6 +28,9 @@ from ids import ids
 CHANGED = 24 / 255
 VISIBLE = 0.002
 MATCH_IOU = 0.5
+SAME_POSE = 0.02
+NEARBY = 12
+EFFECT = 0.0001
 
 
 def rows(path):
@@ -80,7 +84,66 @@ def colour_difference(ref, run, mask):
 
 
 def changed(a, b):
-    return np.abs(a - b).max(axis=2) > CHANGED
+    return beyond(a, b, b)
+
+
+def beyond(render, low, high):
+    return np.maximum(low - render, render - high).max(axis=2) > CHANGED
+
+
+def off_rest(steps):
+    """Each step's parameters that are off their rest value: the one a reset step sets, or else the first one set."""
+    ordered = sorted(steps.items())
+    rest, now, out = {}, {}, {}
+    for _, step in [s for s in ordered if s[1]["label"] == "reset"] + ordered:
+        for name, value in step["set"]:
+            rest.setdefault(name, value)
+    for index, step in ordered:
+        now.update(step["set"])
+        out[index] = {n: v for n, v in now.items() if v != rest[n]}
+    return out
+
+
+def sway(base, earlier, later):
+    """The lowest and highest colour each pixel holds as the figure sways, from `base` and the renders of its settings
+    before and after it, each list the furthest from it first. A colour counts where a render further out is back at the
+    base's: one that never comes back is a change some control left behind. A render that differs from `base` on more
+    than SAME_POSE of the image shows another pose and is left out."""
+    low, high = base, base
+    for others in earlier, later:
+        back = np.zeros(base.shape[:2], bool)
+        for other in others:
+            if other is None or other.shape != base.shape:
+                continue
+            away = changed(other, base)
+            if away.mean() > SAME_POSE:
+                continue
+            low = np.where(back[..., None], np.minimum(low, other), low)
+            high = np.where(back[..., None], np.maximum(high, other), high)
+            back |= ~away
+    return low, high
+
+
+def neighbours(mask):
+    """`mask` moved to each of the nine places a 3x3 square around a pixel holds."""
+    p = np.pad(mask, 1, constant_values=False)
+    h, w = mask.shape
+    return [p[y:y + h, x:x + w] for y in range(3) for x in range(3)]
+
+
+def erode(mask):
+    return np.logical_and.reduce(neighbours(mask))
+
+
+def dilate(mask):
+    return np.logical_or.reduce(neighbours(mask))
+
+
+def effect(render, low, high):
+    """The fraction of `render` a control changed: what lies outside the range `sway` gives, less what is thinner than
+    three pixels beside a place that sways, which is a swaying edge caught between the positions the range holds."""
+    past = beyond(render, low, high)
+    return float((past & (dilate(erode(past)) | ~dilate(changed(high, low)))).mean())
 
 
 def silhouette(image, background):
@@ -157,7 +220,8 @@ def main(reference, runtime, split=None):
     reference, runtime = Path(reference), Path(runtime)
     if not (reference / "menu.tsv").exists():
         sys.exit("the reference has no menu.tsv: record it with the current harness")
-    steps = {int(r[0]): {"start": int(r[1]), "frames": int(r[2]), "control": r[3], "label": r[4]} for r in rows(reference / "steps.tsv")}
+    steps = {int(r[0]): {"start": int(r[1]), "frames": int(r[2]), "control": r[3], "label": r[4],
+                         "set": [s.rpartition("=")[::2] for s in ",".join(r[5:]).split(",") if s]} for r in rows(reference / "steps.tsv")}
     by_label = {s["label"]: s for s in steps.values()}
     window = range(by_label["motion"]["start"], by_label["settle"]["start"] + by_label["settle"]["frames"])
 
@@ -180,7 +244,25 @@ def main(reference, runtime, split=None):
     rest_name = settle_render(reference, steps)
     ref_rest, run_rest = image(reference / rest_name), image(runtime / rest_name)
     rest_comparable = ref_rest is not None and run_rest is not None and ref_rest.shape == run_rest.shape
-    bases = {steps[i]["control"]: name for i, name in renders.items() if steps[i]["label"] == "base"}
+    settings = off_rest(steps)
+    bases = {steps[i]["control"]: i for i in sorted(renders) if steps[i]["label"] == "base"}
+
+    @functools.lru_cache(2 * (2 * NEARBY + 1))
+    def base_image(side, step):
+        return image(side / renders[step])
+
+    @functools.lru_cache(2)
+    def swaying(side, base):
+        same = [i for i in bases.values() if settings[i] == settings[base]]
+        earlier, later = [i for i in same if i < base][-NEARBY:], [i for i in same if i > base][:NEARBY]
+        return sway(base_image(side, base), [base_image(side, i) for i in earlier], [base_image(side, i) for i in reversed(later)])
+
+    def change(side, render, base):
+        """The pixels `render` changes from its control's base render, their fraction, and the control's part of it."""
+        mask = changed(render, base_image(side, base))
+        area = float(mask.mean())
+        return mask, area, effect(render, *swaying(side, base)) if area >= VISIBLE else 0.0
+
     table, controls, errors = [], {}, []
     for index, name in sorted(renders.items()):
         step = steps[index]
@@ -192,26 +274,23 @@ def main(reference, runtime, split=None):
             continue
         if step["control"] not in bases:
             sys.exit(f"the reference renders no base for {step['control']}: record it with the current harness")
-        ref_base, run_base = image(reference / bases[step["control"]]), image(runtime / bases[step["control"]])
-        ref_mask = changed(ref, ref_base)
-        ref_area = float(ref_mask.mean())
-        if run is None or run_base is None or run.shape != ref.shape:
-            run_area, iou, ok = None, None, False
+        base = bases[step["control"]]
+        ref_mask, ref_area, ref_effect = change(reference, ref, base)
+        if run is None or base_image(runtime, base) is None or run.shape != ref.shape:
+            run_area, run_effect, iou, ok = None, None, None, False
         else:
-            run_mask = changed(run, run_base)
-            run_area = float(run_mask.mean())
-            if ref_area < VISIBLE and run_area < VISIBLE:
-                iou, ok = None, True
-            else:
-                iou = overlap(ref_mask, run_mask)
-                ok = ref_area >= VISIBLE and run_area >= VISIBLE and iou >= MATCH_IOU
+            run_mask, run_area, run_effect = change(runtime, run, base)
+            iou = overlap(ref_mask, run_mask)
+            least, most = sorted((ref_effect, run_effect))
+            one_sided = least < EFFECT and most >= VISIBLE
+            ok = most < EFFECT or not one_sided and min(ref_area, run_area) >= VISIBLE and iou >= MATCH_IOU
         controls.setdefault(step["control"], []).append(ok)
-        table.append([step["control"], step["label"], name, f"{ref_area:.4f}", "-" if run_area is None else f"{run_area:.4f}",
+        table.append([step["control"], step["label"], name, *("-" if a is None else f"{a:.4f}" for a in (ref_area, run_area, ref_effect, run_effect)),
                       "-" if iou is None else f"{iou:.3f}", "pass" if ok else "fail", "-" if error is None else f"{error:.4f}"])
 
     with open(runtime / "compare-steps.tsv", "w", newline="") as f:
         w = csv.writer(f, delimiter="\t", lineterminator="\n")
-        w.writerow(["control", "step", "render", "reference changed", "runtime changed", "iou", "result", "image error"])
+        w.writerow(["control", "step", "render", "reference changed", "runtime changed", "reference effect", "runtime effect", "iou", "result", "image error"])
         w.writerows(table)
 
     offered = collections.Counter()
