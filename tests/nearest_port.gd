@@ -75,9 +75,9 @@ func _init() -> void:
 	check(by[13].undrawn.is_empty(), "a held property whose renamed copy is live is drawn from that copy, and neither is left undrawn")
 	check(by[8].undrawn.is_empty() and not records[0].has(RenderState.READ), "a record with nothing saved leaves nothing undrawn, and no record keeps the reads")
 
-	var drawn_toon: Variant = AvatarScene._drawn(packed, 0, toon, RenderState.priorities(records), PackedInt32Array())
-	var drawn_emitter: Variant = AvatarScene._drawn(packed, 4, emitter, RenderState.priorities(records), PackedInt32Array())
-	var drawn_plain: Variant = AvatarScene._drawn(packed, 6, plain, RenderState.priorities(records), PackedInt32Array())
+	var drawn_toon: Variant = AvatarScene.Restyler.drawn(packed, 0, toon, RenderState.priorities(records), PackedInt32Array())
+	var drawn_emitter: Variant = AvatarScene.Restyler.drawn(packed, 4, emitter, RenderState.priorities(records), PackedInt32Array())
+	var drawn_plain: Variant = AvatarScene.Restyler.drawn(packed, 6, plain, RenderState.priorities(records), PackedInt32Array())
 	check(drawn_toon is ShaderMaterial and (drawn_toon as ShaderMaterial).shader.code.contains("toon.gdshaderinc"), "a record given Poiyomi's port draws by it")
 	check(drawn_emitter is ShaderMaterial and (drawn_emitter as ShaderMaterial).shader.code.contains("particles.gdshaderinc"), "a record given the particle port draws by it")
 	check(drawn_plain is StandardMaterial3D, "a record left to the fallback draws by it")

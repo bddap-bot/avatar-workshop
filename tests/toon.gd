@@ -201,8 +201,9 @@ func _init() -> void:
 	var worn := {"shader": "poiyomi", "shaderName": "Test/Toon", "declared": {"_Color": c(1, 1, 1), "_LightingCap": f(0.75), "_TestUndrawn": f(1), "_AlphaMod_Locked": f(0)}, RenderState.RENAMED: {"_AlphaMod": "_AlphaMod_Locked"}}
 	var packed := {"json": {"materials": [worn]}, "materials": [StandardMaterial3D.new()], "textures": textures, "cubemaps": []}
 	var redrawn := Toon.material(worn, textures, null, 0, false)
+	var restyler := AvatarScene.Restyler.new(packed, [0] as Array[int], PackedInt32Array())
 	var bind := func(red: float, undrawn: float, alpha: float) -> void:
-		AvatarScene._restyle(packed, 0, {"_Color": {0: red}, "_TestUndrawn": {-1: undrawn}, "_AlphaMod_Locked": {-1: alpha}}, [0], PackedInt32Array(), redrawn)
+		restyler.restyle(redrawn, 0, {"_Color": {0: red}, "_TestUndrawn": {-1: undrawn}, "_AlphaMod_Locked": {-1: alpha}}, false)
 	bind.call(0.0, 1.0, 0.0)
 	check(redrawn.get_shader_parameter("base_color").x == 0.0, "a clip's colour is drawn")
 	redrawn.set_shader_parameter("base_color", Vector4.ONE)
@@ -214,10 +215,44 @@ func _init() -> void:
 	check(redrawn.get_shader_parameter("base_color").x == 1.0 and redrawn.get_shader_parameter("light_cap") == 0.75, "a later colour is drawn over what the record still holds")
 	bind.call(0.0, 2.0, 0.5)
 	for values: Dictionary in [{}, {"_AlphaMod_Locked": {-1: 0.25}}]:
-		AvatarScene._restyle(packed, 0, values, [0], PackedInt32Array(), redrawn)
+		restyler.restyle(redrawn, 0, values, false)
 		check(redrawn.get_shader_parameter("base_color").x == 1.0, "a value clips no longer set is the record's again")
-	AvatarScene._restyle(packed, 0, {"_AlphaMod_Locked": {-1: 0.25}, "_Color": {0: 0.0}}, [0], PackedInt32Array(), redrawn)
+	restyler.restyle(redrawn, 0, {"_AlphaMod_Locked": {-1: 0.25}, "_Color": {0: 0.0}}, false)
 	check(redrawn.get_shader_parameter("base_color").x == 0.0, "and is drawn when they set it again")
+	var copies: Array[ShaderMaterial] = [Toon.material(worn, textures, null, 0, false), Toon.material(worn, textures, null, 0, false)]
+	var reds := func() -> Array: return copies.map(func(m: ShaderMaterial) -> float: return m.get_shader_parameter("base_color").x)
+	restyler.restyle(copies[0], 0, {"_Color": {0: 0.0}}, false)
+	check(reds.call() == [0.0, 1.0], "a restyler draws a clip's value at once")
+	restyler.behind = true
+	for red: float in [0.0, 1.0]:
+		for m in copies:
+			restyler.restyle(m, 0, {"_Color": {0: red}}, false)
+	check(reds.call() == [0.0, 1.0], "one behind leaves each copy as it was while a worker builds")
+	restyler._start()
+	for m in copies:
+		restyler.restyle(m, 0, {"_Color": {0: 0.0}}, false)
+	restyler._land()
+	check(reds.call() == [1.0, 1.0] and restyler._task >= 0, "then draws the latest value bound before the build began, and starts on those bound since")
+	restyler.restyle(copies[0], 0, {"_Color": {0: 0.5}}, true)
+	check(reds.call()[0] == Color(0.5, 0, 0).srgb_to_linear().r, "a copy coming on screen is drawn at once")
+	restyler._land()
+	check(reds.call() == [Color(0.5, 0, 0).srgb_to_linear().r, 0.0], "and keeps that over a build of it begun before")
+	restyler.restyle(copies[0], 0, {"_Color": {0: 0.0}}, false)
+	AvatarScene.Restyler.finish()
+	check(reds.call() == [0.0, 0.0] and AvatarScene.Restyler._busy.is_empty(), "finishing draws them all")
+	restyler.restyle(copies[0], 0, {"_Color": {0: 1.0}}, false)
+	check(reds.call() == [1.0, 0.0], "and has each later one drawn at once")
+	AvatarScene.Restyler._ending = false
+	restyler.restyle(copies[0], 0, {"_Color": {0: 0.0}}, false)
+	AvatarScene.Restyler.finish()
+	AvatarScene.Restyler._ending = false
+	restyler.restyle(copies[0], 0, {"_Color": {0: 0.0}, "_TestUndrawn": {-1: 2.0}}, false)
+	restyler._start()
+	check(restyler._task < 0 and AvatarScene.Restyler._busy.is_empty(), "a value no build read starts none")
+	var plugged := AvatarScene.Restyler.new(packed, [0] as Array[int], PackedInt32Array([0]))
+	plugged.behind = true
+	plugged.restyle(copies[0], 0, {"_Color": {0: 1.0}}, false)
+	check(reds.call()[0] == 1.0, "a plug's copy, which its evaluator finishes, is drawn at once")
 	var lined_glow := Toon.material({"shader": "poiyomi", "declared": {"_EnableEmission": f(1), "_EnableOutlines": f(1)}}, textures, null, 0, false).next_pass as ShaderMaterial
 	check(lined_glow != null and not code(lined_glow).contains("EMISSION0"), "the outline draws no emission")
 

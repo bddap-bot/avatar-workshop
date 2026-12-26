@@ -142,6 +142,8 @@ func run() -> void:
 	plugs()
 	audio_link()
 	particle_materials()
+	body_behind()
+	await built_over_frames()
 	particle_standard_material()
 	particle_emission()
 	particle_billboards()
@@ -492,12 +494,13 @@ func plugs() -> void:
 
 ## The emitter's multimesh after `frames` frames, the synthetic fixture's first clip binding `property` on it at 0.25
 ## and `more` edited into the fixture; null where the fixture does not read.
-func particle_drawn(property: String, frames: int, more := {}) -> MultiMeshInstance3D:
+func particle_drawn(property: String, frames: int, more := {}, behind := false) -> MultiMeshInstance3D:
 	var model: Variant = synthetic_with("\"_TintColor.a\"", "\"%s\"" % property, "synthetic.glb", more)
 	if not model is AvatarModel:
 		return null
 	var opened := AvatarScene.instance(AvatarScene.pack(model))
 	var ev: AvatarEvaluator = opened.evaluator
+	opened.restyler.behind = behind
 	for i in frames:
 		ev.evaluate(1.0 / 60.0, Transform3D.IDENTITY, [])
 		ev.apply()
@@ -559,6 +562,66 @@ func particle_frame(local: bool, scale: Vector3) -> void:
 	host.free()
 
 
+## The red the synthetic fixture's body draws material 0 with, `edits` made, before and after its first frame with
+## `behind` set, whose clip binds 0.5, and once the build is done.
+func body_reds(edits := {}) -> Array[float]:
+	var edited: Variant = synthetic_with("\"_Color.r\"", "\"_Color.r\"", "synthetic.glb", edits)
+	var opened := AvatarScene.instance(AvatarScene.pack(edited))
+	var ev: AvatarEvaluator = opened.evaluator
+	opened.restyler.behind = true
+	var body: MeshInstance3D
+	for m: MeshInstance3D in (opened.root as Node).find_children("*", "MeshInstance3D", true, false):
+		if m.get_surface_override_material_count() == 2:
+			body = m
+	var red := func() -> float:
+		for slot in 2:
+			var m := body.get_surface_override_material(slot) as ShaderMaterial
+			if m.get_shader_parameter("base_color").y < 0.9:
+				return m.get_shader_parameter("base_color").x
+		return -1.0
+	var out: Array[float] = [red.call()]
+	ev.evaluate(1.0 / 60.0, Transform3D.IDENTITY, [])
+	ev.apply()
+	out.append(red.call())
+	AvatarScene.Restyler.finish()
+	AvatarScene.Restyler._ending = false
+	out.append(red.call())
+	(opened.root as Node).free()
+	return out
+
+
+## With `behind`, a colour bound on a material in view is built on a worker, and one on a material that comes into view
+## is built in that frame.
+func body_behind() -> void:
+	var bound := Color(0.5, 0, 0).srgb_to_linear().r
+	var seen := body_reds()
+	check(near_all(seen, [1.0, 1.0, bound]), "a colour bound on a slot in view waits for its build, then draws: %s" % [seen])
+	var enabled := body_reds({"\"node\":1,\"enabled\":true": "\"node\":1,\"enabled\":false"})
+	check(near_all(enabled, [1.0, bound, bound]), "one on a renderer the clip turns on is drawn in that frame: %s" % [enabled])
+	var swapped := body_reds({"\"node\":1,\"enabled\":true,\"materials\":[0,1]": "\"node\":1,\"enabled\":true,\"materials\":[1,1]", "{\"renderer\":1,\"slot\":1,\"keys\":[{\"time\":0.0,\"material\":2}]}": "{\"renderer\":1,\"slot\":1,\"keys\":[{\"time\":0.0,\"material\":0}]}"})
+	check(near_all(swapped, [-1.0, bound, bound]), "and one on a material the clip swaps in: %s" % [swapped])
+
+
+func near_all(a: Array[float], b: Array[float]) -> bool:
+	return range(a.size()).all(func(i: int) -> bool: return is_equal_approx(a[i], b[i]))
+
+
+## A restyler `behind` builds what is bound on it over the next frames, with nothing calling it.
+func built_over_frames() -> void:
+	var record := {"shader": "liltoon", "declared": {"_Color": {"color": [1, 1, 1, 1]}}}
+	var restyler := AvatarScene.Restyler.new({"json": {"materials": [record]}, "materials": [StandardMaterial3D.new()], "textures": [], "cubemaps": []}, [0] as Array[int], PackedInt32Array())
+	restyler.behind = true
+	var copy: ShaderMaterial = AvatarScene.Restyler.Toon.material(record, [], null, 0, false)
+	var waited := 0
+	for red: float in [0.0, 1.0]:
+		restyler.restyle(copy, 0, {"_Color": {0: red}}, false)
+		check(copy.get_shader_parameter("base_color").x == 1.0 - red, "a colour bound on a worker's copy waits for its build")
+		while copy.get_shader_parameter("base_color").x != red and waited < 10_000:
+			waited += 1
+			await process_frame
+	check(copy.get_shader_parameter("base_color").x == 1.0 and AvatarScene.Restyler._busy.is_empty(), "then draws, each in turn")
+
+
 ## Under a lilToon or Poiyomi record, a particle system draws its own copy of the material in its renderer's first slot,
 ## as a clip swaps it, taking the record's bound `_Color` and main texture tiling and offset as `toon.gd` sets them,
 ## linear and in Unity's UV space: the synthetic fixture's first clip, which plays from the first frame, swaps the
@@ -572,6 +635,10 @@ func particle_materials() -> void:
 	var tint := Color(1, 0.9, 0.8).srgb_to_linear()
 	var base: Variant = poi.get_shader_parameter("base_color") if poi else null
 	check(base is Vector4 and (base as Vector4).is_equal_approx(Vector4(tint.r, tint.g, tint.b, 0.25)), "the clip's slot swap and colour reach the particles' material: %s" % [base])
+	var behind := particle_drawn("_Color.a", 1, {"{\"type\":\"nodeActive\",\"node\":12}": "{\"type\":\"nodeActive\",\"node\":7}"}, true)
+	check(behind != null and (behind.material_override as ShaderMaterial).get_shader_parameter("base_color") == base, "and do in that frame on an emitter in view with other builds left to a worker")
+	if behind:
+		behind.free()
 	var saved := {"\"declared\":{\"_ClearCoatFallback\":{\"texture\":{\"cubemap\":0,\"tiling\":[1.0,1.0],\"offset\":[0.0,0.0]}},\"_Color\":{\"color\":[1.0,0.8999999761581421,0.800000011920929,1.0]},": "\"declared\":{\"_ClearCoatFallback\":{\"texture\":{\"cubemap\":0,\"tiling\":[1.0,1.0],\"offset\":[0.0,0.0]}},"}
 	var from_saved := particle_drawn("_Color.a", 1, saved)
 	var saved_base: Variant = (from_saved.material_override as ShaderMaterial).get_shader_parameter("base_color") if from_saved and from_saved.material_override is ShaderMaterial else null

@@ -21,7 +21,7 @@ const RENAMED := "renamed"
 ## The record's Poiyomi AudioLink terms as the core reads them (`AvatarModel.audio_link`), where it has any.
 const AUDIO_LINK_TERMS := "avatar_workshop_audio_link_terms"
 ## Where a record collects the property and keyword names its builder reads, which `AvatarScene.nearest_ports`
-## reports the rest of as undrawn and `AvatarScene._restyle` skips a change to.
+## reports the rest of as undrawn and `Restyler` skips a change to.
 const READ := "avatar_workshop_read"
 ## The key under which `animated` keeps what clips set on its record: `names`, the properties, and `declared` and
 ## `properties`, those tables' entries with the clips' values in.
@@ -575,7 +575,7 @@ static func _write(v: Dictionary, channels: Dictionary, st: bool) -> void:
 
 ## A material drawn by the spatial shader that includes each of `includes` in turn under `modes` and `defines`, its
 ## uniforms set from `params` and listed in its `PARAMS` meta; materials with the same code share one shader. Safe on
-## a worker while the main thread waits for it: Godot 4.6 finishes an include that itself includes another only on a
+## a worker: Godot 4.6 finishes an include that itself includes another only on a
 ## later main-thread frame, so no include here includes another and a shader names every one it needs.
 static func shader_material(includes: Array[String], modes: Array, defines: Array, params: Dictionary) -> ShaderMaterial:
 	_lock.lock()

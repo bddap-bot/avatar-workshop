@@ -242,6 +242,7 @@ struct Scene {
 struct ParticleDraw {
     instance: Gd<MultiMeshInstance3D>,
     material: Option<u32>,
+    visible: bool,
     restyled: Restyled,
 }
 
@@ -249,6 +250,7 @@ struct RendererDraw {
     restyled: Restyled,
     /// The glTF material each slot draws a copy of.
     shown: Vec<Option<u32>>,
+    visible: bool,
 }
 
 /// What a renderer or particle system draws with: its own copy of each glTF material it has drawn, kept so a clip
@@ -267,12 +269,13 @@ impl Restyled {
     }
 
     /// What it draws glTF material `source` (index `i`) with: its copy, made by `make` the first time, drawn by
-    /// `restyle` with the values `out` binds whenever they differ from those it last drew with and then finished by
-    /// `finish`, as a restyle can give a pass another shader or add one; or `source` where `make` makes none.
-    fn drawn(&mut self, i: u32, source: &Gd<Material>, out: &avatar_core::evaluate::Output, restyle: &Callable, make: impl FnOnce() -> Option<Gd<Material>>, finish: impl FnOnce(&Gd<Material>)) -> Gd<Material> {
+    /// `restyle` with the values `out` binds whenever they differ from those it last drew with or it `appears`, coming on
+    /// screen as this frame leaves it, and then finished by `finish`, as a restyle can give a pass another shader or add
+    /// one; or `source` where `make` makes none.
+    fn drawn(&mut self, i: u32, appears: bool, source: &Gd<Material>, out: &avatar_core::evaluate::Output, restyle: &Callable, make: impl FnOnce() -> Option<Gd<Material>>, finish: impl FnOnce(&Gd<Material>)) -> Gd<Material> {
         let (copy, written) = self.copies.entry(i).or_insert_with(|| make().map_or_else(|| (source.clone(), None), |c| (c, Some(vec![]))));
         let values: Vec<f32> = self.bound.iter().map(|&b| out.materials[b].2).collect();
-        if written.as_ref().is_some_and(|w| *w != values) {
+        if written.as_ref().is_some_and(|w| *w != values || appears && !values.is_empty()) {
             let mut by_name = VarDictionary::new();
             for &b in &self.bound {
                 let (name, channel) = material_channel(&out.materials[b].1);
@@ -280,7 +283,7 @@ impl Restyled {
                 channels.set(channel.map_or(-1, |c| c as i64), out.materials[b].2);
                 by_name.set(name, &channels.to_variant());
             }
-            restyle.call(&[copy.to_variant(), (i as i64).to_variant(), by_name.to_variant()]);
+            restyle.call(&[copy.to_variant(), (i as i64).to_variant(), by_name.to_variant(), appears.to_variant()]);
             finish(copy);
             *written = Some(values);
         }
@@ -428,7 +431,7 @@ fn chain(m: &Gd<ShaderMaterial>) -> Vec<Gd<ShaderMaterial>> {
 /// compiles a variant another already has.
 static VARIANTS: LazyLock<Mutex<HashMap<(String, &'static str), Option<SharedShader>>>> = LazyLock::new(Default::default);
 
-/// The metadata a billboard variant names the shader it was made of by (`AvatarScene.PLAIN`).
+/// The metadata a billboard variant names the shader it was made of by (`Restyler.PLAIN`).
 const PLAIN: &str = "avatar_workshop_plain";
 
 struct SharedShader(Gd<Shader>);
@@ -516,9 +519,11 @@ fn dress_particles(s: &mut Scene, e: &Evaluator, slots: &[Vec<u32>]) {
         let node = e.particles().node(k) as u32;
         let authored = s.renderer_of.get(&node).and_then(|r| slots[*r].first().copied());
         let material = out.slots.iter().find(|(n, slot, _)| *n == node && *slot == 0).map(|x| x.2).or(authored);
+        let was = std::mem::replace(&mut draw.visible, s.renderer_of.get(&node).is_some_and(|r| e.shown(*r)));
+        let appears = draw.visible && !(was && material == draw.material);
         let drawn = material.and_then(|i| {
             let source = s.materials.get(i as usize)?;
-            Some(draw.restyled.drawn(i, source, out, &s.restyle, || particle_copy(source, &e.particles().look(k)), |m| face(m, &e.particles().look(k))))
+            Some(draw.restyled.drawn(i, appears, source, out, &s.restyle, || particle_copy(source, &e.particles().look(k)), |m| face(m, &e.particles().look(k))))
         });
         if material != draw.material {
             draw.instance.set_material_override(drawn.as_ref());
@@ -535,10 +540,12 @@ fn dress_renderers(s: &mut Scene, e: &Evaluator, slots: &[Vec<u32>]) {
     for (r, draw) in s.restyled.iter_mut().enumerate() {
         let (Some(draw), Some(mesh)) = (draw, &mut s.renderers[r]) else { continue };
         let count = mesh.get_surface_override_material_count().max(0) as usize;
+        let was = if std::mem::replace(&mut draw.visible, e.shown(r) && !s.markers[r]) { draw.shown.clone() } else { vec![] };
         for (slot, authored) in slots[r].iter().enumerate().take(count) {
             let i = out.slots.iter().find(|(n, at, _)| *n == nodes[r] && *at as usize == slot).map_or(*authored, |x| x.2);
             let Some(source) = s.materials.get(i as usize) else { continue };
-            let copy = draw.restyled.drawn(i, source, out, &s.restyle, || own_copy(source), |_| {});
+            let appears = draw.visible && !was.contains(&Some(i));
+            let copy = draw.restyled.drawn(i, appears, source, out, &s.restyle, || own_copy(source), |_| {});
             for (bending, plug) in s.plugs.iter_mut().zip(e.plugs()) {
                 if plug.materials.contains(&i) {
                     bend_with(bending, &copy);
@@ -583,9 +590,10 @@ impl AvatarEvaluator {
 
     /// Binds the scene `apply` writes, once, by glTF node: the skeleton holding it (null for none) and its bone there,
     /// or its own node; each model renderer's mesh instance; and the glTF materials by index. Each renderer takes its
-    /// own material slots. `restyle(material, index, values)` draws `values`, `{property: {channel: value}}` with
+    /// own material slots. `restyle(material, index, values, appears)` draws `values`, `{property: {channel: value}}` with
     /// channel -1 for a number, the material values clips bind on a renderer, on `material`, the renderer's or particle
-    /// system's own copy of glTF material `index`.
+    /// system's own copy of glTF material `index`; `appears` is whether that copy comes on
+    /// screen with this frame, its renderer or its slot having shown none of it.
     #[func]
     fn bind(&mut self, skeletons: Array<Variant>, bones: PackedInt32Array, nodes: Array<Variant>, renderers: Array<Variant>, materials: Array<Gd<Material>>, restyle: Callable) {
         if self.scene.is_some() {
@@ -609,7 +617,7 @@ impl AvatarEvaluator {
             particles: vec![],
             restyled: self.evaluator.renderer_nodes().iter().enumerate().map(|(r, node)| {
                 let restyled = Restyled::new(self.evaluator.output(), *node);
-                (!restyled.bound.is_empty()).then(|| RendererDraw { restyled, shown: vec![None; self.slots[r].len()] })
+                (!restyled.bound.is_empty()).then(|| RendererDraw { restyled, shown: vec![None; self.slots[r].len()], visible: false })
             }).collect(),
             restyle,
         });
@@ -667,7 +675,7 @@ impl AvatarEvaluator {
             .map(|i| {
                 let instance = systems.get(i).and_then(|v| v.try_to::<Gd<MultiMeshInstance3D>>().ok())?;
                 let restyled = Restyled::new(self.evaluator.output(), self.evaluator.particles().node(i) as u32);
-                Some(ParticleDraw { instance, material: None, restyled })
+                Some(ParticleDraw { instance, material: None, visible: false, restyled })
             })
             .collect();
         dress_particles(s, &self.evaluator, &self.slots);

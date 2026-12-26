@@ -197,7 +197,9 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
   which glibc keeps otherwise: gigabytes over a few large files.
 - `AvatarScene.pack(model)` (`addons/avatar_workshop/avatar_scene.gd`) builds the model's scene once with Godot's
   glTF importer, each image as the host's `decode` returns it (a third argument, for a host that shrinks or refuses images) given mipmaps and a greyscale one widened to RGB so Godot reads it as sRGB, and packs it with what binds an evaluator to it, or returns `{error}`; `AvatarScene.instance(packed)`
-  instantiates it with its own evaluator, `{root, evaluator}`, for each avatar wearing the model. It draws each
+  instantiates it with its own evaluator, `{root, evaluator, restyler}`, for each avatar wearing the model. Setting `restyler.behind`
+  builds the lilToon and Poiyomi materials its clips change on a worker, so they draw a few frames behind, but for one that comes on screen in that frame; `AvatarScene.Restyler.finish()`, on the
+  main thread, draws what is still being built and builds the rest there from then on, as a program calls before it ends. It draws each
   lilToon and Poiyomi record with `toon.gd` (below), each VRChat Mobile Toon Standard one with `toon_standard.gd`, and every other record that is neither MToon nor a Unity particle shader's with its glTF fallback,
   but a record of a shader no port covers (an unknown family, or a VRChat mobile shader without a port of its own) by
   its nearest port (`AvatarScene.nearest_port`): Poiyomi's where it declares Thry's editor label and a Poiyomi lighting
@@ -231,7 +233,7 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
   material slots and each plug's bend onto the bound scene, and hides SPS's socket and resolver markers; call it each frame once the scene is in the tree, since Godot resets a renderer's visibility as it enters. `bind` gives each renderer its own slots.
   A renderer or particle system that clips bind material properties on draws its own copy of each material its slots
   hold, as Unity's renderer hands every material it draws the values it binds: when a value its builds have read changes,
-  `bind`'s `restyle` callable (`AvatarScene._restyle`) builds the record again with them, through the builder that drew
+  `bind`'s `restyle` callable (`restyler.gd`) builds the record again with them, through the builder that drew
   it (`toon.gd`, `toon_standard.gd`, `mtoon.gd`, `RenderState.particles`, or `RenderState.apply` for the glTF fallback, which takes the
   record's `_Color` sRGB-encoded and unclamped, as Unity's shaders do, `_MainTex`'s tiling and offset, and a Standard record's `_Glossiness` as its roughness where no texture holds its smoothness, and a metallic-setup Standard record's linear colour times 0.96, the diffuse share Unity's dielectric keeps and Godot's does not), and gives the copy every uniform that build set, keeping the copy's shaders as
   Unity keeps a material's keywords; a value that leaves the record no outline draws none. `shown`, `space`, `local`,

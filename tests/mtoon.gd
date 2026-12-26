@@ -87,10 +87,11 @@ func _init() -> void:
 	var worn := record("0.x", {"_ShadeColor": c(1, 1, 1), "_MainTex": t(0)})
 	var packed := {"json": {"materials": [worn]}, "materials": [StandardMaterial3D.new()], "textures": textures, "cubemaps": []}
 	var redrawn: ShaderMaterial = MToon.materials([worn], textures)[0]
+	var restyler := AvatarScene.Restyler.new(packed, [0] as Array[int], PackedInt32Array())
 	for x: float in [0.0, 0.25]:
-		AvatarScene._restyle(packed, 0, {"_ShadeColor": {0: x}, "_MainTex_ST": {0: 1.0}}, [0], PackedInt32Array(), redrawn)
+		restyler.restyle(redrawn, 0, {"_ShadeColor": {0: x}, "_MainTex_ST": {0: 1.0}}, false)
 		check(is_equal_approx(redrawn.get_shader_parameter("shade_color").x, Color(x, 0, 0).srgb_to_linear().r), "a clip's colour is drawn each time it changes")
-	AvatarScene._restyle(packed, 0, {"_ShadeColor": {0: 0.25}, "_MainTex_ST": {0: 3.0}}, [0], PackedInt32Array(), redrawn)
+	restyler.restyle(redrawn, 0, {"_ShadeColor": {0: 0.25}, "_MainTex_ST": {0: 3.0}}, false)
 	check(redrawn.get_shader_parameter("uv_transform") == Vector4(3, 1, 0, 0), "and its tiling")
 	print("mtoon: %s (%d checks)" % ["ok" if failures == 0 else "FAILED", count])
 	quit(0 if failures == 0 else 1)

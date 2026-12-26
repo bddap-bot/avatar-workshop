@@ -103,7 +103,7 @@ func run() -> void:
 		var records := [record(family[0], family[1], family[2], "always", extra), record(family[0], family[1], family[2], "lessEqual", extra)]
 		var packed := {"materials": [StandardMaterial3D.new(), StandardMaterial3D.new()], "textures": [], "cubemaps": []}
 		var priorities := RenderState.priorities(records)
-		var drawn := [0, 1].map(func(i: int) -> Material: return AvatarScene._drawn(packed, i, records[i], priorities, PackedInt32Array()))
+		var drawn := [0, 1].map(func(i: int) -> Material: return AvatarScene.Restyler.drawn(packed, i, records[i], priorities, PackedInt32Array()))
 		var image: Image = await draw(drawn[0], drawn[1])
 		var left := image.get_pixel(SIZE / 2, SIZE / 2)
 		var right := image.get_pixel(3 * SIZE / 2, SIZE / 2)
