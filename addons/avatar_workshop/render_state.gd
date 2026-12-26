@@ -343,23 +343,30 @@ static func _factor(n: float) -> String:
 	return _FACTORS[int(n)] if n >= 0 and n < _FACTORS.size() else "one"
 
 
-## A property's saved values in the order its shader reads them (`Material::resolve`): as it declares it, else as
-## it declares the name `RENAMED` reads it under, else as the material saved it.
+## A property's saved values in the order its shader reads them (`Material::resolve`): as it declares the name `RENAMED`
+## reads it under, else its own, else as the material saved it.
 static func _values(record: Dictionary, name: String) -> Array:
-	var renamed: Variant = record.get(RENAMED)
+	var key := read_under(record, name)
 	var read: Variant = record.get(READ)
 	if read is Dictionary:
 		read[name] = true
+		read[key] = true
 	var out := []
 	if record.get("declared") is Dictionary:
-		out.append(_held(record, "declared", name))
-		if not record.declared.has(name) and renamed is Dictionary:
-			out.append(_held(record, "declared", renamed.get(name, "")))
-			if read is Dictionary and renamed.has(name):
-				read[renamed[name]] = true
+		out.append(_held(record, "declared", key))
 	if record.get("properties") is Dictionary:
 		out.append(_held(record, "properties", name))
 	return out
+
+
+static func read_under(record: Dictionary, name: String) -> String:
+	var renamed: Variant = record.get(RENAMED)
+	return renamed.get(name, name) if renamed is Dictionary else name
+
+
+## Whether `record`'s shader reads `name`, a property or a texture's `_ST`, from the material (`Material::reads`).
+static func reads(record: Dictionary, name: String) -> bool:
+	return not record.get("live") is Array or (record.live as Array).has(name)
 
 
 ## Property `name` as clips set it, else as `record`'s table `at` holds it.
@@ -388,9 +395,7 @@ static func _parsed(record: Dictionary, name: String, parse: Callable) -> Varian
 
 
 static func _set_by_clips(record: Dictionary, name: String) -> bool:
-	var names: Dictionary = record[ANIMATED].names
-	var renamed: Variant = record.get(RENAMED)
-	return names.has(name) or renamed is Dictionary and names.has(renamed.get(name))
+	return record[ANIMATED].names.has(read_under(record, name))
 
 
 static func number(record: Dictionary, name: String) -> Variant:
@@ -517,13 +522,16 @@ static func _numbers(v: Variant, n: int) -> bool:
 
 ## `record` with the values a clip binds on its renderer, `{property: {channel: value}}` with channel -1 for a number
 ## and a `_ST` property's channels tiling then offset, read wherever it saved or declared that property, as Unity's
-## renderer hands its shader those values in place of the material's. A property read under another name (`RENAMED`)
-## keeps its value, as a locked shader's does. The record's own properties, thousands on some, are shared, not copied.
+## renderer hands its shader those values in place of the material's. A property the shader does not read from the
+## material (`reads`) keeps its value, as a locked shader's constant does. The record's own properties, thousands on
+## some, are shared, not copied.
 static func animated(record: Dictionary, values: Dictionary) -> Dictionary:
 	var out := record.duplicate()
 	var set_by_clips := {"names": {}, "declared": {}, "properties": {}}
 	out[ANIMATED] = set_by_clips
 	for name: String in values:
+		if not reads(record, name):
+			continue
 		var st := name.ends_with("_ST")
 		var key := name.trim_suffix("_ST") if st else name
 		set_by_clips.names[key] = true

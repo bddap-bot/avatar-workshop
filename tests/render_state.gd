@@ -106,7 +106,7 @@ func _init() -> void:
 	var p := RenderState.priorities(records)
 	check(p[2] < p[0] and p[0] == p[3] and p[1] == 0 and p[4] == 0 and p[0] <= 0 and p[0] - p[2] == 2, "blended materials draw in their queues' order, two steps apart; the rest keep 0")
 	# A property is read under the name its record says the shader reads it under, else as saved.
-	var locked := {"declared": {"_Alpha_Locked": f(1), "_Beta": f(3), "_Beta_Locked": f(4)}, "properties": {"_Alpha": f(0), "_Beta": f(5), "_Gamma": f(2)}, RenderState.RENAMED: {"_Alpha": "_Alpha_Locked", "_Beta": "_Beta_Locked"}}
+	var locked := {"declared": {"_Alpha_Locked": f(1), "_Beta": f(3)}, "properties": {"_Alpha": f(0), "_Beta": f(5), "_Gamma": f(2)}, RenderState.RENAMED: {"_Alpha": "_Alpha_Locked"}}
 	check(RenderState.number(locked, "_Alpha") == 1.0 and RenderState.number(locked, "_Gamma") == 2.0, "a property is read under its renamed name, one no longer declared as saved")
 	check(RenderState.number(locked, "_Beta") == 3.0, "a declared name is read as declared")
 	# Clips' values are read over the record's, which stays as it was.
@@ -116,5 +116,9 @@ func _init() -> void:
 	check(RenderState.saved_color(set_by_clips, "_Color") == Color(1, 0.5, 1, 1) and RenderState.tiling(set_by_clips, "_MainTex") == Vector4(2, 1, 0, 0.25) and RenderState.number(set_by_clips, "_Glow") == 3.0, "a clip's channels, tiling and saved numbers are read over the record's")
 	check(RenderState.number(set_by_clips, "_Alpha") == 0.5 and RenderState.number(set_by_clips, "_Unsaved") == null, "one read under another name is set under it, and one the record holds nowhere stays unset")
 	check(bound == untouched, "and the record keeps its own")
+	var partly := RenderState.animated(bound.merged({"live": ["_Color", "_MainTex"]}), {"_Color": {1: 0.5}, "_MainTex_ST": {0: 2.0}, "_Alpha_Locked": {-1: 0.5}, "_Glow": {-1: 3.0}})
+	check(RenderState.saved_color(partly, "_Color") == Color(1, 0.5, 1, 1) and RenderState.tiling(partly, "_MainTex") == Vector4(1, 1, 0, 0) and RenderState.number(partly, "_Alpha") == 1.0 and RenderState.number(partly, "_Glow") == 1.0, "a clip moves nothing a locked shader holds as a constant, a texture's tiling among it")
+	var tiled := RenderState.animated(bound.merged({"live": ["_MainTex_ST"]}), {"_MainTex_ST": {0: 2.0, 3: 0.25}})
+	check(RenderState.tiling(tiled, "_MainTex") == Vector4(2, 1, 0, 0.25), "and moves a texture's tiling its code reads")
 	print("render state: %s (%d checks)" % ["ok" if failures == 0 else "FAILED", count])
 	quit(0 if failures == 0 else 1)

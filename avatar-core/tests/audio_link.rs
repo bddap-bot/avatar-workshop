@@ -189,6 +189,7 @@ fn material(shader: ShaderFamily, declared: &[(&str, MaterialProperty)], saved: 
         version: Some("9.2.0".into()),
         properties: map(saved),
         declared: map(declared),
+        live: None,
         keywords: vec![],
         render_queue: 2000,
         cull: Cull::Back,
@@ -278,6 +279,14 @@ fn a_material_reads_each_property_under_the_one_name_its_shader_renamed_it_to() 
     assert_eq!(m.property("_Tint"), Some(&f(0.5)));
     let renamed: Vec<(String, String)> = m.renamed().into_iter().collect();
     assert_eq!(renamed, vec![("_Alpha".to_string(), "_Alpha_Locked".to_string())]);
+
+    let locked = Material { live: Some(["_Alpha_Locked", "_Hue_Other", "_Gamma_Locked"].map(String::from).into()), ..m };
+    assert_eq!(locked.resolve("_Gamma"), Some(("_Gamma_Locked", &f(3.0))), "a declared constant gives way to the one name read in its place");
+    assert_eq!(locked.resolve("_Hue"), Some(("_Hue_Other", &f(0.25))), "of two renamed names, the one the shader reads");
+    assert_eq!(locked.renamed().len(), 3);
+    let held = Material { live: Some(Default::default()), ..locked };
+    assert_eq!(held.resolve("_Gamma"), Some(("_Gamma", &f(2.0))), "a constant with none in its place is read as declared");
+    assert!(held.renamed().is_empty() && !held.reads("_Gamma"));
 }
 
 #[test]

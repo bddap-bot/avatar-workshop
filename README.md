@@ -332,6 +332,10 @@ of them, a normal map's x and y as Unity packs them. Unity's coverage preservati
 recorded and reported unsupported. A level whose width or height is odd is built from texel pairs, the odd texel
 dropped, where Unity spreads all of them over the new level; borders and fades are measured on square colour
 textures only.
+A locked shader's material record lists as `live` the properties its code still reads from the material, the lock having
+written the others in as constants while leaving them declared. `avatar-core/fixtures/unity-locked.glb` is the fixture
+exported with a material of each kind, and `cargo test --test contract` holds the list against whether Unity draws the
+material otherwise once each property is changed (`reference/Editor/LockedShader.cs` writes both, run as `MipLevels` is).
 `avatar-core/fixtures/unity-synthetic.glb` is the `avatar.glb` of a [reference harness](#reference-harness)
 recording of the fixture, and `cargo test` reads it. `cargo run --example read -- <file.glb>...`, run in `avatar-core/`, reads exports and prints
 their sections and their `unsupported` report. Like every tool here that reads an avatar or its recording, it
@@ -440,8 +444,9 @@ adjustment mask's red or offsetting by it, turning at its speed), then applies i
 each by its channel of that mask. A Poiyomi feature draws when its shader keyword is listed or its toggle is on, since
 a locked shader drops the keywords it was locked with from the material's list. A record's property is read as its shader reads it
 (`Material::resolve`, whose renames `AvatarScene.pack` gives each record as `renamed`): as the shader declares it,
-else as it declares the one property named it, `_` and more (a locked shader renames a property animation sets to
-its name, `_` and a suffix), else as the material saved it, which a locked shader bakes in. Its four decals mix into the base
+unless a locked shader holds that as a constant, else as it declares the one property named it, `_` and more that the
+shader reads (a locked shader renames a property animation sets to its name, `_` and a suffix), else at its declared or
+saved value, which a locked shader bakes in and no clip moves. Its four decals mix into the base
 colour first: each placed, scaled, side-offset, turned, tiled or clipped and mirrored by its symmetry mode on its UV
 set, limited to front or back faces, cut by its mask channel and global mask, blended by its blend type at its alpha
 and intensity, with its alpha override and emission, its colour first turned by its hue shift (in OKLab or HSV, set or
@@ -457,8 +462,7 @@ with its emission. Its four emissions then each glow by their strength, map (on 
 facing in centre-out mode) and its alpha, mask channel (inverted, then blended with its global mask), colour or theme
 colour (the theme colour turned by its saved hue, saturation and value at its HDR exposure; a locked shader's
 emission and theme colours keep their saved values, unconverted, as Poiyomi's locker bakes an HDR colour without a
-Gamma flag, unless the record renames them for animation or a clip sets them, which leave them live and linear; one
-the locker kept live for animation under its own name reads as baked until a clip sets it, #24), base colour share,
+Gamma flag, unless the record lists them as `live`, which are linear), base colour share,
 scrolling over the mesh's position or vertex colour and blinking at their speeds; the share of them each replaces moves
 the lit colour toward their clamped sum by its greatest channel, and then all of them add past it. Past a greatest
 channel of one, Poiyomi's lerp overshoots and clamps the lit colour at zero before they add; here none of the lit
@@ -561,8 +565,8 @@ left at 0. A step costs about 70 µs on one desktop core (`cargo run --release -
 anim toggle at rest (AudioLink acts only while it is non-zero) and the property name animation sets it through, which
 a locked shader renames; its smoothing per band and band overrides; its four emissions' add, multiply and centre-out terms; and each
 matcap slot's alpha, emission and intensity adds. Terms that change nothing at any band level are left out. Each value
-is read as the material's shader reads it from the [material record](docs/model.md): its declared value, else that of
-its locked shader's renamed property, else its saved value, else Poiyomi's default. `level`, `Terms::levels` and
+is read as the material's shader reads it from the [material record](docs/model.md): its declared value, or that of
+the property its locked shader reads in its place, else its saved value, else Poiyomi's default. `level`, `Terms::levels` and
 `Terms::emission_strength` evaluate Poiyomi's arithmetic over a texture on the CPU, the reference each runtime's
 shader is checked against; `Terms::texels` names the texel each band is read at through its smoothing.
 

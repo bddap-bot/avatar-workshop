@@ -37,6 +37,7 @@ func _init() -> void:
 	locked[RenderState.RENAMED] = {"_Color": "_Color_Locked"}
 	var relocked := unknown("Test/Relocked", {"_Color": c(1, 1, 1), "_Color_Locked": c(1, 1, 1)})
 	relocked[RenderState.RENAMED] = {"_Color": "_Color_Locked"}
+	relocked["live"] = ["_Color_Locked"]
 	var empty := {"shader": "unknown", "shaderName": "", "declared": {}, "properties": {}}
 	var ported := {"shader": "poiyomi", "shaderName": "Test/Ported", "declared": {"_TestUnread": f(1)}}
 	var mobile := {"shader": "vrchat-mobile", "shaderName": "VRChat/Mobile/Test Diffuse", "declared": {"_MainTex": {"texture": {"tiling": [1, 1], "offset": [0, 0]}}, "_TestGloss": f(1)}}
@@ -71,7 +72,7 @@ func _init() -> void:
 	check(by[5].undrawn == PackedStringArray(["_DISTORTION_ON"]), "distortion alone, chosen by, is undrawn")
 	check(by[6].undrawn == PackedStringArray(["_TestUnused"]), "the fallback draws its colour and main texture and leaves the rest undrawn")
 	check(not "_Color_Locked" in by[7].undrawn and "_TestShimmer_Locked" in by[7].undrawn, "a property read under its locked shader's name is drawn")
-	check(by[13].undrawn == PackedStringArray(["_Color_Locked"]), "a renamed property the record also declares under its own name is read under that name only")
+	check(by[13].undrawn.is_empty(), "a held property whose renamed copy is live is drawn from that copy, and neither is left undrawn")
 	check(by[8].undrawn.is_empty() and not records[0].has(RenderState.READ), "a record with nothing saved leaves nothing undrawn, and no record keeps the reads")
 
 	var drawn_toon: Variant = AvatarScene._drawn(packed, 0, toon, RenderState.priorities(records), PackedInt32Array())

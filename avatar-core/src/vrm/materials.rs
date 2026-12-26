@@ -93,6 +93,7 @@ fn record(shader: ShaderFamily, name: &str, version: Option<&str>, properties: P
         version: version.map(str::to_owned),
         properties,
         declared,
+        live: None,
         keywords,
         render_queue: state.queue,
         cull: state.cull,

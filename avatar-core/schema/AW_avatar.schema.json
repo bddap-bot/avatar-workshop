@@ -2073,6 +2073,17 @@
             "$ref": "#/$defs/MaterialProperty"
           }
         },
+        "live": {
+          "description": "The declared properties a locked shader still reads from the material, and the `_ST` of each texture whose tiling\nand offset it reads. Its code holds every other as a constant: a clip moves the value and nothing drawn. Absent\nfor a shader that is not locked, which reads all it declares.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        },
         "keywords": {
           "type": "array",
           "items": {

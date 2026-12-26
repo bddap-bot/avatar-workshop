@@ -713,6 +713,30 @@ fn an_exported_convolved_cubemap_holds_unitys_own_levels() {
     assert_eq!(edited.cube_texture(at), None, "an 8-bit face");
 }
 
+/// `fixtures/unity-locked.glb` exports the fixture with a material of a shader written as Poiyomi's lock writes one;
+/// `fixtures/reference/locked/moves.tsv` is whether Unity draws it otherwise once each property is changed
+/// (`reference/Editor/LockedShader.cs`).
+#[test]
+fn an_exported_locked_shader_reads_live_the_properties_that_move_what_unity_draws() {
+    let avatar = read(&std::fs::read(path("fixtures/unity-locked.glb")).unwrap()).unwrap();
+    let (locked, open): (Vec<_>, Vec<_>) = avatar.model.materials.iter().partition(|m| m.shader_name.starts_with("Hidden/Locked/"));
+    let [locked] = locked[..] else { panic!("one locked material") };
+    assert!(!open.is_empty() && open.iter().all(|m| m.live.is_none()), "an open shader holds no constants");
+    let moves = std::fs::read_to_string(path("fixtures/reference/locked/moves.tsv")).unwrap();
+    let moves: Vec<(&str, bool)> = moves.lines().skip(1).map(|l| l.split_once('\t').unwrap()).map(|(name, moved)| (name, moved == "1")).collect();
+    assert!(locked.declared.keys().all(|name| moves.iter().any(|(moved, _)| moved == name)), "every declared property was moved");
+    for (name, moved) in moves {
+        assert_eq!(locked.reads(name), moved, "{name}");
+    }
+    assert_eq!(locked.resolve("_Mirrored").unwrap().0, "_Mirrored_Part");
+    for stray in ["_Absent", "_KeptTint_ST"] {
+        let mut avatar = avatar.clone();
+        let live = avatar.model.materials.iter_mut().find_map(|m| m.live.as_mut()).unwrap();
+        live.insert(stray.into());
+        refused_at(&avatar, "/live");
+    }
+}
+
 /// Unity's `anisoLevel` under each Anisotropic Textures setting: forced lifts 1 to 9 to 9 and leaves 0 unfiltered; a
 /// Point texture takes none.
 #[test]

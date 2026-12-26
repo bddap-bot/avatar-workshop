@@ -93,6 +93,7 @@ fn material(props: &[(&str, MaterialProperty)]) -> Material {
         version: None,
         properties: declared.clone(),
         declared,
+        live: None,
         keywords: vec![],
         render_queue: 2000,
         cull: Cull::Back,

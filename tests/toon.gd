@@ -185,12 +185,16 @@ func _init() -> void:
 	check(near(emitting.get_shader_parameter("emission_color")[1], Vector3(1, 1, 1)) and emitting.get_shader_parameter("emission1_map") == textures[0] and emitting.get_shader_parameter("emission_map_uv") == PackedInt32Array([0, 1, 0, 0]), "the second takes theme colour 0, its saturation taken away, and its map on the second UV set")
 	var themed := {"_EnableEmission": f(1), "_EmissionColorThemeIndex": f(1), "_GlobalThemeColor0": c(0, 0.5, 1), "_CubeMapColor": c(0.5, 0.5, 0.5)}
 	var unlocked := Toon.material({"shader": "poiyomi", "keywords": ["_CUBEMAP"], "declared": themed}, textures, null, 0, false)
-	var locked := Toon.material({"shader": "poiyomi", "shaderName": "Hidden/Locked/.poiyomi/Poiyomi Toon/0", "keywords": ["_CUBEMAP"], "declared": themed.merged({"_EmissionColor1": c(0.5, 0.5, 0.5), "_EnableEmission1": f(1)})}, textures, null, 0, false)
+	var locked := Toon.material({"shader": "poiyomi", "shaderName": "Hidden/Locked/.poiyomi/Poiyomi Toon/0", "live": [], "keywords": ["_CUBEMAP"], "declared": themed.merged({"_EmissionColor1": c(0.5, 0.5, 0.5), "_EnableEmission1": f(1)})}, textures, null, 0, false)
 	check(near(unlocked.get_shader_parameter("emission_color")[0], Vector3(0, half, 1)) and near(locked.get_shader_parameter("emission_color")[0], Vector3(0, 0.5, 1)) and near(locked.get_shader_parameter("emission_color")[1], Vector3(0.5, 0.5, 0.5)), "a locked shader's HDR colours hold their saved values, as its locker writes them; an unlocked shader's are linear")
-	var locked_record := {"shader": "poiyomi", "shaderName": "Hidden/Locked/.poiyomi/Poiyomi Toon/0", "declared": themed}
-	var renamed := Toon.material(locked_record.merged({RenderState.RENAMED: {"_GlobalThemeColor0": "_GlobalThemeColor0_Part"}}), textures, null, 0, false)
-	var clip_set := Toon.material(RenderState.animated(locked_record, {"_GlobalThemeColor0": {1: 0.25}}), textures, null, 0, false)
-	check(near(renamed.get_shader_parameter("emission_color")[0], Vector3(0, half, 1)) and near(clip_set.get_shader_parameter("emission_color")[0], Vector3(0, Color(0.25, 0.25, 0.25).srgb_to_linear().r, 1)), "one the locker leaves live, renamed for animation or set by a clip, is linear")
+	var emission := func(record: Dictionary) -> Vector3: return Toon.material(record, textures, null, 0, false).get_shader_parameter("emission_color")[0]
+	var held := {"shader": "poiyomi", "shaderName": "Hidden/Locked/.poiyomi/Poiyomi Toon/0", "declared": themed, "live": []}
+	var kept := held.merged({"live": ["_GlobalThemeColor0"]}, true)
+	var clip := {"_GlobalThemeColor0": {1: 0.25}}
+	check(near(emission.call(kept), Vector3(0, half, 1)) and near(emission.call(RenderState.animated(kept, clip)), Vector3(0, Color(0.25, 0.25, 0.25).srgb_to_linear().r, 1)), "one the locker keeps live under its own name is linear, at rest and under a clip")
+	check(near(emission.call(RenderState.animated(held, clip)), Vector3(0, 0.5, 1)), "a clip on one it wrote in as a constant changes nothing")
+	var renamed := held.merged({"live": ["_GlobalThemeColor0_Part"], "declared": themed.merged({"_GlobalThemeColor0_Part": c(0, 0.5, 1)}), RenderState.RENAMED: {"_GlobalThemeColor0": "_GlobalThemeColor0_Part"}}, true)
+	check(near(emission.call(renamed), Vector3(0, half, 1)) and near(emission.call(RenderState.animated(renamed, {"_GlobalThemeColor0_Part": {1: 0.25}})), Vector3(0, Color(0.25, 0.25, 0.25).srgb_to_linear().r, 1)), "as is one it renamed, which a clip sets under that name")
 	check(near(locked.get_shader_parameter("cubemap_color"), Vector3(half, half, half)), "and its other colours are linear")
 	check(code(locked).contains("#define CUBEMAP") and not code(locked).contains("CUBEMAP_TEXTURE"), "its CubeMap draws by its keyword, Poiyomi's constant grey where no cube is bound")
 	# A clip's change is drawn once it moves a value the build read, under that name or another.

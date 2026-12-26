@@ -131,6 +131,7 @@ namespace AvatarWorkshop.Exporter
             var declaredValues = new Obj();
             foreach (var kv in resolved) declaredValues.Add(kv.Key, kv.Value);
             record.Add("declared", declaredValues);
+            if (shaderName.StartsWith("Hidden/Locked/", StringComparison.Ordinal)) record.Add("live", Live(shader));
             record.Add("keywords", m.shaderKeywords.OrderBy(k => k, StringComparer.Ordinal).ToArray());
             record.Add("renderQueue", m.renderQueue);
             record.Add("cull", state.cull);
@@ -151,6 +152,49 @@ namespace AvatarWorkshop.Exporter
             if (state.cull == "off") fallback.Add("doubleSided", true);
             if (state.blend != null) fallback.Add("alphaMode", "BLEND");
             return (record, fallback);
+        }
+
+        static readonly Regex Unread = new Regex(@"//[^\n]*|/\*.*?\*/|""[^""]*""", RegexOptions.Singleline);
+        static readonly Regex Uniform = new Regex(@"\b(?:float|half|fixed|int|uint|bool)[234]?\s+_\w+(?:\s*,\s*_\w+)*\s*;");
+        static readonly Regex Include = new Regex(@"^\s*#include(?:_with_pragmas)?\s*""([^""\n]+)""", RegexOptions.Multiline);
+        static readonly Regex TilingMacro = new Regex(@"\bTRANSFORM_TEX\s*\([^;]*?,\s*(_\w+)\s*\)");
+        static readonly Regex PropertyBlock = new Regex(@"\bProperties\s*\{");
+
+        // The properties a locked shader still reads from its material, and the `_ST` of each texture whose tiling and offset
+        // it reads: a lock writes every other's value into the code, but leaves its declarations standing.
+        List<string> Live(Shader shader)
+        {
+            var path = AssetDatabase.GetAssetPath(shader);
+            if (!File.Exists(path)) throw new InvalidOperationException($"Locked shader {shader.name} has no source file to tell its constants by. Lock its materials again before exporting.");
+            var code = Uniform.Replace(Code(path, new HashSet<string>()), " ");
+            var read = new HashSet<string>(Regex.Matches(code, @"\b_\w+").Cast<Match>().Select(m => m.Value));
+            read.UnionWith(TilingMacro.Matches(code).Cast<Match>().Select(m => m.Groups[1].Value + "_ST"));
+            return Enumerable.Range(0, shader.GetPropertyCount())
+                .SelectMany(i => shader.GetPropertyType(i) == ShaderPropertyType.Texture ? new[] { shader.GetPropertyName(i), shader.GetPropertyName(i) + "_ST" } : new[] { shader.GetPropertyName(i) })
+                .Where(read.Contains).Distinct().OrderBy(n => n, StringComparer.Ordinal).ToList();
+        }
+
+        // A shader file's code and that of the project's files it includes, without comments, strings and property block.
+        static string Code(string path, HashSet<string> seen)
+        {
+            if (!seen.Add(System.IO.Path.GetFullPath(path))) return "";
+            var text = File.ReadAllText(path);
+            var code = Unread.Replace(text, " ");
+            if (PropertyBlock.Match(code) is Match block && block.Success)
+            {
+                int end = block.Index + block.Length;
+                for (int depth = 1; depth > 0 && end < code.Length; end++) depth += code[end] == '{' ? 1 : code[end] == '}' ? -1 : 0;
+                code = code.Remove(block.Index, end - block.Index);
+            }
+            foreach (Match m in Include.Matches(text))
+            {
+                var named = m.Groups[1].Value;
+                // The locker copies an include beside the shader and names it with a leading slash.
+                var beside = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path), named.TrimStart('/'));
+                var file = File.Exists(beside) ? beside : named;
+                if (File.Exists(file)) code += "\n" + Code(file, seen);
+            }
+            return code;
         }
 
         Obj Resolved(Material m, Shader shader, int i)

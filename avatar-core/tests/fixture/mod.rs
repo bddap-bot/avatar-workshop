@@ -244,6 +244,7 @@ fn material(shader: ShaderFamily, shader_name: &str) -> Material {
         version: None,
         properties: BTreeMap::new(),
         declared: BTreeMap::new(),
+        live: None,
         keywords: vec![],
         render_queue: 2000,
         cull: Cull::Back,

@@ -788,6 +788,11 @@ pub struct Material {
     /// Each property the shader declares, at the value the material resolves for it: the saved value, else
     /// what Unity supplies. A locked shader declares fewer than the material saved.
     pub declared: BTreeMap<String, MaterialProperty>,
+    /// The declared properties a locked shader still reads from the material, and the `_ST` of each texture whose tiling
+    /// and offset it reads. Its code holds every other as a constant: a clip moves the value and nothing drawn. Absent
+    /// for a shader that is not locked, which reads all it declares.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<BTreeSet<String>>,
     pub keywords: Vec<String>,
     /// The render state the shader pass resolves from its properties.
     pub render_queue: i32,
@@ -805,20 +810,24 @@ impl Material {
         self.resolve(name).map(|(_, value)| value)
     }
 
+    /// Whether the material's shader reads `name`, a property or a texture's `_ST`, from the material (`live`).
+    pub fn reads(&self, name: &str) -> bool {
+        self.live.as_ref().is_none_or(|live| live.contains(name))
+    }
+
     /// The property `name` as the material's shader reads it, with the name it reads it under: declared under its own
-    /// name, else declared under its name, `_` and a suffix where exactly one is (a locked shader renames the
-    /// properties it lets animation set), else saved (a locked shader bakes in the saved value of a property it no
-    /// longer declares).
+    /// name, unless the shader holds that as a constant and reads another in its place; else declared under its name,
+    /// `_` and a suffix where exactly one it reads is (a locked shader renames the properties it lets animation set);
+    /// else saved (a locked shader bakes in the saved value of a property it no longer declares).
     pub fn resolve(&self, name: &str) -> Option<(&str, &MaterialProperty)> {
-        if let Some((key, value)) = self.declared.get_key_value(name) {
-            return Some((key, value));
-        }
+        let own = self.declared.get_key_value(name);
         let prefix = format!("{name}_");
-        let mut renamed = self.declared.range(prefix.clone()..).take_while(|(key, _)| key.starts_with(&prefix));
-        if let (Some((key, value)), None) = (renamed.next(), renamed.next()) {
-            return Some((key, value));
-        }
-        self.properties.get_key_value(name).map(|(key, value)| (key.as_str(), value))
+        let mut renamed = self.declared.range(prefix.clone()..).take_while(|(key, _)| key.starts_with(&prefix)).filter(|(key, _)| self.reads(key));
+        own.filter(|(key, _)| self.reads(key))
+            .or_else(|| renamed.next().filter(|_| renamed.next().is_none()))
+            .or(own)
+            .or_else(|| self.properties.get_key_value(name))
+            .map(|(key, value)| (key.as_str(), value))
     }
 
     /// Each property name `resolve` reads under another, with that name.

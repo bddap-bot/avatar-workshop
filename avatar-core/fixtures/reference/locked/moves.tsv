@@ -1,0 +1,16 @@
+property	drawn otherwise
+_HeldMode	0
+_HeldTint	0
+_KeptTint	1
+_HeldLevel	0
+_ExemptLevel	1
+_RenamedLevel_Part	1
+_Mirrored	0
+_Mirrored_Part	1
+_HeldShift	0
+_HeldMap	1
+_HeldMap_ST	0
+_KeptMap	1
+_KeptMap_ST	1
+_UnusedMap	0
+_UnusedMap_ST	0

@@ -870,19 +870,11 @@ static func _themed(record: Dictionary, name: String, theme: String) -> Color:
 
 ## The colour `name` as Poiyomi's shader receives it, linear unless its locker baked it in unconverted.
 static func _color(record: Dictionary, name: String) -> Color:
-	if name in POIYOMI_UNCONVERTED and _baked(record, name):
+	if name in POIYOMI_UNCONVERTED and not RenderState.reads(record, RenderState.read_under(record, name)):
 		var saved: Variant = RenderState.saved_color(record, name)
 		if saved is Color:
 			return saved
 	return RenderState.color_or(record, name, Color.WHITE)
-
-
-## Whether Poiyomi's locker wrote `name` into `record`'s shader as a constant: it keeps a property live, under its own
-## name or another, only where animation sets it, and Unity hands a live colour over linear.
-static func _baked(record: Dictionary, name: String) -> bool:
-	var renamed: Variant = record.get(RenderState.RENAMED)
-	var animated: Variant = record.get(RenderState.ANIMATED)
-	return str(record.get("shaderName", "")).begins_with("Hidden/Locked/") and not (renamed is Dictionary and renamed.has(name)) and not (animated is Dictionary and animated.names.has(name))
 
 
 ## Poiyomi's theme colour `i` in linear light, turned by its saved hue, saturation and value at its HDR exposure, as

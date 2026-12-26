@@ -187,6 +187,13 @@ pub fn validate(gltf: &Map<String, Value>, model: &AwAvatar) -> Result<(), Inval
                 }
             }
         }
+        let declares = |name: &str| match name.strip_suffix("_ST").and_then(|texture| material.declared.get(texture)) {
+            Some(MaterialProperty::Texture(_)) => true,
+            _ => material.declared.contains_key(name),
+        };
+        if let Some(name) = material.live.iter().flatten().find(|name| !declares(name)) {
+            return Err(invalid(format!("/materials/{i}/live"), format!("the shader does not declare {name}")));
+        }
     }
     let gltf_meshes = gltf_array("meshes");
     let mut slots = BTreeMap::new();
