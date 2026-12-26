@@ -1,9 +1,9 @@
 //! The evaluation core for Godot: `AvatarModel` reads a model file or a VRM, `AvatarEvaluator` runs its frames and
-//! applies their output to the scene Godot's glTF importer built from `AvatarModel.glb()`, and `AvatarAudioLink`
+//! applies their output to the scene Godot's glTF importer built from `AvatarModel.document()`, and `AvatarAudioLink`
 //! computes the AudioLink texture its materials read.
 
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use avatar_core::audio_link::{self, AudioLink};
 use avatar_core::contacts::Sender;
@@ -31,12 +31,25 @@ unsafe impl ExtensionLibrary for AvatarCore {
     }
 }
 
+/// A file's bytes as Godot holds them.
+struct FileBytes(PackedByteArray);
+
+// SAFETY: a packed array counts its holders atomically, and this one is only read.
+unsafe impl Send for FileBytes {}
+unsafe impl Sync for FileBytes {}
+
+impl AsRef<[u8]> for FileBytes {
+    fn as_ref(&self) -> &[u8] {
+        self.0.as_slice()
+    }
+}
+
 /// A model, from a model file or a VRM through the core's importer.
 #[derive(GodotClass)]
 #[class(no_init, base = RefCounted)]
 pub struct AvatarModel {
     avatar: Avatar,
-    glb: PackedByteArray,
+    file: Arc<FileBytes>,
 }
 
 #[godot_api]
@@ -58,24 +71,28 @@ impl AvatarModel {
     /// The model a `.glb` with `AW_avatar` or a VRM 0.x/1.0 holds, or why it holds none.
     #[func]
     fn read(bytes: PackedByteArray) -> Variant {
-        let b = bytes.as_slice();
-        let read = match avatar_core::read(b) {
-            Ok(a) => Ok((a, bytes.clone())),
-            Err(avatar_core::Error::MissingExtension) => avatar_core::vrm::import(b)
-                .map_err(|e| e.to_string())
-                .and_then(|a| avatar_core::write(&a).map(|g| (a, PackedByteArray::from(g.as_slice()))).map_err(|e| e.to_string())),
-            Err(e) => Err(e.to_string()),
+        let file = Arc::new(FileBytes(bytes));
+        let read = match avatar_core::read_file(file.clone()) {
+            Err(avatar_core::Error::MissingExtension) => avatar_core::vrm::import_file(file.clone()).map_err(|e| e.to_string()),
+            read => read.map_err(|e| e.to_string()),
         };
         match read {
-            Ok((avatar, glb)) => Gd::from_object(AvatarModel { avatar, glb }).to_variant(),
+            Ok(avatar) => Gd::from_object(AvatarModel { avatar, file }).to_variant(),
             Err(e) => GString::from(e.as_str()).to_variant(),
         }
     }
 
-    /// The glTF binary whose nodes, meshes, skins and materials the model's indices name.
+    /// The glTF document whose nodes, meshes, skins and materials the model's indices name, as JSON in UTF-8, its
+    /// first buffer `file()`, whole.
     #[func]
-    fn glb(&self) -> PackedByteArray {
-        self.glb.clone()
+    fn document(&self) -> PackedByteArray {
+        PackedByteArray::from(self.avatar.document().as_slice())
+    }
+
+    /// The bytes the model was read from, which it shares.
+    #[func]
+    fn file(&self) -> PackedByteArray {
+        self.file.0.clone()
     }
 
     /// The `AW_avatar` extension as JSON.

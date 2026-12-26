@@ -1,4 +1,6 @@
 use std::fmt;
+use std::ops::{Deref, Range};
+use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
@@ -25,12 +27,47 @@ pub struct CubeTexture {
     pub faces: [Vec<u8>; 6],
 }
 
+/// A file's bytes, shared by whatever reads them: files run to a hundred megabytes.
+pub type File = Arc<dyn AsRef<[u8]> + Send + Sync>;
+
+/// A glTF binary's binary chunk, a range of the file it is in.
+#[derive(Clone)]
+pub struct Bin {
+    file: File,
+    range: Range<usize>,
+}
+
+impl From<Vec<u8>> for Bin {
+    fn from(bytes: Vec<u8>) -> Bin {
+        Bin { range: 0..bytes.len(), file: Arc::new(bytes) }
+    }
+}
+
+impl Deref for Bin {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        &(*self.file).as_ref()[self.range.clone()]
+    }
+}
+
+impl fmt::Debug for Bin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} bytes", self.len())
+    }
+}
+
+impl PartialEq for Bin {
+    fn eq(&self, other: &Bin) -> bool {
+        **self == **other
+    }
+}
+
 /// An avatar file: the glTF document without `AW_avatar`, its binary chunk, and the model.
 /// The writer pads `bin` to four bytes, so it reads back padded.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Avatar {
     pub gltf: Map<String, Value>,
-    pub bin: Vec<u8>,
+    pub bin: Bin,
     pub model: AwAvatar,
 }
 
@@ -62,6 +99,22 @@ impl Avatar {
             one_level: matches!(filter("minFilter"), Some(NEAREST_MIPMAP_NEAREST | LINEAR_MIPMAP_NEAREST)),
             anisotropy: if nearest { 1 } else { self.model.anisotropic_textures.anisotropy(level) },
         }
+    }
+
+    /// The glTF document's JSON, its views of the binary chunk moved to where they lie in the file `bin` is a range of:
+    /// a glTF reader given that whole file as its first buffer needs no copy of the chunk.
+    pub fn document(&self) -> Vec<u8> {
+        let mut gltf = self.gltf.clone();
+        let elsewhere = gltf.get("buffers").and_then(|b| b.get(0)?.get("uri")).is_some();
+        // Files write whole numbers with a point too.
+        let whole = |view: &Value, key: &str| view.get(key).and_then(Value::as_f64).map(f64::trunc);
+        for view in gltf.get_mut("bufferViews").and_then(Value::as_array_mut).into_iter().flatten() {
+            if !elsewhere && whole(view, "buffer") == Some(0.0) {
+                let at = whole(view, "byteOffset").unwrap_or(0.0) as u64;
+                view["byteOffset"] = Value::from(at.saturating_add(self.bin.range.start as u64));
+            }
+        }
+        serde_json::to_vec(&gltf).expect("a parsed document writes")
     }
 
     /// A glTF image's encoded bytes, from its buffer view in the binary chunk.
@@ -195,7 +248,12 @@ fn chunk(bytes: &[u8], at: usize) -> Result<(&[u8], &[u8], usize), Error> {
 }
 
 pub fn read(bytes: &[u8]) -> Result<Avatar, Error> {
-    let (mut gltf, bin) = parts(bytes)?;
+    read_file(Arc::new(bytes.to_vec()))
+}
+
+/// [`read`], the avatar's binary chunk left in `file`.
+pub fn read_file(file: File) -> Result<Avatar, Error> {
+    let (mut gltf, bin) = parts(file)?;
     let model = take_extension(&mut gltf)?;
     let model = serde_json::from_value(model).map_err(Error::Model)?;
     validate(&gltf, &model).map_err(Error::Invalid)?;
@@ -204,7 +262,8 @@ pub fn read(bytes: &[u8]) -> Result<Avatar, Error> {
 }
 
 /// A glTF binary's JSON document and binary chunk, bounded as [`read`] bounds them.
-pub fn parts(bytes: &[u8]) -> Result<(Map<String, Value>, Vec<u8>), Error> {
+pub fn parts(file: File) -> Result<(Map<String, Value>, Bin), Error> {
+    let bytes = (*file).as_ref();
     if bytes.get(0..4) != Some(MAGIC) {
         return Err(Error::Header("bad magic"));
     }
@@ -221,7 +280,7 @@ pub fn parts(bytes: &[u8]) -> Result<(Map<String, Value>, Vec<u8>), Error> {
     if json.len() > MAX_JSON_BYTES {
         return Err(Error::TooLarge(json.len()));
     }
-    let mut bin = Vec::new();
+    let mut range = 0..0;
     let mut second = true;
     while next < bytes.len() {
         let (kind, data, end) = chunk(bytes, next)?;
@@ -229,7 +288,7 @@ pub fn parts(bytes: &[u8]) -> Result<(Map<String, Value>, Vec<u8>), Error> {
             if !second {
                 return Err(Error::Header("a binary chunk that is not the second chunk"));
             }
-            bin = data.to_vec();
+            range = end - data.len()..end;
         }
         second = false;
         next = end;
@@ -237,7 +296,7 @@ pub fn parts(bytes: &[u8]) -> Result<(Map<String, Value>, Vec<u8>), Error> {
     let Value::Object(gltf) = serde_json::from_slice(json).map_err(Error::Json)? else {
         return Err(Error::NotAnObject);
     };
-    Ok((gltf, bin))
+    Ok((gltf, Bin { file, range }))
 }
 
 fn take_extension(gltf: &mut Map<String, Value>) -> Result<Value, Error> {
@@ -298,7 +357,7 @@ pub fn write(avatar: &Avatar) -> Result<Vec<u8>, Error> {
     if json.len() > MAX_JSON_BYTES {
         return Err(Error::TooLarge(json.len()));
     }
-    let mut bin = avatar.bin.clone();
+    let mut bin = avatar.bin.to_vec();
     bin.resize(bin.len().next_multiple_of(4), 0);
 
     let bin_chunk = if bin.is_empty() { 0 } else { 8 + bin.len() };

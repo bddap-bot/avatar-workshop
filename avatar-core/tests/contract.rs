@@ -3,7 +3,7 @@ mod fixture;
 use std::path::PathBuf;
 
 use avatar_core::model::{LayerContent, PlayableLayerType};
-use avatar_core::{read, schema, write, Error};
+use avatar_core::{read, schema, write, Avatar, Error};
 use serde_json::json;
 
 fn path(relative: &str) -> PathBuf {
@@ -92,6 +92,43 @@ fn unity_export_writes_textures_at_their_import_size() {
     let texture = hat["pbrMetallicRoughness"]["baseColorTexture"]["index"].as_u64().unwrap() as usize;
     let image = avatar.gltf["textures"][texture]["source"].as_u64().unwrap() as usize;
     assert_eq!(avatar.image_size(image), Some([32, 32]));
+}
+
+/// A document read over its whole file finds in each buffer view the bytes the file's own chunk holds there.
+#[test]
+fn a_document_reads_its_views_from_the_whole_file() {
+    for file in ["fixtures/synthetic.glb", "fixtures/unity-synthetic.glb"] {
+        let file = std::fs::read(path(file)).unwrap();
+        let avatar = read(&file).unwrap();
+        let document = serde_json::from_slice(&avatar.document()).unwrap();
+        let views = |of: &serde_json::Map<String, serde_json::Value>, bytes: &[u8]| -> Vec<Vec<u8>> {
+            let of = of["bufferViews"].as_array().unwrap().iter();
+            of.map(|v| {
+                let at = v["byteOffset"].as_u64().unwrap_or(0) as usize;
+                bytes[at..at + v["byteLength"].as_u64().unwrap() as usize].to_vec()
+            })
+            .collect()
+        };
+        assert!(!views(&avatar.gltf, &avatar.bin).is_empty());
+        assert_eq!(views(&document, &file), views(&avatar.gltf, &avatar.bin));
+    }
+}
+
+/// A document moves the views a glTF reader takes from the binary chunk, however their numbers are written, and no other.
+#[test]
+fn a_document_moves_only_views_of_the_binary_chunk() {
+    let mut avatar = read(&std::fs::read(path("fixtures/synthetic.glb")).unwrap()).unwrap();
+    let offsets = |avatar: &Avatar| -> Vec<serde_json::Value> {
+        let document: serde_json::Value = serde_json::from_slice(&avatar.document()).unwrap();
+        document["bufferViews"].as_array().unwrap().iter().map(|v| v["byteOffset"].clone()).collect()
+    };
+    avatar.gltf["bufferViews"] = serde_json::json!([{"buffer": 0}]);
+    let start = offsets(&avatar)[0].as_u64().unwrap();
+    assert!(start > 0);
+    avatar.gltf["bufferViews"] = serde_json::json!([{"buffer": 0, "byteOffset": 8}, {"buffer": 0.0, "byteOffset": 1024.0}, {"buffer": 1, "byteOffset": 8}]);
+    assert_eq!(offsets(&avatar), [start + 8, start + 1024, 8]);
+    avatar.gltf["buffers"][0]["uri"] = "data:,".into();
+    assert_eq!(offsets(&avatar), [8.into(), 1024.0.into(), serde_json::Value::from(8)]);
 }
 
 #[test]
@@ -705,7 +742,7 @@ fn an_exported_convolved_cubemap_holds_unitys_own_levels() {
     edited.model.cubemaps[at].levels = avatar.model.cubemaps[at].levels.clone();
     let view = edited.gltf["bufferViews"].as_array().unwrap().len();
     edited.gltf["bufferViews"].as_array_mut().unwrap().push(json!({"buffer": 0, "byteOffset": edited.bin.len(), "byteLength": png.len()}));
-    edited.bin.extend(&png);
+    edited.bin = [&edited.bin, &png[..]].concat().into();
     let image = edited.gltf["images"].as_array().unwrap().len();
     edited.gltf["images"].as_array_mut().unwrap().push(json!({"bufferView": view, "mimeType": "image/png"}));
     edited.model.cubemaps[at].levels[0][2] = avatar_core::model::ImageIndex(image as u32);

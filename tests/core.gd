@@ -26,7 +26,6 @@ func _initialize() -> void:
 
 
 func run() -> void:
-	GLTFDocument.register_gltf_document_extension(Shrinker.new())
 	off_the_main_thread()
 	freed_memory_goes_back()
 	check(AvatarModel.read(PackedByteArray([1, 2, 3])) is String, "a file that is no glTF binary is refused with a reason")
@@ -47,8 +46,7 @@ func run() -> void:
 		check(not packed.has("error"), "%s packs: %s" % [file, packed.get("error")])
 		if packed.has("error"):
 			continue
-		var glb: PackedByteArray = model.glb()
-		var gltf: Dictionary = JSON.parse_string(glb.slice(20, 20 + glb.decode_u32(12)).get_string_from_utf8())
+		var gltf: Dictionary = JSON.parse_string(model.document().get_string_from_utf8())
 		check((packed.textures as Array).size() == (gltf.get("textures", []) as Array).size() and (packed.textures as Array).all(func(t: Variant) -> bool: return t is Texture2D), "%s: each glTF texture by its index" % file)
 		var opened := AvatarScene.instance(packed)
 		var twin := AvatarScene.instance(packed)
@@ -139,6 +137,7 @@ func run() -> void:
 	skinned_transform()
 	texture_formats()
 	host_shrunk_images()
+	meshes_converted()
 	authored_weights()
 	plugs()
 	audio_link()
@@ -325,48 +324,80 @@ func texture_formats() -> void:
 	check(not used.is_empty() and used.all(func(t: Texture2D) -> bool: return (packed.textures as Array).has(t)), "the glTF materials draw with the packed textures")
 
 
-## A host's import shrinking each image of a state it marks as it decodes it to a grey checker, whose levels differ by
-## how they are averaged, and holding it and a copy; registered after `avatar_scene.gd` loads, without
-## `first_priority`.
-class Shrinker extends GLTFDocumentExtension:
-	func _parse_image_data(state: GLTFState, data: PackedByteArray, _mime: String, image: Image) -> Error:
-		if state.has_meta(&"shrunk"):
-			image.load_png_from_buffer(data)
-			image.resize(maxi(1, image.get_width() / 4), maxi(1, image.get_height() / 4), Image.INTERPOLATE_LANCZOS)
-			image.convert(Image.FORMAT_L8)
-			for y in image.get_height():
-				for x in image.get_width():
-					image.set_pixel(x, y, Color.WHITE if (x + y) % 2 == 0 else Color.BLACK)
-			(state.get_meta(&"shrunk") as Array).append([image, image.duplicate()])
-		return OK
-
-
-## The packed textures are the images the host's import produced, at its size, and an image the model lists in
-## `srgbImages` has that image's levels, widened to RGB, averaged in linear light; the host's image is left as it made
-## it, and the state keeps nothing of pack's.
+## The packed textures are the images `decode` returned, at their size, and an image the model lists in `srgbImages` has
+## that image's levels, widened to RGB, averaged in linear light.
 func host_shrunk_images() -> void:
 	var model: Variant = read("unity-synthetic.glb")
 	if not model is AvatarModel:
 		return
 	var full := AvatarScene.pack(model)
+	var made: Array[Image] = []
+	# A checker, whose levels differ by how they are averaged.
+	var shrink := func(data: PackedByteArray) -> Image:
+		var image := AvatarScene.decoded(data)
+		image.resize(maxi(1, image.get_width() / 4), maxi(1, image.get_height() / 4), Image.INTERPOLATE_LANCZOS)
+		image.convert(Image.FORMAT_L8)
+		for y in image.get_height():
+			for x in image.get_width():
+				image.set_pixel(x, y, Color.WHITE if (x + y) % 2 == 0 else Color.BLACK)
+		made.append(image.duplicate())
+		return image
 	var state := GLTFState.new()
-	state.set_meta(&"shrunk", [])
-	var packed := AvatarScene.pack(model, state)
-	var shrunk: Array = state.get_meta(&"shrunk")
+	var metas := state.get_meta_list()
+	var packed := AvatarScene.pack(model, state, shrink)
 	var whole: Texture2D = full.textures[0]
 	var drawn: Texture2D = packed.textures[0]
-	check(shrunk.size() == 1 and whole.get_width() >= 4 and drawn.get_size() == Vector2((shrunk[0][1] as Image).get_size()) and drawn.get_size() == Vector2(whole.get_width() / 4, whole.get_height() / 4), "a host's shrunk image draws at its size: %s from %s" % [drawn.get_size(), whole.get_size()])
-	if shrunk.size() != 1:
+	check(made.size() == 1 and whole.get_width() >= 4 and drawn.get_size() == Vector2(made[0].get_size()) and drawn.get_size() == Vector2(whole.get_width() / 4, whole.get_height() / 4), "a host's shrunk image draws at its size: %s from %s" % [drawn.get_size(), whole.get_size()])
+	if made.size() != 1:
 		return
-	var host: Image = shrunk[0][0]
-	var made: Image = shrunk[0][1]
-	check(host.get_format() == Image.FORMAT_L8 and not host.has_mipmaps() and host.get_data() == made.get_data(), "the host's image is left as it made it")
-	var widened := made.duplicate()
-	widened.convert(Image.FORMAT_RGB8)
+	made[0].convert(Image.FORMAT_RGB8)
 	var image := drawn.get_image()
 	var level := image.get_mipmap_offset(1)
-	check(image.has_mipmaps() and image.get_data() == (model as AvatarModel).mipmapped(0, widened).get_data() and image.get_data()[level] == 188, "the host's image has its levels averaged in linear light: %d" % image.get_data()[level])
-	check(not state.has_meta(AvatarScene.KEPT), "the state keeps no images for pack")
+	check(image.has_mipmaps() and image.get_data() == (model as AvatarModel).mipmapped(0, made[0]).get_data() and image.get_data()[level] == 188, "the host's image has its levels averaged in linear light: %d" % image.get_data()[level])
+	check(state.get_meta_list() == metas and state.get_meshes().is_empty(), "the state keeps nothing for pack and no mesh's arrays")
+	for nothing: Image in [null, Image.new()]:
+		var undecoded := AvatarScene.pack(model, GLTFState.new(), func(_data: PackedByteArray) -> Image: return nothing)
+		check((undecoded.textures[0] as Texture2D).get_size() == whole.get_size(), "an image the host does not decode is Godot's to decode")
+	check(whole.resource_name == "Hat", "a texture is named as its image")
+	var square := Image.create(8, 8, false, Image.FORMAT_RGB8)
+	for data: PackedByteArray in [square.save_png_to_buffer(), square.save_jpg_to_buffer(), square.save_webp_to_buffer()]:
+		check(AvatarScene.decoded(data).get_size() == Vector2i(8, 8), "a PNG, JPEG or WebP decodes")
+
+
+## Each mesh's node stands, shows and is named as its glTF node, both keeping their extras, a node whose mesh has no
+## primitives included, and an import that is not pack's is left to Godot.
+func meshes_converted() -> void:
+	var file := "unity-synthetic.glb"
+	var model: Variant = synthetic_with("{\"name\":\"Hat\",\"mesh\":1", "{\"extras\":{\"kept\":1},\"extensions\":{\"KHR_node_visibility\":{\"visible\":false}},\"name\":\"Hat\",\"mesh\":1", file, {
+		"\"extensionsUsed\":[": "\"extensionsUsed\":[\"KHR_node_visibility\",",
+		"{\"name\":\"Orbs\",": "{\"mesh\":3,\"name\":\"Orbs\",",
+		"],\"skins\":[": ",{\"extras\":{\"kept\":1},\"name\":\"Empty\",\"primitives\":[]}],\"skins\":[",
+	})
+	if not model is AvatarModel:
+		return
+	var packed := AvatarScene.pack(model)
+	if packed.has("error"):
+		check(false, "a model with a mesh of no primitives packs: %s" % packed.error)
+		return
+	var root := (packed.scene as PackedScene).instantiate()
+	var parent := root.find_child("Parent", true, false) as MeshInstance3D
+	check(parent != null and parent.scale.is_equal_approx(Vector3.ONE * 0.06) and parent.position.length() > 1.0, "a mesh's node keeps its transform")
+	var hat := root.find_child("Hat", true, false) as MeshInstance3D
+	check(hat != null and not hat.visible and hat.get_meta(&"extras", {}).get("kept") == 1.0, "a mesh's node keeps its visibility and extras")
+	var orbs := root.find_child("Orbs", true, false) as MeshInstance3D
+	check(orbs != null and orbs.mesh == null, "a mesh of no primitives draws nothing")
+	root.free()
+	model = synthetic_with("\"meshes\":[{", "\"meshes\":[{\"extras\":{\"kept\":1},")
+	if model is AvatarModel:
+		root = (AvatarScene.pack(model).scene as PackedScene).instantiate()
+		check((root.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D).mesh.has_meta(&"extras"), "a mesh keeps its extras")
+		root.free()
+	var state := GLTFState.new()
+	var doc := GLTFDocument.new()
+	doc.append_from_buffer(FileAccess.get_file_as_bytes(FIXTURES + file), "", state)
+	root = doc.generate_scene(state)
+	check(state.get_meshes().size() == 3, "an import pack does not run keeps its meshes")
+	root.free()
 
 
 ## glTF ignores a skinned mesh node's own transform: turning it changes nothing `apply` writes to the mesh.
@@ -636,10 +667,8 @@ func particle_emission() -> void:
 
 ## Whether `mesh`'s first surface holds the vertices of glTF `node`'s mesh in the glTF's order.
 func ordered(mesh: MeshInstance3D, model: AvatarModel, node: int) -> bool:
-	var glb: PackedByteArray = model.glb()
-	var length := glb.decode_u32(12)
-	var gltf: Dictionary = JSON.parse_string(glb.slice(20, 20 + length).get_string_from_utf8())
-	var bin := glb.slice(28 + length)
+	var gltf: Dictionary = JSON.parse_string(model.document().get_string_from_utf8())
+	var file: PackedByteArray = model.file()
 	var accessor: Dictionary = gltf.accessors[int(gltf.meshes[int(gltf.nodes[node].mesh)].primitives[0].attributes.POSITION)]
 	var view: Dictionary = gltf.bufferViews[int(accessor.bufferView)]
 	var vertices: PackedVector3Array = mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
@@ -647,7 +676,7 @@ func ordered(mesh: MeshInstance3D, model: AvatarModel, node: int) -> bool:
 		return false
 	for v in vertices.size():
 		var at := int(view.get("byteOffset", 0)) + 12 * v
-		if vertices[v].distance_to(Vector3(bin.decode_float(at), bin.decode_float(at + 4), bin.decode_float(at + 8))) > 1e-5:
+		if vertices[v].distance_to(Vector3(file.decode_float(at), file.decode_float(at + 4), file.decode_float(at + 8))) > 1e-5:
 			return false
 	return true
 

@@ -1,4 +1,4 @@
-## A model's scene, built once by Godot's glTF importer from `AvatarModel.glb()` and packed, then instanced with its own
+## A model's scene, built once by Godot's glTF importer from `AvatarModel.document()` and packed, then instanced with its own
 ## `AvatarEvaluator` for each avatar that wears it.
 
 
@@ -7,7 +7,10 @@ const Sps = preload("res://addons/avatar_workshop/sps.gd")
 const RenderState = preload("res://addons/avatar_workshop/render_state.gd")
 const Toon = preload("res://addons/avatar_workshop/toon.gd")
 const ToonStandard = preload("res://addons/avatar_workshop/toon_standard.gd")
-const KEPT := &"avatar_workshop_images"
+## The metas a state being imported by `pack` carries: its model, `pack`'s `decode`, and by glTF image the textures made.
+const MODEL := &"avatar_workshop_model"
+const DECODE := &"avatar_workshop_decode"
+const MADE := &"avatar_workshop_made"
 ## The meta a restyled material keeps the passes after it in while the values bound on it draw none.
 const DETACHED := &"avatar_workshop_detached"
 ## The meta a restyled material keeps what it was last drawn from in: `{values, read, known}`, the values bound on it and
@@ -22,29 +25,26 @@ const PARTICLE_KEYWORDS: Array[String] = ["_COLOROVERLAY_ON", "_COLORCOLOR_ON", 
 const PASS_STATE_PROPERTIES: Array[String] = ["_Cull", "_Culling", "_ZWrite", "_ZTest", "_SrcBlend", "_DstBlend", "_SrcBlendAlpha", "_DstBlendAlpha", "_BlendOp", "_BlendOpAlpha"]
 
 
-## Registered on load, ahead of every extension registered before it, so it sees each image before any of those fills
-## it. One registered later with `first_priority` runs ahead of it, and each image that one fills draws without
-## mipmaps; one registered later without it runs behind.
+## Ahead of Godot's own extensions, whose image decoders and mesh conversion `Importer` stands in for.
 static func _static_init() -> void:
-	GLTFDocument.register_gltf_document_extension(Keeper.new(), true)
+	GLTFDocument.register_gltf_document_extension(Importer.new(), true)
 
 
 ## `{scene, model, json, textures, cubemaps, unported, ...binding}` safe to share between instances, or `{error}` naming why the model has
-## no scene. `state` carries what the host's glTF document extensions read; the scene nodes it names are freed on
-## return. The textures are made from the images the import decodes, as the host's extensions leave them, for an
-## extension registered before this script loads or without `first_priority` (`_static_init`). Safe to call off the
-## main thread.
-static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
-	_keep_images(state)
+## no scene. `decode` returns the `Image` of an encoded glTF image's bytes, as the host would have it drawn; without it
+## a PNG, JPEG or WebP draws as it is. `state` carries what the host's glTF document extensions read, and is left
+## without its meshes; the scene nodes it names are freed on return. Safe to call off the main thread.
+static func pack(model: AvatarModel, state := GLTFState.new(), decode := decoded) -> Dictionary:
 	var doc := GLTFDocument.new()
-	var err := doc.append_from_buffer(model.glb(), "", state)
-	var decoded := _kept(state)
+	var err := parse(doc, model, state, decode)
+	var json: Dictionary = JSON.parse_string(model.model())
+	var particle_meshes := _particle_meshes(json, state.get_meshes())
+	var root := doc.generate_scene(state) as Node3D if err == OK else null
+	state.remove_meta(MODEL)
 	if err != OK:
 		return {"error": "glTF: %s" % error_string(err)}
-	var root := doc.generate_scene(state) as Node3D
 	if root == null:
 		return {"error": "glTF: no scene"}
-	var json: Dictionary = JSON.parse_string(model.model())
 	var records: Array = json.get("materials", [])
 	for i in records.size():
 		if records[i] is Dictionary:
@@ -87,13 +87,7 @@ static func pack(model: AvatarModel, state := GLTFState.new()) -> Dictionary:
 	var spaces := _root_spaces(state, root, meshes)
 	for n in root.find_children("*", "", true, false):
 		n.owner = root
-	var images := _unity_textures(state, model, decoded)
-	var particle_meshes := {}
-	var gltf_meshes_built := state.get_meshes()
-	for ps: Dictionary in json.get("particleSystems", []):
-		var m: Variant = (ps.get("renderer", {}) as Dictionary).get("m_Mesh", {}).get("mesh")
-		if (m is float or m is int) and int(m) >= 0 and int(m) < gltf_meshes_built.size() and not particle_meshes.has(int(m)):
-			particle_meshes[int(m)] = (gltf_meshes_built[int(m)] as GLTFMesh).mesh.get_mesh()
+	var images := state.get_images()
 	var textures: Array[Texture2D] = []
 	var gltf_textures := state.get_textures()
 	for i in gltf_textures.size():
@@ -344,59 +338,105 @@ static func _particles(packed: Dictionary, evaluator: AvatarEvaluator, root: Nod
 	return out
 
 
-## Has the import into `state` keep each image it decodes, whichever extension or decoder fills it.
-static func _keep_images(state: GLTFState) -> void:
-	state.set_meta(KEPT, [])
-
-
-## The images the import into `state` kept, by name; `state` stops keeping them.
-static func _kept(state: GLTFState) -> Dictionary:
+## The meshes particle systems draw, by glTF index, before the scene's import lets go of what they are built from.
+static func _particle_meshes(json: Dictionary, built: Array[GLTFMesh]) -> Dictionary:
 	var out := {}
-	for image: Image in state.get_meta(KEPT, []):
-		out[image.resource_name] = image
-	state.remove_meta(KEPT)
+	for ps: Dictionary in json.get("particleSystems", []):
+		var m: Variant = (ps.get("renderer", {}) as Dictionary).get("m_Mesh", {}).get("mesh")
+		if (m is float or m is int) and int(m) >= 0 and int(m) < built.size():
+			out[int(m)] = built[int(m)].mesh.get_mesh()
 	return out
 
 
-## Sees each image first, while it is still empty, and keeps it as the extensions and decoders after it fill it.
-class Keeper extends GLTFDocumentExtension:
-	func _parse_image_data(state: GLTFState, _data: PackedByteArray, _mime: String, image: Image) -> Error:
-		if state.has_meta(KEPT):
-			(state.get_meta(KEPT) as Array).append(image)
+static func decoded(data: PackedByteArray) -> Image:
+	var image := Image.new()
+	match data.slice(0, 4).hex_encode():
+		"89504e47":
+			image.load_png_from_buffer(data)
+		"52494646":
+			image.load_webp_from_buffer(data)
+		var head when head.begins_with("ffd8"):
+			image.load_jpg_from_buffer(data)
+	return image
+
+
+## Reads `model`'s glTF document into `state`, its textures made as Unity makes them; `state` keeps `MODEL` for the
+## scene's import.
+static func parse(doc: GLTFDocument, model: AvatarModel, state: GLTFState, decode := decoded) -> Error:
+	state.set_meta(MODEL, model)
+	state.set_meta(DECODE, decode)
+	state.set_meta(MADE, {})
+	var err := doc.append_from_buffer(model.document(), "", state)
+	state.remove_meta(DECODE)
+	state.remove_meta(MADE)
+	return err
+
+
+## Holds an import down to what the scene keeps: Godot's own holds every decoded image, a second texture of each and
+## every mesh's expanded arrays until its state is freed.
+class Importer extends GLTFDocumentExtension:
+	func _import_preflight(state: GLTFState, _extensions: PackedStringArray) -> Error:
+		if state.has_meta(MODEL):
+			state.glb_data = (state.get_meta(MODEL) as AvatarModel).file()
 		return OK
 
+	## Makes the image's texture with the mip levels Unity builds for it (`AvatarModel.mipmapped`), which Godot's
+	## runtime import leaves out, a greyscale one's RGB, which Godot would sample as linear rather than sRGB, and gives
+	## Godot one texel to hold. An image `decode` leaves empty is Godot's to decode.
+	func _parse_image_data(state: GLTFState, data: PackedByteArray, _mime: String, image: Image) -> Error:
+		if not state.has_meta(MODEL):
+			return OK
+		var drawn: Image = (state.get_meta(DECODE) as Callable).call(data)
+		if drawn == null or drawn.is_empty():
+			return OK
+		if drawn.get_format() == Image.FORMAT_L8:
+			drawn.convert(Image.FORMAT_RGB8)
+		var at := state.get_images().size()
+		state.get_meta(MADE)[at] = ImageTexture.create_from_image((state.get_meta(MODEL) as AvatarModel).mipmapped(at, drawn))
+		image.set_data(1, 1, false, Image.FORMAT_L8, PackedByteArray([0]))
+		return OK
 
-## `state`'s images, as its import decoded them (`decoded`, from `_kept`), each copied with the mip levels Unity builds
-## for it (`AvatarModel.mipmapped`), which Godot's runtime glTF import leaves out, and a greyscale one widened to RGB,
-## which Godot would sample as linear rather than sRGB. The document's `BaseMaterial3D`s take the new textures and
-## `state` drops the old. Reads no texture back from the renderer, so a worker may call it while the main thread waits.
-static func _unity_textures(state: GLTFState, model: AvatarModel, decoded: Dictionary) -> Array[Texture2D]:
-	var images := state.get_images()
-	var swapped := {}
-	var out: Array[Texture2D] = []
-	for i in images.size():
-		var image: Image = decoded.get(images[i].resource_name) if images[i] != null else null
-		if image == null or image.is_empty():
-			if images[i] != null:
-				push_error("glTF image %d was filled by an extension registered with first_priority after avatar_scene.gd loaded; it draws without mipmaps" % i)
-			out.append(images[i])
-			continue
-		image = image.duplicate()
-		if image.get_format() == Image.FORMAT_L8:
-			image.convert(Image.FORMAT_RGB8)
-		elif image.get_format() == Image.FORMAT_LA8:
-			image.convert(Image.FORMAT_RGBA8)
-		var made := ImageTexture.create_from_image(model.mipmapped(i, image))
-		made.resource_name = images[i].resource_name
-		swapped[images[i]] = made
-		out.append(made)
-	for m in state.get_materials():
-		if m is BaseMaterial3D:
-			for p in BaseMaterial3D.TEXTURE_MAX:
-				if swapped.has(m.get_texture(p)):
-					m.set_texture(p, swapped[m.get_texture(p)])
-	state.set_images(out)
-	return out
+	## The first texture is read after every image, and before the materials, which take the textures.
+	func _parse_texture_json(state: GLTFState, _json: Dictionary, _texture: GLTFTexture) -> Error:
+		if state.has_meta(MODEL):
+			place(state)
+		return OK
+
+	static func place(state: GLTFState) -> void:
+		var made: Dictionary = state.get_meta(MADE)
+		if made.is_empty():
+			return
+		var textures := state.get_images()
+		for at: int in made:
+			made[at].resource_name = textures[at].resource_name
+			textures[at] = made[at]
+		state.set_images(textures)
+		made.clear()
+
+	## Puts each mesh on its node as Godot's converter would, but frees what each was built from before building the next.
+	func _import_post(state: GLTFState, root: Node) -> Error:
+		if not state.has_meta(MODEL):
+			return OK
+		state.set_meshes([])
+		for node: ImporterMeshInstance3D in root.find_children("*", "ImporterMeshInstance3D", true, false):
+			var drawn := MeshInstance3D.new()
+			drawn.name = node.name
+			drawn.transform = node.transform
+			drawn.skin = node.skin
+			drawn.skeleton = node.skeleton_path
+			drawn.visible = node.visible
+			_copy_metas(node, drawn)
+			if node.mesh != null:
+				drawn.mesh = node.mesh.get_mesh()
+				if drawn.mesh != null:
+					_copy_metas(node.mesh, drawn.mesh)
+			node.replace_by(drawn)
+			node.free()
+		return OK
+
+	static func _copy_metas(from: Object, to: Object) -> void:
+		for key in from.get_meta_list():
+			to.set_meta(key, from.get_meta(key))
 
 
 static func _name_all(n: Node, root: Node, named: Dictionary) -> void:

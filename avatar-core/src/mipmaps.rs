@@ -4,6 +4,8 @@
 //! linear light for an sRGB texture and its alpha as stored, and rounds each level to the nearest 8-bit step as it
 //! stores it, half a step up.
 
+use std::ops::Range;
+
 use crate::model::{ImageMipmaps, MipSettings};
 use crate::srgb::{decode, encode};
 
@@ -24,33 +26,21 @@ pub fn chain(width: usize, height: usize, channels: usize, base: &[u8], srgb: bo
         Some(ImageMipmaps::Kaiser(s)) => (&kaiser_taps()[..], s),
     };
     let colour = |c: usize| srgb && c != 3;
-    let mut level = Level {
-        w: width,
-        h: height,
-        channels,
-        texels: base.iter().enumerate().map(|(i, &v)| if colour(i % channels) { decode(v as f32 / 255.0) } else { v as f32 / 255.0 }).collect(),
-    };
+    let plain: [f32; 256] = std::array::from_fn(|v| v as f32 / 255.0);
+    let linear = plain.map(decode);
+    let stored = Stored { bytes: base, channels: std::array::from_fn(|c| if colour(c) { &linear } else { &plain }) };
+    let base = Level { w: width, h: height, channels, texels: stored };
+    let mut next = (width > 1 || height > 1).then(|| base.next(taps, settings.border));
     let mut index = 0;
-    while level.w > 1 || level.h > 1 {
-        let mut next = level.down(Axis::Y, taps).down(Axis::X, taps);
-        if settings.border && level.w > 1 && level.h > 1 {
-            for (row, from) in [(0, 0), (next.h - 1, level.h - 1)] {
-                let edge = level.row(from).down(Axis::X, &BOX_TAPS);
-                next.put(&edge, 0, row);
-            }
-            for (column, from) in [(0, 0), (next.w - 1, level.w - 1)] {
-                let edge = level.column(from).down(Axis::Y, &BOX_TAPS);
-                next.put(&edge, column, 0);
-            }
-        }
+    while let Some(level) = next {
         index += 1;
         let fade = settings.fade.map_or(0.0, |[start, end]| ((index as f32 - start as f32) / (end as f32 - start as f32)).clamp(0.0, 1.0));
-        out.extend(next.texels.iter().enumerate().map(|(i, &v)| {
+        out.extend(level.texels.iter().enumerate().map(|(i, &v)| {
             let c = i % channels;
             let stored = if colour(c) { encode(v.max(0.0)) } else { v }.clamp(0.0, 1.0);
             byte(if c == 3 { stored } else { stored + (0.5 - stored) * fade })
         }));
-        level = next;
+        next = (level.w > 1 || level.h > 1).then(|| level.next(taps, settings.border));
     }
     out
 }
@@ -96,27 +86,66 @@ enum Axis {
     Y,
 }
 
-struct Level {
+struct Level<T> {
     w: usize,
     h: usize,
     channels: usize,
-    texels: Vec<f32>,
+    texels: T,
 }
 
-impl Level {
+trait Texels {
+    /// Value `i`, of channel `c`.
+    fn value(&self, i: usize, c: usize) -> f32;
+}
+
+impl Texels for Vec<f32> {
+    fn value(&self, i: usize, _c: usize) -> f32 {
+        self[i]
+    }
+}
+
+/// A base level read where it lies, as floats would weigh four times the image: its bytes, and what each byte stands
+/// for in each channel.
+struct Stored<'a> {
+    bytes: &'a [u8],
+    channels: [&'a [f32; 256]; 4],
+}
+
+impl Texels for Stored<'_> {
+    fn value(&self, i: usize, c: usize) -> f32 {
+        self.channels[c][self.bytes[i] as usize]
+    }
+}
+
+impl<T: Texels> Level<T> {
     fn at(&self, x: usize, y: usize, c: usize) -> f32 {
-        self.texels[(y * self.w + x) * self.channels + c]
+        self.texels.value((y * self.w + x) * self.channels + c, c)
+    }
+
+    fn next(&self, taps: &[f32], border: bool) -> Level<Vec<f32>> {
+        let mut next = self.down(Axis::Y, taps).down(Axis::X, taps);
+        if border && self.w > 1 && self.h > 1 {
+            for (row, from) in [(0, 0), (next.h - 1, self.h - 1)] {
+                let edge = self.part(0..self.w, from..from + 1).down(Axis::X, &BOX_TAPS);
+                next.put(&edge, 0, row);
+            }
+            for (column, from) in [(0, 0), (next.w - 1, self.w - 1)] {
+                let edge = self.part(from..from + 1, 0..self.h).down(Axis::Y, &BOX_TAPS);
+                next.put(&edge, column, 0);
+            }
+        }
+        next
     }
 
     /// Half the size along `axis` (one texel stays one), each new texel the taps' weighted sum of the texels around
     /// its centre, an index past either end reflected back into the level as Unity's filters read it.
-    fn down(&self, axis: Axis, taps: &[f32]) -> Level {
+    fn down(&self, axis: Axis, taps: &[f32]) -> Level<Vec<f32>> {
         let n = match axis {
             Axis::X => self.w,
             Axis::Y => self.h,
         };
         if n == 1 {
-            return Level { texels: self.texels.clone(), ..*self };
+            return self.part(0..self.w, 0..self.h);
         }
         let m = n / 2;
         let (w, h) = match axis {
@@ -152,17 +181,19 @@ impl Level {
         Level { w, h, channels: self.channels, texels }
     }
 
-    fn row(&self, y: usize) -> Level {
-        let stride = self.w * self.channels;
-        Level { h: 1, texels: self.texels[y * stride..(y + 1) * stride].to_vec(), ..*self }
+    fn part(&self, xs: Range<usize>, ys: Range<usize>) -> Level<Vec<f32>> {
+        let mut texels = Vec::with_capacity(xs.len() * ys.len() * self.channels);
+        for y in ys.clone() {
+            for x in xs.clone() {
+                texels.extend((0..self.channels).map(|c| self.at(x, y, c)));
+            }
+        }
+        Level { w: xs.len(), h: ys.len(), channels: self.channels, texels }
     }
+}
 
-    fn column(&self, x: usize) -> Level {
-        let texels = (0..self.h).flat_map(|y| self.texels[(y * self.w + x) * self.channels..(y * self.w + x + 1) * self.channels].to_vec()).collect();
-        Level { w: 1, texels, ..*self }
-    }
-
-    fn put(&mut self, part: &Level, x: usize, y: usize) {
+impl Level<Vec<f32>> {
+    fn put(&mut self, part: &Level<Vec<f32>>, x: usize, y: usize) {
         for py in 0..part.h {
             for px in 0..part.w {
                 let at = ((y + py) * self.w + x + px) * self.channels;
@@ -185,12 +216,11 @@ mod tests {
         assert_eq!(&chain[16..], &[188, 188, 188, 128]);
     }
 
-    /// Every box level of an odd, non-square texture of differing texels against the float average of the base
+    /// Every box level of an odd, non-square texture, and of ones a texel wide and high, of differing texels against the float average of the base
     /// texels each covers, for RGB and RGBA, sRGB and linear.
     #[test]
     fn every_box_level_is_the_average_of_the_base_it_covers() {
-        for (channels, srgb) in [(3, true), (4, true), (4, false)] {
-            let (w, h) = (12, 5);
+        for ((w, h), channels, srgb) in [((12, 5), 3, true), ((12, 5), 4, true), ((12, 5), 4, false), ((1, 4), 3, false), ((4, 1), 3, false)] {
             let base: Vec<u8> = (0..w * h * channels).map(|i| ((i * 97 + i / 7 * 31) % 256) as u8).collect();
             let chain = chain(w, h, channels, &base, srgb, None);
             let (mut lw, mut lh, mut at, mut span) = (w, h, 0, (1, 1));

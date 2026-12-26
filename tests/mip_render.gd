@@ -158,9 +158,8 @@ func run() -> void:
 		quit(1)
 		return
 	var state := GLTFState.new()
-	AvatarScene._keep_images(state)
-	check(GLTFDocument.new().append_from_buffer((model as AvatarModel).glb(), "", state) == OK, "the document reads")
-	var textures := AvatarScene._unity_textures(state, model, AvatarScene._kept(state))
+	check(AvatarScene.parse(GLTFDocument.new(), model, state) == OK, "the document reads")
+	var textures := state.get_images()
 	var first := textures.size() - pngs.size()
 	check(textures.slice(first, textures.size() - 1).all(func(t: Texture2D) -> bool: return t != null and t.get_image().has_mipmaps()), "every image with levels is mipmapped")
 	check(not textures[-1].get_image().has_mipmaps(), "an image without levels has none")

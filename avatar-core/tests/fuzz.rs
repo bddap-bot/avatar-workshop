@@ -44,7 +44,7 @@ impl Seed {
         Seed {
             json: serde_json::from_slice(&bytes[20..20 + len]).unwrap(),
             references: references(&avatar.model),
-            bin: avatar.bin,
+            bin: avatar.bin.to_vec(),
             bytes,
         }
     }

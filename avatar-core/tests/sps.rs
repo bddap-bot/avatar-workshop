@@ -118,6 +118,7 @@ fn avatar(sockets: &[Placed]) -> Avatar {
 
 fn file(sockets: &[Placed]) -> Vec<u8> {
     let mut a = fixture::avatar();
+    let mut bin = a.bin.to_vec();
     let g = &mut a.gltf;
     let top = g["scenes"][0]["nodes"][0].as_u64().unwrap() as usize;
     let count = |g: &serde_json::Map<String, serde_json::Value>, k: &str| g.get(k).and_then(|v| v.as_array()).map_or(0, |v| v.len());
@@ -131,23 +132,24 @@ fn file(sockets: &[Placed]) -> Vec<u8> {
         g.entry("bufferViews").or_insert(json!([])).as_array_mut().unwrap().push(view);
         count(g, "bufferViews") - 1
     };
-    let image_view = push_bin(&mut a.bin, g, &bake_png(64));
+    let image_view = push_bin(&mut bin, g, &bake_png(64));
     let floats = |v: &[f32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
-    let positions = push_bin(&mut a.bin, g, &floats(&rest().iter().flat_map(|p| p.to_array()).collect::<Vec<_>>()));
-    let normals = push_bin(&mut a.bin, g, &floats(&rest().iter().flat_map(|p| Vec3::new(p.x, p.y, 0.0).normalize().to_array()).collect::<Vec<_>>()));
-    let tangents = push_bin(&mut a.bin, g, &floats(&rest().iter().flat_map(|_| [0.0, 0.0, 1.0, 1.0]).collect::<Vec<_>>()));
-    let uvs = push_bin(&mut a.bin, g, &floats(&(0..RINGS).flat_map(|r| (0..AROUND).flat_map(move |k| [k as f32 / AROUND as f32, r as f32 / (RINGS - 1) as f32])).collect::<Vec<_>>()));
+    let positions = push_bin(&mut bin, g, &floats(&rest().iter().flat_map(|p| p.to_array()).collect::<Vec<_>>()));
+    let normals = push_bin(&mut bin, g, &floats(&rest().iter().flat_map(|p| Vec3::new(p.x, p.y, 0.0).normalize().to_array()).collect::<Vec<_>>()));
+    let tangents = push_bin(&mut bin, g, &floats(&rest().iter().flat_map(|_| [0.0, 0.0, 1.0, 1.0]).collect::<Vec<_>>()));
+    let uvs = push_bin(&mut bin, g, &floats(&(0..RINGS).flat_map(|r| (0..AROUND).flat_map(move |k| [k as f32 / AROUND as f32, r as f32 / (RINGS - 1) as f32])).collect::<Vec<_>>()));
     let quads = (0..RINGS - 1).flat_map(|r| (0..AROUND).flat_map(move |k| {
         let at = |r: usize, k: usize| (r * AROUND + k % AROUND) as u16;
         [at(r, k), at(r, k + 1), at(r + 1, k + 1), at(r, k), at(r + 1, k + 1), at(r + 1, k)]
     }));
     let indices: Vec<u16> = quads.collect();
-    let index_view = push_bin(&mut a.bin, g, &indices.iter().flat_map(|i| i.to_le_bytes()).collect::<Vec<u8>>());
-    let marker = push_bin(&mut a.bin, g, &floats(&[-0.005, 0.0, 0.0, 0.005, 0.0, 0.0, 0.0, 0.005, 0.0]));
-    while a.bin.len() % 4 != 0 {
-        a.bin.push(0);
+    let index_view = push_bin(&mut bin, g, &indices.iter().flat_map(|i| i.to_le_bytes()).collect::<Vec<u8>>());
+    let marker = push_bin(&mut bin, g, &floats(&[-0.005, 0.0, 0.0, 0.005, 0.0, 0.0, 0.0, 0.005, 0.0]));
+    while bin.len() % 4 != 0 {
+        bin.push(0);
     }
-    g["buffers"][0]["byteLength"] = json!(a.bin.len());
+    g["buffers"][0]["byteLength"] = json!(bin.len());
+    a.bin = bin.into();
     let image = count(g, "images");
     g.entry("images").or_insert(json!([])).as_array_mut().unwrap().push(json!({ "bufferView": image_view, "mimeType": "image/png" }));
     let texture = count(g, "textures");

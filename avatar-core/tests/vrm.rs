@@ -1,6 +1,7 @@
 mod vrm_harness;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use avatar_core::model::{HumanBodyBone, ImageIndex, LipSync, MaterialProperty, ShaderFamily, SourceFormat};
 use avatar_core::physbones::Nodes;
@@ -15,7 +16,9 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 fn source(name: &str) -> (serde_json::Map<String, Value>, Vec<u8>) {
-    glb::parts(&std::fs::read(fixture(&format!("{name}.vrm"))).unwrap()).unwrap()
+    let file = std::fs::read(fixture(&format!("{name}.vrm"))).unwrap();
+    let (gltf, bin) = glb::parts(Arc::new(file)).unwrap();
+    (gltf, bin.to_vec())
 }
 
 fn import(name: &str) -> Avatar {
@@ -61,7 +64,7 @@ fn skinning_and_blendshapes_survive() {
         }
         assert_eq!(src["accessors"], avatar.gltf["accessors"], "{name}");
         assert_eq!(src["skins"], avatar.gltf["skins"], "{name}");
-        assert!(avatar.bin == bin, "{name}: the binary chunk changed");
+        assert!(*avatar.bin == *bin, "{name}: the binary chunk changed");
     }
 }
 
@@ -399,7 +402,7 @@ fn a_0x_scene_turns_whole() {
     let half = glam::Quat::from_xyzw(0.0, 1.0, 0.0, 0.0);
     let sources = ["crimsom-0.x", "godette-0.x"].map(|name| (name, std::fs::read(fixture(&format!("{name}.vrm"))).unwrap()));
     for (name, bytes) in sources.into_iter().chain([("spring-skinned-root-0.x", synthetic("spring-skinned-root-0.x"))]) {
-        let (src, _) = glb::parts(&bytes).unwrap();
+        let (src, _) = glb::parts(Arc::new(bytes.clone())).unwrap();
         let before = { let n = Nodes::of(&src).unwrap(); n.world(&n.rest) };
         let avatar = importer::import(&bytes).unwrap();
         let after = { let n = Nodes::read(&avatar).unwrap(); n.world(&n.rest) };
@@ -637,7 +640,7 @@ fn chain(first: usize, count: usize, start: [f32; 3], step: [f32; 3], scale: f32
 /// `vrm` with its scene led by two skinned mesh nodes: a leaf, then one placed off the origin whose skinned child
 /// parents the skeleton.
 fn skinned_roots(vrm: &[u8]) -> Vec<u8> {
-    let (mut gltf, _) = glb::parts(vrm).unwrap();
+    let (mut gltf, _) = glb::parts(Arc::new(vrm.to_vec())).unwrap();
     let mut bin = Vec::new();
     for p in [[0.0f32, 0.0, 0.0], [0.1, 0.0, 0.0], [0.0, 0.1, 0.0]] {
         bin.extend(p.iter().flat_map(|x| x.to_le_bytes()));

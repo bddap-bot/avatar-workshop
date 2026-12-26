@@ -190,13 +190,13 @@ for Linux x86_64 and arm64, Windows x86_64 and Android arm64. `avatar-godot/inst
 host; another target is `cargo build --release --target <triple>` in `avatar-godot/` with that target's linker, into the workspace's `target/<triple>/release/`.
 
 - `AvatarModel.read(bytes)` returns the model a `.glb` with `AW_avatar` holds, or a VRM's through the
-  importer, or the reason it refuses as a string. `glb()` is the glTF binary the model's indices name and
-  `model()` the `AW_avatar` extension as JSON. Both are safe off the main thread.
+  importer, or the reason it refuses as a string. `document()` is the JSON of the glTF document the model's indices
+  name, whose first buffer is `file()`, the bytes read, which the model shares; `model()` is the `AW_avatar` extension
+  as JSON. All are safe off the main thread.
 - `AvatarModel.release_freed()` at the end of the thread that read a file gives the system back what the read freed,
   which glibc keeps otherwise: gigabytes over a few large files.
 - `AvatarScene.pack(model)` (`addons/avatar_workshop/avatar_scene.gd`) builds the model's scene once with Godot's
-  glTF importer, each image as the import decoded it (a host's `GLTFDocumentExtension` may change it, registered
-  before `avatar_scene.gd` loads or without `first_priority`) given mipmaps and a greyscale one widened to RGB so Godot reads it as sRGB, and packs it with what binds an evaluator to it, or returns `{error}`; `AvatarScene.instance(packed)`
+  glTF importer, each image as the host's `decode` returns it (a third argument, for a host that shrinks or refuses images) given mipmaps and a greyscale one widened to RGB so Godot reads it as sRGB, and packs it with what binds an evaluator to it, or returns `{error}`; `AvatarScene.instance(packed)`
   instantiates it with its own evaluator, `{root, evaluator}`, for each avatar wearing the model. It draws each
   lilToon and Poiyomi record with `toon.gd` (below), each VRChat Mobile Toon Standard one with `toon_standard.gd`, and every other record that is neither MToon nor a Unity particle shader's with its glTF fallback,
   but a record of a shader no port covers (an unknown family, or a VRChat mobile shader without a port of its own) by

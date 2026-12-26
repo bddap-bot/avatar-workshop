@@ -23,7 +23,7 @@ fn main() {
         println!("unsupported\t{}\t{}", u.count, u.kind);
     }
     if args.iter().any(|a| a == "--bend") {
-        let (gltf, bin) = avatar_core::glb::parts(&std::fs::read(&args[1]).unwrap()).unwrap();
+        let (gltf, bin) = avatar_core::glb::parts(std::sync::Arc::new(std::fs::read(&args[1]).unwrap())).unwrap();
         let (worst, moved) = vrm_harness::bend(&gltf, &bin, &avatar);
         println!("bend: skinned vertices within {worst:e} m of the source's, moved up to {moved:.3} m");
     }

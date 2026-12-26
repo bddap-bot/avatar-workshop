@@ -7,6 +7,7 @@ mod springs;
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 
 use glam::{Quat, Vec3};
 use serde_json::{Map, Value};
@@ -129,7 +130,12 @@ fn xyz(v: Option<&Value>) -> Option<Vec3> {
 
 /// Reads a VRM 0.x or 1.0 file into the model.
 pub fn import(bytes: &[u8]) -> Result<Avatar, Error> {
-    let (mut gltf, bin) = glb::parts(bytes).map_err(Error::Glb)?;
+    import_file(Arc::new(bytes.to_vec()))
+}
+
+/// [`import`], the avatar's binary chunk left in `file`.
+pub fn import_file(file: glb::File) -> Result<Avatar, Error> {
+    let (mut gltf, bin) = glb::parts(file).map_err(Error::Glb)?;
     let exts = gltf.get("extensions").cloned().unwrap_or(Value::Null);
     let (version, vrm) = match (exts.get("VRMC_vrm"), exts.get("VRM")) {
         (Some(v), _) => (Version::V1, v.clone()),

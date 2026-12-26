@@ -1938,7 +1938,7 @@ pub fn avatar() -> Avatar {
     let model = model();
     assert_eq!(model.nodes.len(), NODE_COUNT as usize);
     let (gltf, bin) = gltf(model.materials.len());
-    Avatar { gltf, bin, model }
+    Avatar { gltf, bin: bin.into(), model }
 }
 
 fn descriptor_colliders() -> DescriptorColliders {
