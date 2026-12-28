@@ -37,6 +37,11 @@ pub struct Look {
     pub pivot: Vec3,
     /// The glTF mesh a mesh renderer draws.
     pub mesh: Option<u32>,
+    /// A stretched billboard's length: this many times its size, and this many metres for each metre a second.
+    pub length_scale: f32,
+    pub speed_scale: f32,
+    /// The share of the view's height a billboard may span.
+    pub max_size: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +108,24 @@ impl MinMax {
             MinMax::Curves(s, a, b) => s * lerp(a.evaluate(t), b.evaluate(t), r),
             MinMax::Constants(a, b) => lerp(*a, *b, r),
         }
+    }
+}
+
+/// A curve for each axis, or the first for all.
+#[derive(Clone, Debug)]
+struct Axes {
+    curves: [MinMax; 3],
+    separate: bool,
+}
+
+impl Axes {
+    fn read(f: &BTreeMap<String, Serialized>, names: [&str; 3]) -> Axes {
+        Axes { curves: names.map(|name| MinMax::read(f.get(name))), separate: matches!(f.get("separateAxes"), Some(Serialized::Bool(true))) }
+    }
+
+    fn size(&self, t: f32, r: f32) -> Vec3 {
+        let x = self.curves[0].at(t, r);
+        if self.separate { Vec3::new(x, self.curves[1].at(t, r), self.curves[2].at(t, r)) } else { Vec3::splat(x) }
     }
 }
 
@@ -265,9 +288,11 @@ struct Spec {
     limit: Option<Limit>,
     inherit: Option<(Inherit, MinMax)>,
     noise: Option<Noise>,
-    size_over: Option<([MinMax; 3], bool)>,
-    rotation_over: Option<([MinMax; 3], bool)>,
+    size_over: Option<Axes>,
+    rotation_over: Option<Axes>,
     color_over: Option<Colors>,
+    size_by: Option<(Axes, [f32; 2])>,
+    color_by: Option<(Colors, [f32; 2])>,
     subs: Vec<SubEmitter>,
     look: Look,
 }
@@ -414,6 +439,15 @@ impl Particles {
         }
     }
 
+    /// Clears every particle and emitter; the next step plays each active system from its start.
+    pub fn restart(&mut self) {
+        self.particles.iter_mut().for_each(Vec::clear);
+        self.emitters.clear();
+        self.was_active.fill(false);
+        self.scroll.fill([0.0; 2]);
+        self.worlds.clear();
+    }
+
     pub fn len(&self) -> usize {
         self.specs.len()
     }
@@ -480,13 +514,20 @@ impl Particles {
                     Space::Local => (world.point(p.position), world.rotation * p.moving),
                 };
                 let mut size = p.size * scale;
-                if let Some((curves, separate)) = &spec.size_over {
-                    let x = curves[0].at(t, r);
-                    size *= if *separate { Vec3::new(x, curves[1].at(t, r), curves[2].at(t, r)) } else { Vec3::splat(x) };
+                if let Some(axes) = &spec.size_over {
+                    size *= axes.size(t, r);
                 }
                 let mut color = p.color;
                 if let Some(c) = &spec.color_over {
                     color *= c.at(t, r);
+                }
+                // Read in the space the system simulates in, which its node scales.
+                let speed = if spec.space == Space::Local && scale > 0.0 { p.moving.length() / scale } else { p.moving.length() };
+                if let Some((axes, range)) = &spec.size_by {
+                    size *= axes.size(within(speed, *range), r);
+                }
+                if let Some((c, range)) = &spec.color_by {
+                    color *= c.at(within(speed, *range), r);
                 }
                 let own = Quat::from_euler(EulerRot::YXZ, p.rotation.y, p.rotation.x, p.rotation.z);
                 let aligned = match spec.look.alignment {
@@ -582,7 +623,7 @@ impl Particles {
             }
             p.moving = v;
             p.position += v * dt;
-            if let Some((c, separate)) = &spec.rotation_over {
+            if let Some(Axes { curves: c, separate }) = &spec.rotation_over {
                 let z = c[2].at(t, r);
                 p.rotation += if *separate { Vec3::new(c[0].at(t, r), c[1].at(t, r), z) } else { Vec3::new(0.0, 0.0, z) } * dt;
             }
@@ -626,14 +667,16 @@ impl Particles {
             if t1 <= 0.0 {
                 continue;
             }
+            // A particle's death plays the system once, though it loops.
+            let looping = spec.looping && self.emitters[k].at.is_none();
             let d = spec.duration.max(1e-4);
             let a = t0.max(0.0);
-            if !spec.looping && a >= d {
+            if !looping && a >= d {
                 self.emitters[k].emitting = false;
                 continue;
             }
-            let b = if spec.looping { t1 } else { t1.min(d) };
-            let tn = if spec.looping { (a % d) / d } else { a / d };
+            let b = if looping { t1 } else { t1.min(d) };
+            let tn = if looping { (a % d) / d } else { a / d };
             let travel = self.emitters[k].last.map_or(Vec3::ZERO, |l| origin.translation - l);
             let moved = travel.length();
             let velocity = if real > 0.0 { travel / real } else { Vec3::ZERO };
@@ -643,15 +686,15 @@ impl Particles {
             e.carry += spec.rate.at(tn, r1) * (b - a) + spec.rate_distance.at(tn, r2) * moved;
             let mut count = e.carry.floor().max(0.0) as usize;
             e.carry -= count as f32;
-            if !spec.looping && t1 >= d {
+            if !looping && t1 >= d {
                 e.emitting = false;
             }
             for burst in &spec.bursts {
-                for (lo, hi) in loop_spans(a, b, d, spec.looping) {
-                    let end = hi >= d && !spec.looping;
+                for (lo, hi) in loop_spans(a, b, d, looping) {
+                    let end = hi >= d && !looping;
                     let interval = burst.interval.max(1e-4);
                     let first = ((lo - burst.time) / interval).ceil().max(0.0) as u32;
-                    for c in first.. {
+                    for c in (first..u32::MAX).take(MAX_CYCLES) {
                         let tb = burst.time + c as f32 * interval;
                         if burst.cycles > 0 && c >= burst.cycles || tb > hi || tb == hi && !end {
                             break;
@@ -800,6 +843,14 @@ fn value_noise(q: Vec3) -> Vec3 {
     let face = |dz: i32| edge(0, dz).lerp(edge(1, dz), w.y);
     face(0).lerp(face(1), w.z)
 }
+
+/// How far `value` lies through `range`, 0 to 1.
+fn within(value: f32, [low, high]: [f32; 2]) -> f32 {
+    if high > low { ((value - low) / (high - low)).clamp(0.0, 1.0) } else { (value > low) as u8 as f32 }
+}
+
+/// The most cycles of one burst a step plays, which only a file's absurd speed and interval pass.
+const MAX_CYCLES: usize = 10_000;
 
 fn loop_spans(a: f32, b: f32, d: f32, looping: bool) -> Vec<(f32, f32)> {
     if !looping {
@@ -955,9 +1006,15 @@ impl Spec {
             scroll: mm(&f, "scrollSpeed"),
             amount: if f.contains_key("positionAmount") { mm(&f, "positionAmount") } else { MinMax::Constant(1.0) },
         });
-        let size_over = enabled("SizeModule").map(|f| ([mm(&f, "curve"), mm(&f, "y"), mm(&f, "z")], matches!(f.get("separateAxes"), Some(Serialized::Bool(true)))));
-        let rotation_over = enabled("RotationModule").map(|f| ([mm(&f, "x"), mm(&f, "y"), mm(&f, "curve")], matches!(f.get("separateAxes"), Some(Serialized::Bool(true)))));
+        let size_over = enabled("SizeModule").map(|f| Axes::read(&f, ["curve", "y", "z"]));
+        let rotation_over = enabled("RotationModule").map(|f| Axes::read(&f, ["x", "y", "curve"]));
         let color_over = enabled("ColorModule").map(|f| Colors::read(f.get("gradient")));
+        let range = |f: &BTreeMap<String, Serialized>| match f.get("range") {
+            Some(Serialized::Vector2(v)) => *v,
+            _ => [0.0, 1.0],
+        };
+        let size_by = enabled("SizeBySpeedModule").map(|f| (Axes::read(&f, ["curve", "y", "z"]), range(&f)));
+        let color_by = enabled("ColorBySpeedModule").map(|f| (Colors::read(f.get("gradient")), range(&f)));
         let subs = enabled("SubModule")
             .and_then(|f| match f.get("subEmitters") {
                 Some(Serialized::Array(items)) => Some(
@@ -1007,6 +1064,9 @@ impl Spec {
             },
             pivot,
             mesh,
+            length_scale: float(r.get("m_LengthScale")).unwrap_or(2.0),
+            speed_scale: float(r.get("m_VelocityScale")).unwrap_or(0.0),
+            max_size: float(r.get("m_MaxParticleSize")).unwrap_or(0.5),
         };
         Spec {
             node: p.node.0 as usize,
@@ -1043,6 +1103,8 @@ impl Spec {
             size_over,
             rotation_over,
             color_over,
+            size_by,
+            color_by,
             subs,
             look,
         }

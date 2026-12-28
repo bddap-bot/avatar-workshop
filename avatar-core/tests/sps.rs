@@ -10,7 +10,7 @@ use std::path::Path;
 use avatar_core::evaluate::{Evaluator, Input};
 use avatar_core::model::{CompareFunction, Cull, Material, MaterialIndex, MaterialProperty, Node, NodeIndex, Renderer, ShaderFamily, TextureIndex, TextureProperty};
 use avatar_core::physbones::Transform;
-use avatar_core::sps::{self, Bend, Reach, Rule, Rules, Socket};
+use avatar_core::sps::{self, Bend, Reach, Rule, Rules, Sample, Socket};
 use avatar_core::Avatar;
 use glam::{Quat, Vec3};
 use serde_json::json;
@@ -246,24 +246,9 @@ fn frame(avatar: &Avatar, others: &[Socket]) -> Option<Bend> {
     e.output().plugs[0].clone()
 }
 
-/// Where a rest vertex at `rest` (in the plug's frame, world metres, blendshapes applied) lands under `b`, as
-/// `sps.gdshaderinc` places it.
-fn bend(b: &Bend, rest: Vec3) -> Vec3 {
-    let d = rest.z.max(0.0);
-    let u = (d / b.span).clamp(0.0, 1.0) * (sps::SAMPLES - 1) as f32;
-    let k = (u as usize).min(sps::SAMPLES - 2);
-    let f = u - k as f32;
-    let (s0, s1) = (&b.samples[k], &b.samples[k + 1]);
-    let forward = s0.forward.lerp(s1.forward, f).normalize();
-    let up = s0.up.lerp(s1.up, f);
-    let up = (up - forward * up.dot(forward)).normalize();
-    let axis = s0.position.lerp(s1.position, f) + forward * (d - b.span).max(0.0);
-    axis + (up.cross(forward) * rest.x + up * rest.y) * (s0.radius + (s1.radius - s0.radius) * f)
-}
-
 /// The bent axis point nearest `to`, scanning the plug's length in tenth-millimetre steps.
 fn nearest_on_axis(b: &Bend, to: Vec3) -> (f32, f32) {
-    (0..=(LENGTH * 10000.0) as usize).map(|i| i as f32 / 10000.0).map(|d| (d, bend(b, Vec3::new(0.0, 0.0, d)).distance(to))).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap()
+    (0..=(LENGTH * 10000.0) as usize).map(|i| i as f32 / 10000.0).map(|d| (d, b.place(Vec3::new(0.0, 0.0, d)).0.distance(to))).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap()
 }
 
 #[test]
@@ -274,6 +259,7 @@ fn a_plug_reads_its_bake_exactly() {
     let n = RINGS * AROUND;
     let r = a.model.renderers.len();
     assert_eq!((p.renderer, e.markers().collect::<Vec<_>>()), (r - 2, vec![r - 1, r - 3]), "the plug, then its socket's and resolver's markers, which no runtime draws");
+    assert!(e.shown(p.renderer) && e.markers().all(|r| !e.shown(r)));
     assert_eq!((p.vertices, p.shapes, p.texels.len()), (n, 1, 6 * n));
     for (v, r) in rest().iter().enumerate() {
         let radial = Vec3::new(r.x, r.y, 0.0).normalize();
@@ -294,20 +280,20 @@ fn a_straight_plug_bends_into_a_socket_in_front_of_it() {
     let straight = socket.distance(BASE);
     assert!(along > straight && along < straight * 1.2, "the axis reaches the socket {along} m along the plug, {straight} m in a straight line");
     for (v, r) in rest().iter().enumerate() {
-        let bent = bend(&f, *r);
+        let bent = f.place(*r).0;
         if r.z == 0.0 {
             assert!(bent.distance(BASE + *r) < 1e-5, "vertex {v} at the base stays at its rest place");
         }
         if r.z > along + 0.1 * LENGTH + f.span / (sps::SAMPLES - 1) as f32 {
-            let axis = bend(&f, Vec3::new(0.0, 0.0, r.z));
+            let axis = f.place(Vec3::new(0.0, 0.0, r.z)).0;
             assert!(bent.distance(axis) < 1e-6, "vertex {v} more than a tenth of the plug past the hole narrows to its axis");
         }
         if r.z < along - 0.02 {
-            let axis = bend(&f, Vec3::new(0.0, 0.0, r.z));
+            let axis = f.place(Vec3::new(0.0, 0.0, r.z)).0;
             assert!((bent.distance(axis) - RADIUS).abs() < 1e-4, "vertex {v} before the socket keeps the plug's radius");
         }
     }
-    let into = (bend(&f, Vec3::new(0.0, 0.0, along + 0.002)) - bend(&f, Vec3::new(0.0, 0.0, along - 0.002))).normalize();
+    let into = (f.place(Vec3::new(0.0, 0.0, along + 0.002)).0 - f.place(Vec3::new(0.0, 0.0, along - 0.002)).0).normalize();
     assert!(into.dot(Vec3::Z) > 0.999, "the plug enters along the socket's axis, {into}");
 }
 
@@ -439,7 +425,7 @@ fn a_tip_runs_a_tenth_of_its_length_past_a_hole_only_with_overrun() {
     for (overrun, past) in [(true, 0.1 * LENGTH), (false, 0.0)] {
         let p = Reach { overrun, ..plug() };
         let b = sps::table(&p, &sps::chain(&p, &rules(), &[hole.clone()], &[]), LENGTH).expect("the plug bends");
-        let tip = bend(&b, Vec3::new(0.0, 0.0, LENGTH));
+        let tip = b.place(Vec3::new(0.0, 0.0, LENGTH)).0;
         assert!(tip.distance(Vec3::new(0.0, 0.0, 0.1 + past)) < 1e-4, "overrun {overrun}: tip {tip}");
     }
 }
@@ -453,4 +439,51 @@ fn an_avatar_that_let_go_of_its_file_bends_alike() {
     let texels = |a: &Avatar| Evaluator::new(a).unwrap().plugs().iter().map(|p| p.texels.clone()).collect::<Vec<_>>();
     assert_eq!(texels(&avatar).len(), 1);
     assert_eq!(texels(&avatar), texels(&whole));
+}
+
+#[test]
+fn a_plugs_vertices_land_on_its_curve_turned_with_it() {
+    let a = avatar(&[ahead()]);
+    let mut e = Evaluator::new(&a).unwrap();
+    e.evaluate(&Input { dt: 1.0 / 60.0, root: Transform::IDENTITY, poses: &[], held: &[], senders: &[], hands: &[], sockets: &[] });
+    let (plug, bend) = (&e.plugs()[0], e.output().plugs[0].as_ref().unwrap());
+    let moved = (SHAPE_NOW - SHAPE_AT_BAKE) / 100.0;
+    for (v, r) in rest().iter().enumerate() {
+        let bent = plug.bent(bend, v).expect("every vertex bends");
+        let (position, frame) = bend.place(*r + SHAPE_DELTAS[0] * moved);
+        assert_eq!((bent.weight, bent.position), (1.0, position), "vertex {v}, its blendshape applied");
+        let radial = Vec3::new(r.x, r.y, 0.0).normalize();
+        assert!(bent.normal.distance((frame * (radial + SHAPE_DELTAS[1] * moved)).normalize()) < 1e-5, "vertex {v}'s normal");
+        assert!(bent.tangent.distance((frame * (Vec3::Z + SHAPE_DELTAS[2] * moved)).normalize()) < 1e-5, "vertex {v}'s tangent");
+    }
+    let half = Bend { weight: 0.5, ..bend.clone() };
+    assert_eq!(plug.bent(&half, 0).unwrap().weight, 0.5);
+    let grown = Bend { scale: 2.0, ..bend.clone() };
+    assert_eq!(plug.bent(&grown, 5).unwrap().position, bend.place((rest()[5] + SHAPE_DELTAS[0] * moved) * 2.0).0, "a plug scaled since its bake");
+    let mut second = plug.clone();
+    second.texels.extend_from_within(3 * plug.vertices..);
+    let spread = Bend { shapes: vec![0.0, moved], ..bend.clone() };
+    assert_eq!(second.bent(&spread, 5), plug.bent(bend, 5), "each blendshape has its own deltas");
+    let mut still = plug.clone();
+    still.texels[4] = [0.0; 4];
+    still.texels[3 * plug.vertices + 4] = [0.0; 4];
+    assert_eq!(still.bent(bend, 1).unwrap().normal, Vec3::ZERO, "a bake may hold no normal");
+    still.texels[0][3] = 0.0;
+    assert_eq!(still.bent(bend, 0), None, "a vertex the bake holds still keeps its own pose");
+}
+
+#[test]
+fn a_bend_carries_a_cross_section_turned_with_its_curve() {
+    let sample = Sample { position: Vec3::new(1.0, 2.0, 3.0), forward: Vec3::X, up: Vec3::Y, radius: 0.5 };
+    let bend = Bend { weight: 1.0, scale: 1.0, span: 0.2, samples: [sample; sps::SAMPLES], shapes: vec![] };
+    let (position, frame) = bend.place(Vec3::new(0.1, 0.2, 0.7));
+    assert!(position.distance(Vec3::new(1.5, 2.1, 2.95)) < 1e-6, "half the cross-section, half a metre past the span: {position}");
+    assert!((frame * Vec3::X).distance(Vec3::NEG_Z) < 1e-6 && (frame * Vec3::Y).distance(Vec3::Y) < 1e-6 && (frame * Vec3::Z).distance(Vec3::X) < 1e-6);
+
+    let start = Sample { position: Vec3::ZERO, forward: Vec3::Z, up: Vec3::Y, radius: 1.0 };
+    let end = Sample { position: Vec3::new(1.0, 0.0, 1.0), forward: Vec3::X, up: Vec3::Z, radius: 3.0 };
+    let bend = Bend { span: (sps::SAMPLES - 1) as f32, samples: std::array::from_fn(|k| if k == 0 { start } else { end }), ..bend };
+    let (position, frame) = bend.place(Vec3::new(0.0, 1.0, 0.5));
+    let up = Vec3::new(-1.0, 2.0, 1.0) / 6.0f32.sqrt();
+    assert!(position.distance(Vec3::new(0.5, 0.0, 0.5) + up * 2.0) < 1e-6 && (frame * Vec3::Y).distance(up) < 1e-6, "half way between two samples: {position}");
 }

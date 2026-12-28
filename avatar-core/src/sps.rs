@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use glam::Vec3;
+use glam::{Mat3, Vec3, Vec4};
 
 use crate::animator::material_default;
 use crate::model::{Material, MaterialProperty};
@@ -125,6 +125,35 @@ pub struct Bend {
     pub shapes: Vec<f32>,
 }
 
+impl Bend {
+    /// Where a point `rest` of the plug's frame lands, in world metres at rest and in the world bent, and the frame it
+    /// is carried in there, its Z along the curve.
+    pub fn place(&self, rest: Vec3) -> (Vec3, Mat3) {
+        let along = rest.z.max(0.0);
+        let u = (along / self.span).clamp(0.0, 1.0) * (SAMPLES - 1) as f32;
+        let k = (u as usize).min(SAMPLES - 2);
+        let f = u - k as f32;
+        let (a, b) = (&self.samples[k], &self.samples[k + 1]);
+        let forward = a.forward.lerp(b.forward, f).normalize();
+        let up = a.up.lerp(b.up, f);
+        let up = (up - forward * up.dot(forward)).normalize();
+        let frame = Mat3::from_cols(up.cross(forward), up, forward);
+        let axis = a.position.lerp(b.position, f) + forward * (along - self.span).max(0.0);
+        (axis + frame * Vec3::new(rest.x, rest.y, 0.0) * (a.radius + (b.radius - a.radius) * f), frame)
+    }
+}
+
+/// A plug's vertex as its bend leaves it, in the world.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bent {
+    /// How far the vertex goes from its own pose to this, above 0 and at most 1.
+    pub weight: f32,
+    pub position: Vec3,
+    /// Unit, or zero where the bake holds none.
+    pub normal: Vec3,
+    pub tangent: Vec3,
+}
+
 /// A plug's static part: its renderer, the materials that bend it, and its rest pose as a shader reads it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plug {
@@ -144,6 +173,22 @@ pub struct Plug {
     at_bake: Vec<f32>,
     overrun: Prop,
     weights: Vec<Prop>,
+}
+
+impl Plug {
+    /// Vertex `v` as `bend` leaves it, which `sps.gdshaderinc` computes on the GPU; none for one that does not bend.
+    pub fn bent(&self, bend: &Bend, v: usize) -> Option<Bent> {
+        let weight = bend.weight * self.texels[3 * v][3];
+        if weight <= 0.0 {
+            return None;
+        }
+        let [position, normal, tangent] = std::array::from_fn(|k| {
+            let at = |shape: usize| Vec4::from(self.texels[3 * (shape * self.vertices + v) + k]).truncate();
+            bend.shapes.iter().enumerate().fold(at(0), |sum, (s, change)| sum + at(s + 1) * change)
+        });
+        let (position, frame) = bend.place(position * bend.scale);
+        Some(Bent { weight, position, normal: (frame * normal).normalize_or_zero(), tangent: (frame * tangent).normalize_or_zero() })
+    }
 }
 
 /// A material property as the frame leaves it: the animator's value where it binds one, else the material's.

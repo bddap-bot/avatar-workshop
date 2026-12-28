@@ -146,7 +146,7 @@ natively, as a Godot extension, or compiled to WebAssembly. A runtime does not r
 `avatar_core::particles` plays a system when its node becomes active in the hierarchy and `playOnAwake` is set, and
 clears it when the node goes inactive. A system another names as a sub-emitter plays only as that: a birth
 sub-emitter starts at each new particle of its parent and follows it while it lives, a death sub-emitter plays
-where a parent particle dies. Simulated: the main module's duration, looping, start delay, simulation speed,
+once where a parent particle dies. Simulated: the main module's duration, looping, start delay, simulation speed,
 local or world space, hierarchy, local and shape scaling, random seed, maximum particles, start lifetime, speed, size and rotation
 (each in 3D), colour and gravity modifier, every min-max curve and gradient mode; emission's rate over time and
 distance and bursts with cycles, interval and probability; the shape module's sphere, hemisphere, cone, cone volume,
@@ -162,20 +162,21 @@ as a velocity a particle does not keep, from a smooth value-noise field over the
 the strength (per axis where separate) and position amount over lifetime, at a mean speed of twice the strength under damping and times the frequency without it,
 summed over up to four octaves, each scaled in strength by the octave multiplier and in frequency by the octave scale,
 the field scrolled by the scroll speed (Unity's own noise is its own: the field differs, its scale and mean speed alike);
-size, rotation and colour over lifetime. Systems simulate in the world under the whole avatar root, its scale and
+size, rotation and colour over lifetime; size and colour by speed, over the range in the simulation space. Systems simulate in the world under the whole avatar root, its scale and
 mirror included: hierarchy scaling takes the node's world scale, the root's with it, local scaling the node's own
 scale, shape scaling none; a mirrored root reflects where each emitter sits and, under hierarchy or shape scaling, its
 shape, not the directions particles leave and travel in nor a mesh particle's rotation. A renderer draws each live particle relative to the root's position and rotation as its
 render mode says: billboards facing the camera (stretched ones unstretched), horizontal and vertical billboards, and
-meshes turned as their World, Local or Velocity alignment says (a View-aligned mesh as World; Velocity as
+meshes turned as their World, Local or Velocity alignment says (a View- or Facing-aligned mesh as World; Velocity as
 `Quaternion.LookRotation` of the travel, its X level) and offset by the pivot times the particle's size and the mesh's
 bounds' size;
 only Unity's particle shaders take a particle's colour. Not simulated: prewarm, mesh, skinned-mesh and sprite emission
-shapes (they emit from the shape's centre), noise's quality, remapping and rotation and size amounts, the by-speed modules, collision, trigger,
+shapes (they emit from the shape's centre), noise's quality, remapping and rotation and size amounts, rotation by speed, collision, trigger,
 external forces, lights, trails, texture sheet animation, custom data, sub-emitters on collision, trigger or manual
 events and the properties sub-emitters inherit. Unity's random sequence is its own: the same seed draws a different
 set of particles here. `Evaluator::reseed_particles` mixes another seed into every system's, so a replay can draw
-other layouts of a system Unity seeds anew each play.
+other layouts of a system Unity seeds anew each play. `Evaluator::restart_particles` plays every active system from
+its start, for a host that shows an avatar again after not drawing it.
 
 A clip drives any number a system's serialized properties hold (a module's `enabled`, `looping`, a min-max curve's
 `scalar`, a colour's component, a shape's `radius.value`): each frame whose bound values changed, the system is read

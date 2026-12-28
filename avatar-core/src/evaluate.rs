@@ -316,6 +316,11 @@ impl Evaluator {
         &self.contacts
     }
 
+    /// [`Particles::restart`], for a host that stopped drawing the avatar and shows it again.
+    pub fn restart_particles(&mut self) {
+        self.systems.restart();
+    }
+
     /// The particle systems after the last frame.
     pub fn particles(&self) -> &Particles {
         &self.systems
@@ -340,8 +345,13 @@ impl Evaluator {
         &self.nodes.parent
     }
 
-    /// Whether renderer `r` draws after the last frame: enabled, on a node active with all its ancestors.
+    /// Whether a runtime draws renderer `r` after the last frame: enabled, on a node active with all its ancestors, and
+    /// none of [`Evaluator::markers`].
     pub fn shown(&self, r: usize) -> bool {
+        self.enabled(r) && !self.markers().any(|marker| marker == r)
+    }
+
+    fn enabled(&self, r: usize) -> bool {
         self.output.renderers[r] && crate::active_in_hierarchy(&self.output.active, &self.nodes.parent, self.renderer_nodes[r] as usize)
     }
 
@@ -453,7 +463,7 @@ impl Evaluator {
 
     /// Bends each plug toward the sockets this frame left, its own avatar's and the input's.
     fn bend(&mut self, input: &Input) {
-        let shown: Vec<bool> = (0..self.renderer_nodes.len()).map(|r| self.shown(r)).collect();
+        let shown: Vec<bool> = (0..self.renderer_nodes.len()).map(|r| self.enabled(r)).collect();
         let scene = crate::sps::Scene { root: Transform { scale: Vec3::ONE, ..input.root }, space: &self.output.space, shown: &shown, materials: &self.output.materials };
         self.sps.advance(&scene, input.sockets);
         self.output.plugs.clone_from_slice(self.sps.frames());

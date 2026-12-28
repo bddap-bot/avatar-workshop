@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use avatar_core::evaluate::{Evaluator, Input};
-use avatar_core::model::{AnimationCurve, Binding, Curve, Keyframe, LayerContent, NodeIndex, ParticleSystem, PlayableLayerType, Serialized, WeightedMode};
+use avatar_core::model::{AnimationCurve, Binding, Curve, Gradient, GradientAlphaKey, GradientColorKey, GradientMode, Keyframe, LayerContent, NodeIndex, ParticleSystem, PlayableLayerType, Serialized, WeightedMode};
+use avatar_core::particles::RenderMode;
 use avatar_core::physbones::Transform;
 use glam::{Quat, Vec3};
 
@@ -348,7 +349,7 @@ fn a_mesh_pivot_is_scaled_by_the_mesh_bounds() {
 /// unturned, its Z along its travel, its X level and its Y up, which Unity's own drawn meshes showed.
 #[test]
 fn a_velocity_aligned_particle_turns_as_look_rotation_then_its_own() {
-    let mut avatar = fixture();
+    let avatar = fixture();
     let mut p = system(1, 1.0, 5.0, &[]);
     set(&mut p, "ShapeModule", vec![
         ("type", Serialized::Int(4)),
@@ -580,4 +581,136 @@ fn a_seed_draws_another_layout_and_zero_keeps_the_saved_one() {
         assert_ne!(other, saved, "seed {seed}");
     }
     assert_ne!(layout(Some(1)), layout(Some(2)));
+}
+
+/// Size and colour by speed read their curves by how far a particle's speed lies through the module's range, in the
+/// space the system simulates in.
+#[test]
+fn a_particle_takes_the_size_and_colour_of_its_speed() {
+    let key = |time: f32, value: f32| Keyframe { time, value, in_tangent: 1.0, out_tangent: 1.0, in_weight: 1.0 / 3.0, out_weight: 1.0 / 3.0, weighted_mode: WeightedMode::None };
+    let ramp = AnimationCurve { keys: vec![key(0.0, 0.0), key(1.0, 1.0)] };
+    let fade = Gradient {
+        mode: GradientMode::Blend,
+        color_keys: vec![GradientColorKey { time: 0.0, color: [1.0; 3] }],
+        alpha_keys: vec![GradientAlphaKey { time: 0.0, alpha: 1.0 }, GradientAlphaKey { time: 1.0, alpha: 0.0 }],
+    };
+    let drawn = |speed: f32, local: bool, scale: f32| {
+        let mut p = system(1, 1.0, 5.0, &[]);
+        p.system.insert("moveWithTransform".to_string(), Serialized::Int(!local as i64));
+        p.system.insert("scalingMode".to_string(), Serialized::Int(0));
+        set(&mut p, "InitialModule", vec![("startSpeed", constant(speed))]);
+        set(&mut p, "SizeBySpeedModule", vec![("range", Serialized::Vector2([1.0, 3.0])), ("curve", fields(vec![("minMaxState", Serialized::Int(1)), ("scalar", Serialized::Float(4.0)), ("maxCurve", Serialized::Curve(ramp.clone()))]))]);
+        set(&mut p, "ColorBySpeedModule", vec![
+            ("range", Serialized::Vector2([0.0, 4.0])),
+            ("gradient", fields(vec![("minMaxState", Serialized::Int(1)), ("maxGradient", Serialized::Gradient(fade.clone()))])),
+        ]);
+        let mut avatar = fixture();
+        avatar.model.particle_systems = vec![p];
+        let mut ev = Evaluator::new(&avatar).unwrap();
+        ev.evaluate(&input(1.0 / 60.0, Transform { scale: Vec3::splat(scale), ..Transform::IDENTITY }));
+        let own = ev.output().space[1].scale.abs().max_element() * scale;
+        let d = ev.particles().drawn(0)[0];
+        (d.size.x / own, d.color.w)
+    };
+    for (speed, size, alpha) in [(1.0, 0.0, 0.75), (2.0, 0.2, 0.5), (3.0, 0.4, 0.25), (9.0, 0.4, 0.0)] {
+        let (s, a) = drawn(speed, true, 1.0);
+        assert!((s - size).abs() < 1e-4 && (a - alpha).abs() < 1e-3, "at {speed} m/s: size {s}, not {size}; alpha {a}, not {alpha}");
+        let (s, a) = drawn(speed, true, 2.0);
+        assert!((s - size).abs() < 1e-4 && (a - alpha).abs() < 1e-3, "a local-space system's speed is its own, whatever its scale: {s}, {a}");
+    }
+    let (s, a) = drawn(1.0, false, 2.0);
+    assert!((s - 0.2).abs() < 1e-4 && (a - 0.5).abs() < 1e-3, "a world-space one's is the world's: {s}, {a}");
+}
+
+#[test]
+fn a_restarted_system_plays_from_its_start_where_it_now_stands() {
+    let mut avatar = fixture();
+    let mut p = system(1, 4.0, 5.0, &[]);
+    set(&mut p, "EmissionModule", vec![("rateOverDistance", constant(10.0))]);
+    avatar.model.particle_systems = vec![p];
+    let mut ev = Evaluator::new(&avatar).unwrap();
+    for _ in 0..30 {
+        ev.evaluate(&input(1.0 / 60.0, Transform::IDENTITY));
+    }
+    ev.restart_particles();
+    assert_eq!(counts(&ev), [0]);
+    let away = Transform { translation: Vec3::new(5.0, 0.0, 0.0), ..Transform::IDENTITY };
+    ev.evaluate(&input(1.0 / 60.0, away));
+    assert_eq!(counts(&ev), [4], "its burst again, and none for the way it came unseen");
+    let node = ev.output().space[1].translation;
+    assert!(ev.particles().drawn(0).iter().all(|d| d.position.distance(node) < 1.5));
+}
+
+#[test]
+fn a_death_sub_emitter_plays_once_though_it_loops() {
+    let mut avatar = fixture();
+    let mut child = system(2, 3.0, 0.2, &[]);
+    child.system.insert("looping".to_string(), Serialized::Bool(true));
+    child.system.insert("lengthInSec".to_string(), Serialized::Float(0.3));
+    let mut parent = system(1, 2.0, 0.1, &[2]);
+    let Some(Serialized::Struct(subs)) = parent.system.get_mut("SubModule") else { unreachable!() };
+    let Some(Serialized::Array(subs)) = subs.get_mut("subEmitters") else { unreachable!() };
+    let Serialized::Struct(sub) = &mut subs[0] else { unreachable!() };
+    sub.insert("type".to_string(), Serialized::Int(2));
+    avatar.model.particle_systems = vec![parent, child];
+    let mut ev = Evaluator::new(&avatar).unwrap();
+    let mut most = 0;
+    for _ in 0..30 {
+        ev.evaluate(&input(1.0 / 60.0, Transform::IDENTITY));
+        most = most.max(counts(&ev)[1]);
+    }
+    assert_eq!(most, 6, "three at each of the two deaths");
+    for _ in 0..60 {
+        ev.evaluate(&input(1.0 / 60.0, Transform::IDENTITY));
+        assert_eq!(counts(&ev), [0, 0], "and none again");
+    }
+}
+
+#[test]
+fn a_burst_repeating_faster_than_a_step_ends_the_step() {
+    let mut avatar = fixture();
+    let mut p = system(1, 0.0, 5.0, &[]);
+    p.system.insert("simulationSpeed".to_string(), Serialized::Float(1e7));
+    p.system.insert("lengthInSec".to_string(), Serialized::Float(1e9));
+    let Some(Serialized::Struct(emission)) = p.system.get_mut("EmissionModule") else { unreachable!() };
+    let Some(Serialized::Array(bursts)) = emission.get_mut("m_Bursts") else { unreachable!() };
+    let Serialized::Struct(burst) = &mut bursts[0] else { unreachable!() };
+    burst.insert("cycleCount".to_string(), Serialized::Int(0));
+    burst.insert("repeatInterval".to_string(), Serialized::Float(0.0));
+    avatar.model.particle_systems = vec![p];
+    let mut ev = Evaluator::new(&avatar).unwrap();
+    for _ in 0..10 {
+        ev.evaluate(&input(0.1, Transform::IDENTITY));
+    }
+    assert_eq!(counts(&ev), [0]);
+}
+
+#[test]
+fn a_burst_cycle_that_emits_nothing_leaves_the_steps_others_to() {
+    let mut avatar = fixture();
+    let mut p = system(1, 1.0, 5.0, &[]);
+    set(&mut p, "InitialModule", vec![("maxNumParticles", Serialized::Int(1))]);
+    let Some(Serialized::Struct(emission)) = p.system.get_mut("EmissionModule") else { unreachable!() };
+    let Some(Serialized::Array(bursts)) = emission.get_mut("m_Bursts") else { unreachable!() };
+    let Serialized::Struct(burst) = &mut bursts[0] else { unreachable!() };
+    burst.insert("cycleCount".to_string(), Serialized::Int(0));
+    burst.insert("repeatInterval".to_string(), Serialized::Float(0.001));
+    burst.insert("probability".to_string(), Serialized::Float(0.1));
+    avatar.model.particle_systems = vec![p];
+    let mut ev = Evaluator::new(&avatar).unwrap();
+    ev.evaluate(&input(0.2, Transform::IDENTITY));
+    assert_eq!(counts(&ev), [1]);
+}
+
+#[test]
+fn a_renderer_says_how_long_and_large_its_billboards_draw() {
+    let mut avatar = fixture();
+    let mut p = system(1, 1.0, 5.0, &[]);
+    p.renderer.insert("m_RenderMode".to_string(), Serialized::Int(1));
+    for (name, value) in [("m_LengthScale", 3.0), ("m_VelocityScale", 0.25), ("m_MaxParticleSize", 0.125)] {
+        p.renderer.insert(name.to_string(), Serialized::Float(value));
+    }
+    avatar.model.particle_systems = vec![p];
+    let look = Evaluator::new(&avatar).unwrap().particles().look(0);
+    assert_eq!((look.mode, look.length_scale, look.speed_scale, look.max_size), (RenderMode::Stretch, 3.0, 0.25, 0.125));
 }

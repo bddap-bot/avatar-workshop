@@ -176,7 +176,7 @@ from 0 to 1 as the chain's first socket comes from 1.6 to 1.52 plug lengths away
 the farthest bending vertex, the curve sampled at `sps::SAMPLES` points from the base to there, each its position,
 forward, up and the share of the cross-section left, and each blendshape's change since the bake. Other avatars' sockets come
 in `Input::sockets`, each avatar's from its `Evaluator::sockets(player)`; `Evaluator::plugs` lists the plugs, their
-bending materials and their bakes. `cargo test --test sps` checks chain choice, reach, tag rules, guided paths and the tip past a hole on socket
+bending materials and their bakes. `Plug::bent` gives a vertex as a bend leaves it, for a host that bends off the GPU. `cargo test --test sps` checks chain choice, reach, tag rules, guided paths and the tip past a hole on socket
 records, and on the synthetic fixture with a plug added that the
 bake reads back exactly, that a straight plug bends into a socket in front of it, and that a plug with no socket in
 reach, or none it may enter, is left untouched; `fixtures/sps.glb`, the plug with a socket in front of it for the

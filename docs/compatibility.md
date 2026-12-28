@@ -86,7 +86,8 @@ row says otherwise.
 | Inherit velocity | **approximate** | Initial and Current | `particles: particles_inherit_their_share_of_a_moving_emitter_velocity` | — |
 | Noise | **approximate** | Another noise field at the same mean speed and scale; remap, quality, rotation and size amounts ignored | `particles: noise_moves_particles_smoothly_bounded_and_deterministically` | **Not reported** |
 | Size, rotation, colour over lifetime | **approximate**, **unmeasured** | Simulated | — | — |
-| Size, rotation, colour by speed | **unsupported** | Ignored | — | **Not reported** |
+| Size, colour by speed | **approximate**, **unmeasured** | Simulated | `particles: a_particle_takes_the_size_and_colour_of_its_speed` | — |
+| Rotation by speed | **unsupported** | Ignored | — | **Not reported** |
 | Sub-emitters: birth, death | **approximate** | Simulated; inherited properties ignored | `particles: a_burst_lives_its_lifetime_and_its_birth_sub_emitter_follows_each_particle` | **Not reported** (inherited properties) |
 | Sub-emitters: collision, trigger, manual | **unsupported** | Never emit | — | **Not reported** |
 | Collision, triggers, external forces | **unsupported** | Particles pass through everything | — | **Not reported** |

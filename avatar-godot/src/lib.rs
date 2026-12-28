@@ -247,7 +247,6 @@ struct Scene {
     renderer_of: HashMap<u32, usize>,
     /// Each plug's bending materials, outline passes included.
     plugs: Vec<Vec<Gd<ShaderMaterial>>>,
-    markers: Vec<bool>,
     particles: Vec<Option<ParticleDraw>>,
     /// Each renderer's own materials, for a renderer clips bind material values on.
     restyled: Vec<Option<RendererDraw>>,
@@ -555,7 +554,7 @@ fn dress_renderers(s: &mut Scene, e: &Evaluator, slots: &[Vec<u32>]) {
     for (r, draw) in s.restyled.iter_mut().enumerate() {
         let (Some(draw), Some(mesh)) = (draw, &mut s.renderers[r]) else { continue };
         let count = mesh.get_surface_override_material_count().max(0) as usize;
-        let was = if std::mem::replace(&mut draw.visible, e.shown(r) && !s.markers[r]) { draw.shown.clone() } else { vec![] };
+        let was = if std::mem::replace(&mut draw.visible, e.shown(r)) { draw.shown.clone() } else { vec![] };
         for (slot, authored) in slots[r].iter().enumerate().take(count) {
             let i = out.slots.iter().find(|(n, at, _)| *n == nodes[r] && *at as usize == slot).map_or(*authored, |x| x.2);
             let Some(source) = s.materials.get(i as usize) else { continue };
@@ -628,7 +627,6 @@ impl AvatarEvaluator {
             shapes: HashMap::new(),
             renderer_of: self.evaluator.renderer_nodes().iter().enumerate().map(|(r, n)| (*n, r)).collect(),
             plugs: vec![],
-            markers: (0..drawn).map(|r| self.evaluator.markers().any(|m| m == r)).collect(),
             particles: vec![],
             restyled: self.evaluator.renderer_nodes().iter().enumerate().map(|(r, node)| {
                 let restyled = Restyled::new(self.evaluator.output(), *node);
@@ -930,7 +928,7 @@ impl AvatarEvaluator {
         let mut server = RenderingServer::singleton();
         for (r, m) in s.renderers.iter().enumerate() {
             if let Some(m) = m {
-                server.instance_set_visible(m.get_instance(), e.shown(r) && !s.markers[r] && m.is_visible_in_tree());
+                server.instance_set_visible(m.get_instance(), e.shown(r) && m.is_visible_in_tree());
             }
         }
         for (node, shape, w) in &out.blendshapes {
