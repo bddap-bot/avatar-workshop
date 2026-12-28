@@ -22,7 +22,7 @@ uniform float unlit = 0.0;
 uniform int light_color_mode = 0;
 uniform float light_color_unlit = 1.0;
 #endif
-#if defined(AMBIENT_UNDER_CAP) || defined(RAMP) || defined(LILTOON) || defined(SKIN)
+#if defined(AMBIENT_UNDER_CAP) || defined(RAMP) || defined(LILTOON) || defined(SKIN) || defined(POST)
 // The scene's ambient light in linear light (RenderState.set_ambient).
 global uniform vec3 avatar_ambient;
 #endif
@@ -345,6 +345,16 @@ uniform int emission_global_blend[4];
 #endif
 // Poiyomi's post-processing multiplier of all it emits.
 uniform float emission_post = 1.0;
+#ifdef POST
+// Poiyomi's multiplier (x) and addition (y) on the light and the ambient probe, then its scale and lift of the lit colour.
+uniform vec2 post_light = vec2(1.0, 0.0);
+uniform vec3 post_scale = vec3(1.0);
+uniform float post_lift = 0.0;
+
+vec3 posted_light(vec3 light) {
+	return max(max(light * post_light.x, vec3(0.0)) + post_light.y, vec3(0.0));
+}
+#endif
 #ifdef EMISSION_SCROLL
 uniform vec3 emission_scroll_direction[4];
 uniform float emission_scroll_velocity[4];
@@ -1007,7 +1017,15 @@ float alpha_masked(float alpha, float mask) {
 #endif
 
 void fragment() {
-#if defined(AMBIENT_UNDER_CAP) || defined(RAMP) || defined(LILTOON)
+#ifdef POST
+	// The base pass's ambient light, scaled as its directional light is; a Realistic record's takes the light's own terms.
+#ifdef LAMBERT
+	vec3 ambient_light = posted_light(avatar_ambient) * post_scale;
+#else
+	vec3 ambient_light = avatar_ambient * post_scale;
+#endif
+	IRRADIANCE = vec4(ambient_light, avatar_ambient == vec3(0.0) && ambient_light == vec3(0.0) ? 0.0 : 1.0);
+#elif defined(AMBIENT_UNDER_CAP) || defined(RAMP) || defined(LILTOON)
 	// Godot's ambient light, which may turn with the normal, gives way to the flat one the light below takes off again.
 	IRRADIANCE = vec4(avatar_ambient, avatar_ambient == vec3(0.0) ? 0.0 : 1.0);
 #endif
@@ -1310,6 +1328,9 @@ void fragment() {
 	EMISSION += glow;
 #endif
 	EMISSION = max(EMISSION * emission_post, vec3(0.0));
+#ifdef POST
+	vec3 emitted_alone = EMISSION;
+#endif
 #ifdef EMISSION_REPLACE
 	// Poiyomi's lerp overshoots past a greatest channel of one and clamps the lit colour at zero; a lit share below
 	// zero would darken the emission added past it instead.
@@ -1432,10 +1453,24 @@ void fragment() {
 	ROUGHNESS = 1.0;
 	METALLIC = 0.0;
 	SPECULAR = 0.0;
+#ifdef POST
+	EMISSION = emitted_alone + (EMISSION - emitted_alone) * post_scale + post_lift;
+#endif
 #if defined(SQUARE_ROOT_BLEND)
+#ifdef POST
+	vec3 shown = ALBEDO * post_scale + EMISSION;
+#else
 	vec3 shown = ALBEDO + EMISSION;
+#endif
 #ifdef SURFACE
+#ifdef POST
+	shown += surface_reflection * surface_lit_fallback * post_scale;
+#else
 	shown += surface_reflection * surface_lit_fallback;
+#endif
+#endif
+#ifdef POST
+	shown = max(shown, vec3(0.0));
 #endif
 	vec4 fit = square_root_blend(shown, base.a);
 	ALBEDO *= fit.rgb;
@@ -1560,12 +1595,22 @@ vec3 indirect_light() {
 	indirect = max(indirect, vec3(light_color_mode == 3 ? 0.0 : light_floor));
 	return min(mix(indirect, vec3(dot(indirect, monochrome_weights)), monochrome), vec3(light_cap));
 }
+
+vec3 indirect_shade() {
+#ifdef POST
+	return posted_light(indirect_light());
+#else
+	return indirect_light();
+#endif
+}
 #endif
 
 void light() {
-#ifdef TERM
+#if defined(TERM) || defined(POST)
 	vec3 diffuse_before = DIFFUSE_LIGHT;
 	vec3 specular_before = SPECULAR_LIGHT;
+#endif
+#ifdef TERM
 	float band = 1.0;
 #endif
 	vec3 light = LIGHT_COLOR / PI * (LIGHT_IS_DIRECTIONAL ? 1.0 : ATTENUATION);
@@ -1595,6 +1640,13 @@ void light() {
 #else
 	light = clamp(light, vec3(light_floor), vec3(light_cap));
 	light = mix(light, vec3(dot(light, monochrome_weights)), monochrome);
+#ifdef POST
+#ifdef LAMBERT
+	// Realistic shadows its light before the multiplier and the addition.
+	vec3 lambert_light = LIGHT_IS_DIRECTIONAL ? posted_light(light * ATTENUATION) : light;
+#endif
+	light = LIGHT_IS_DIRECTIONAL ? posted_light(light) : light;
+#endif
 #endif
 #ifdef CLEARCOAT
 	{
@@ -1641,9 +1693,14 @@ void light() {
 #if defined(LILTOON)
 	SPECULAR_LIGHT += lil_lit(light, LIGHT, VIEW, LIGHT_IS_DIRECTIONAL ? ATTENUATION : 1.0, !LIGHT_IS_DIRECTIONAL, LIT_ALBEDO) - (LIGHT_IS_DIRECTIONAL ? LIT_ALBEDO * avatar_ambient : vec3(0.0));
 #elif defined(LAMBERT)
-	DIFFUSE_LIGHT += light * max(dot(NORMAL, LIGHT), 0.0) * (LIGHT_IS_DIRECTIONAL ? ATTENUATION : 1.0);
+#ifdef POST
+	vec3 lambert_lit = lambert_light * max(dot(NORMAL, LIGHT), 0.0);
+#else
+	vec3 lambert_lit = light * max(dot(NORMAL, LIGHT), 0.0) * (LIGHT_IS_DIRECTIONAL ? ATTENUATION : 1.0);
+#endif
+	DIFFUSE_LIGHT += lambert_lit;
 #ifdef LIT_BY
-	lit_by *= max(dot(NORMAL, LIGHT), 0.0) * (LIGHT_IS_DIRECTIONAL ? ATTENUATION : 1.0);
+	lit_by = lambert_lit;
 #endif
 #elif defined(SHADOW)
 	float lambert = clamp(0.5 * dot(NORMAL, LIGHT) + 0.5, 0.0, 1.0);
@@ -1656,7 +1713,7 @@ void light() {
 	dark = mix(min(dark, LIT_ALBEDO), LIT_ALBEDO, edged * shadow_edge_color);
 	DIFFUSE_LIGHT += light * lit;
 #ifdef AMBIENT_UNDER_CAP
-	dark *= LIGHT_IS_DIRECTIONAL ? mix(indirect_light() / max(light, vec3(1e-4)), vec3(1.0), shadow_unambient) : vec3(1.0);
+	dark *= LIGHT_IS_DIRECTIONAL ? mix(indirect_shade() / max(light, vec3(1e-4)), vec3(1.0), shadow_unambient) : vec3(1.0);
 #endif
 	SPECULAR_LIGHT += light * (1.0 - lit) * dark;
 #ifdef LIT_BY
@@ -1671,7 +1728,7 @@ void light() {
 #elif defined(SKIN)
 	{
 		vec3 scattered = texture(skin_lut, vec2(0.5 * dot(NORMAL, LIGHT) + 0.5, 1.0 - skin_depth * dot(light, vec3(0.2126, 0.7152, 0.0722)))).rgb;
-		vec3 under = LIGHT_IS_DIRECTIONAL ? mix(indirect_light(), vec3(1.0), shadow_unambient) * shadow_color : vec3(0.0);
+		vec3 under = LIGHT_IS_DIRECTIONAL ? mix(indirect_shade(), vec3(1.0), shadow_unambient) * shadow_color : vec3(0.0);
 		vec3 lit = mix(light, min(under + scattered * (0.5 * dot(NORMAL, LIGHT) + 0.5) * light, light), shadow_strength);
 		DIFFUSE_LIGHT += lit;
 #ifdef LIT_BY
@@ -1720,6 +1777,7 @@ void light() {
 	SPECULAR_LIGHT += surface_reflection * surface_lit_fallback * lit_by;
 #endif
 #ifdef LIGHT_MASKED
+	vec3 glowing = vec3(0.0);
 	if (LIGHT_IS_DIRECTIONAL) {
 		vec3 glow = layer_glow * (1.0 - light_map);
 #ifdef RIM_SHADOWED
@@ -1744,8 +1802,18 @@ void light() {
 #ifndef RIM_SHADOWED
 		turned *= 1.0 - light_map;
 #endif
-		SPECULAR_LIGHT += turned * lit_by + glow * emission_post * blend_fit;
+		SPECULAR_LIGHT += turned * lit_by;
+		glowing = glow * emission_post * blend_fit;
 	}
+#endif
+#ifdef POST
+	if (LIGHT_IS_DIRECTIONAL) {
+		DIFFUSE_LIGHT = diffuse_before + (DIFFUSE_LIGHT - diffuse_before) * post_scale;
+		SPECULAR_LIGHT = specular_before + (SPECULAR_LIGHT - specular_before) * post_scale;
+	}
+#endif
+#ifdef LIGHT_MASKED
+	SPECULAR_LIGHT += glowing;
 #endif
 #ifdef TERM
 	if (TERM > 0) {

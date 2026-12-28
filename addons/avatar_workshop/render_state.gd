@@ -18,6 +18,8 @@ const AUDIO_LINK_UNIFORM := &"audio_link"
 ## The key under which `AvatarScene.pack` gives each material record the names its shader reads properties under
 ## (`AvatarModel.renamed_properties`).
 const RENAMED := "renamed"
+## Where `AvatarScene.pack` keeps the properties the avatar's clips set on a record (`AvatarModel.clipped_properties`).
+const CLIPPED := "avatar_workshop_clipped"
 ## The record's Poiyomi AudioLink terms as the core reads them (`AvatarModel.audio_link`), where it has any.
 const AUDIO_LINK_TERMS := "avatar_workshop_audio_link_terms"
 ## Where a record collects the property and keyword names its builder reads, which `AvatarScene.nearest_ports`
@@ -367,6 +369,12 @@ static func read_under(record: Dictionary, name: String) -> String:
 ## Whether `record`'s shader reads `name`, a property or a texture's `_ST`, from the material (`Material::reads`).
 static func reads(record: Dictionary, name: String) -> bool:
 	return not record.get("live") is Array or (record.live as Array).has(name)
+
+
+## Whether a clip of `record`'s avatar sets property `name`, which its shader reads from the material, on it.
+static func clipped(record: Dictionary, name: String) -> bool:
+	var read := read_under(record, name)
+	return record.get(CLIPPED, PackedStringArray()).has(read) and reads(record, read)
 
 
 ## Property `name` as clips set it, else as `record`'s table `at` holds it.

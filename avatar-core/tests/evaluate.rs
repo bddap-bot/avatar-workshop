@@ -247,3 +247,21 @@ fn tracked_contacts_replace_one_side_for_self_and_others() {
     assert_eq!(visitor.animator().get("Proximity"), Some(1.0), "others only");
     assert_eq!(ev.body_senders(7).iter().map(|s| s.id).collect::<Vec<_>>(), descriptor.iter().map(|s| s.id).collect::<Vec<_>>());
 }
+
+/// A clip's property reaches every material its renderer draws, one a clip swaps in included, and no other renderer's.
+#[test]
+fn clipped_properties_follow_a_renderer_and_its_swaps() {
+    use avatar_core::model::{clipped_properties, Binding, MaterialIndex, SlotCurve, SlotKey};
+    let mut model = fixture().model;
+    let node = model.renderers[0].node;
+    let mut clip = model.clips.iter().find(|c| !c.curves.is_empty()).unwrap().clone();
+    clip.curves.truncate(1);
+    clip.curves[0].binding = Binding::MaterialProperty { node, property: "_Tint.r".into() };
+    clip.slot_curves = vec![SlotCurve { renderer: node, slot: 0, keys: vec![SlotKey { time: 0.0, material: MaterialIndex(1) }] }];
+    model.clips = vec![clip];
+    model.renderers.truncate(2);
+    model.renderers[0].materials = vec![MaterialIndex(0)];
+    model.renderers[1].materials = vec![MaterialIndex(2)];
+    let clipped = clipped_properties(&model);
+    assert_eq!((0..clipped.len()).filter(|i| clipped[*i].contains("_Tint")).collect::<Vec<_>>(), [0, 1]);
+}

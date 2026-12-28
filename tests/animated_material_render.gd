@@ -147,11 +147,28 @@ func run() -> void:
 		check(apart.x > 0.002, "%s: the saved colour's red channel changes the body as drawn: %.5f" % [shader_name, apart.x])
 		check(same.x < apart.x / 20.0, "%s: the animated colour draws as the record saving it does: %.5f, against %.5f unbound" % [shader_name, same.x, apart.x])
 		print("%s: animated against saved %.5f, unbound against saved %.5f, cover %.3f" % [shader_name, same.x, apart.x, same.y])
+	await multipliers()
 	outlines()
 	smoothness()
 	layers()
 	print("animated_material_render: %s" % ("ok" if failures == 0 else "%d failed" % failures))
 	quit(1 if failures else 0)
+
+
+## A bound Poiyomi multiplier the record saves at one draws as the record saving the clip's value does.
+func multipliers() -> void:
+	var saving := func(property: String, value: float, bound: String) -> Image:
+		return await draw(edited({
+			"\"declared\":{\"_ClearCoatFallback\"": "\"declared\":{\"%s\":{\"float\":%s},\"_ClearCoatFallback\"" % [property, value],
+			"\"property\":\"_Color.r\"},\"curve\":{\"keys\":[{\"time\":0.0,\"value\":0.5,": "\"property\":\"%s\"},\"curve\":{\"keys\":[{\"time\":0.0,\"value\":0.25," % bound,
+		}))
+	for property: String in ["_PPFinalColorMultiplier", "_PPLightingMultiplier"]:
+		var animated: Image = await saving.call(property, 1.0, property)
+		var saved: Image = await saving.call(property, 0.25, "_Unbound")
+		var plain: Image = await saving.call(property, 1.0, "_Unbound")
+		var same := difference(animated, saved)
+		var apart := difference(plain, saved)
+		check(same.x < apart.x / 20.0 and apart.x > 0.002, "a bound %s draws as the record saving it does: %.5f, against %.5f unbound" % [property, same.x, apart.x])
 
 
 ## A bound outline width reaches the outline pass, though the record saves none, and a zero width leaves the material

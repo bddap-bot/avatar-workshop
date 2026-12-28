@@ -38,12 +38,14 @@ static func pack(model: AvatarModel, state := GLTFState.new(), decode := decoded
 		return {"error": "glTF: no scene"}
 	var records: Array = json.get("materials", [])
 	var held := {}
+	var clipped := model.clipped_properties()
 	for i in records.size():
 		if records[i] is Dictionary:
 			for table: String in ["declared", "properties"]:
 				if records[i].get(table) is Dictionary:
 					records[i][table] = _held_once(records[i][table], held)
 			records[i][RenderState.RENAMED] = model.renamed_properties(i)
+			records[i][RenderState.CLIPPED] = clipped[i]
 			var terms: Variant = model.audio_link(i)
 			if terms is Dictionary:
 				records[i][RenderState.AUDIO_LINK_TERMS] = terms

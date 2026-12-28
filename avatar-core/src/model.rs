@@ -508,6 +508,33 @@ pub struct EyelidRotations {
     pub lower: EyeRotations,
 }
 
+/// The shader properties `model`'s clips set on each of its materials, component suffixes dropped: those bound on a
+/// renderer that draws the material in a slot, a clip's swap included.
+pub fn clipped_properties(model: &AwAvatar) -> Vec<BTreeSet<String>> {
+    let mut by_node: BTreeMap<u32, BTreeSet<&str>> = BTreeMap::new();
+    let mut drawn: BTreeSet<(u32, usize)> = BTreeSet::new();
+    for r in &model.renderers {
+        drawn.extend(r.materials.iter().map(|m| (r.node.0, m.0 as usize)));
+    }
+    for clip in &model.clips {
+        for c in &clip.curves {
+            if let Binding::MaterialProperty { node, property } = &c.binding {
+                by_node.entry(node.0).or_default().insert(property.split('.').next().unwrap_or(property));
+            }
+        }
+        for s in &clip.slot_curves {
+            drawn.extend(s.keys.iter().map(|k| (s.renderer.0, k.material.0 as usize)));
+        }
+    }
+    let mut out = vec![BTreeSet::new(); model.materials.len()];
+    for (node, material) in drawn {
+        if let (Some(names), Some(set)) = (by_node.get(&node), out.get_mut(material)) {
+            set.extend(names.iter().map(|n| n.to_string()));
+        }
+    }
+    out
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Renderer {

@@ -16,7 +16,7 @@ const POIYOMI_SHADEMAP := 4
 ## Poiyomi 6 and 7's `_LightingType` that lights as Unity's Standard shader does.
 const POIYOMI_RAMP_REALISTIC := 2
 ## Poiyomi declares these HDR without a Gamma flag, so its locker bakes their saved values in unconverted.
-const POIYOMI_UNCONVERTED: Array[String] = ["_EmissionColor", "_EmissionColor1", "_EmissionColor2", "_EmissionColor3", "_GlitterColor", "_GlobalThemeColor0", "_GlobalThemeColor1", "_GlobalThemeColor2", "_GlobalThemeColor3"]
+const POIYOMI_UNCONVERTED: Array[String] = ["_EmissionColor", "_EmissionColor1", "_EmissionColor2", "_EmissionColor3", "_GlitterColor", "_GlobalThemeColor0", "_GlobalThemeColor1", "_GlobalThemeColor2", "_GlobalThemeColor3", "_PPTint"]
 ## The keyword that compiles in each of Poiyomi's decal slots and its matcaps, and the toggle that sets it.
 const DECAL_KEYWORDS: Array[String] = ["GEOM_TYPE_BRANCH", "GEOM_TYPE_BRANCH_DETAIL", "GEOM_TYPE_FROND", "DEPTH_OF_FIELD_COC_VIEW"]
 const DECAL_TOGGLES: Array[String] = ["_DecalEnabled", "_DecalEnabled1", "_DecalEnabled2", "_DecalEnabled3"]
@@ -87,6 +87,8 @@ static func _outline(record: Dictionary, textures: Array, base: Dictionary, defi
 	if RenderState.number_or(record, "_OutlineSpace", 0.0) == 1.0:
 		d.append("OUTLINE_WORLD")
 	u.outline_width = width / 100.0
+	u.post_scale = Vector3.ONE
+	u.post_lift = 0.0
 	if RenderState.number_or(record, "_OutlineFixedSize", 1.0) == 1.0:
 		u.outline_fixed_share = RenderState.number_or(record, "_OutlineFixWidth", 0.5)
 		u.outline_max_distance = RenderState.number_or(record, "_OutlinesMaxDistance", 1.0)
@@ -333,7 +335,7 @@ static func _poiyomi(record: Dictionary, textures: Array, cubemaps: Array, u: Di
 	_glitter(record, textures, u, defines)
 	_emissions(record, textures, u, defines)
 	_audio_link(record, u, defines)
-	u.emission_post = RenderState.number_or(record, "_PPEmissionMultiplier", 1.0)
+	_post(record, u, defines)
 	_surface(record, textures, cubemaps, u, defines)
 	if defines.any(func(x: String) -> bool: return x.begins_with("MATCAP") or x.begins_with("RIM") or x in ["DECAL_HUE", "CUBEMAP", "SURFACE", "GLITTER"]) and RenderState.bind(record, textures, u, "_BumpMap", "normal_map"):
 		defines.append("NORMAL_MAPPED")
@@ -380,6 +382,30 @@ static func _poiyomi(record: Dictionary, textures: Array, cubemaps: Array, u: Di
 			u.shadow_blur = 0.2
 			u.shadow_strength = RenderState.number_or(record, "_ShadowStrength", 1.0)
 			u.shadow_receive = 1.0
+
+
+## Poiyomi's multipliers on the light, the emission and the lit colour, and where the record compiles its post-processing
+## in, that colour's tint, brightness and lightness. A record whose clips set one draws by POST from its first build: a
+## copy keeps its shader as clips move its values (`Restyler.restyle`).
+static func _post(record: Dictionary, u: Dictionary, defines: Array[String]) -> void:
+	u.emission_post = RenderState.number_or(record, "_PPEmissionMultiplier", 1.0)
+	var light := Vector2(RenderState.number_or(record, "_PPLightingMultiplier", 1.0), RenderState.number_or(record, "_PPLightingAddition", 0.0))
+	var scale := Vector3.ONE * maxf(RenderState.number_or(record, "_PPFinalColorMultiplier", 1.0), 0.0)
+	var lift := 0.0
+	var names: Array[String] = ["_PPLightingMultiplier", "_PPLightingAddition", "_PPFinalColorMultiplier"]
+	if _compiled(record, "POSTPROCESS", "_PostProcess"):
+		names.append_array(["_PPTint", "_PPRGB", "_PPBrightness", "_PPLightness"])
+		var tint := _color(record, "_PPTint")
+		var rgb := _vector(record, "_PPRGB", Vector4.ONE)
+		scale *= Vector3(tint.r * rgb.x, tint.g * rgb.y, tint.b * rgb.z) * RenderState.number_or(record, "_PPBrightness", 1.0)
+		lift = RenderState.number_or(record, "_PPLightness", 0.0)
+	if light == Vector2(1.0, 0.0) and scale == Vector3.ONE and lift == 0.0 and not names.any(func(name: String) -> bool: return RenderState.clipped(record, name)):
+		return
+	RenderState.declare_ambient()
+	defines.append("POST")
+	u.post_light = light
+	u.post_scale = scale
+	u.post_lift = lift
 
 
 ## Whether `record` is Poiyomi 6's or 7's, which save `_LightingType` and no `_LightingMode`; a later record can keep

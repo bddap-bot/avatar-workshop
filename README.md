@@ -470,7 +470,11 @@ the lit colour toward their clamped sum by its greatest channel, and then all of
 channel of one, Poiyomi's lerp overshoots and clamps the lit colour at zero before they add; here none of the lit
 colour is left, which agrees where the lit colour or that channel of the replacing colour is zero. The lerp also takes
 from point and spot lights, which Poiyomi adds after it. AudioLink moves each emission's strength and each
-matcap's intensity, emission and alpha ([below](#audiolink)). The post-processing emission multiplier scales all of Poiyomi's emission. lilToon clamps the
+matcap's intensity, emission and alpha ([below](#audiolink)). The post-processing emission multiplier scales all of Poiyomi's emission. Its light multiplier and addition reach the directional light, after its cap, with the ambient light it takes in; its final colour
+multiplier, and where its post-processing is compiled in that section's tint, channel scales, brightness and lightness,
+reach the lit colour and not the emission; a clip that moves one moves the colour, since a record whose clips set one is
+built to read them (`AvatarModel.clipped_properties`). Poiyomi 6's and 7's ramp lighting takes the final colour's
+terms and not the light's. The section's hue, saturation, contrast, HDR, posterization and mask are not drawn. lilToon clamps the
 directional light and the ambient light together, and so does Poiyomi in every lighting mode but Realistic, by its light
 colour mode: its own weighs the two by their luminance, Standard leaves the ambient light out, UTS takes the greater and
 OpenLit their sum. Both do so here once the host gives `RenderState.set_ambient`

@@ -130,6 +130,12 @@ impl AvatarModel {
         d
     }
 
+    /// The shader properties the model's clips set on each material record (`clipped_properties`).
+    #[func]
+    fn clipped_properties(&self) -> Array<PackedStringArray> {
+        avatar_core::model::clipped_properties(&self.avatar.model).iter().map(|names| names.iter().map(GString::from).collect()).collect()
+    }
+
     /// Whether glTF image `image` holds sRGB-encoded colour, as Unity imported it (the model's `srgbImages`), rather
     /// than linear data.
     #[func]
