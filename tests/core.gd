@@ -138,6 +138,7 @@ func run() -> void:
 		root.free()
 	replay()
 	skinned_transform()
+	await root_spaces()
 	texture_formats()
 	host_shrunk_images()
 	meshes_converted()
@@ -414,16 +415,59 @@ func skinned_transform() -> void:
 	var opened := AvatarScene.instance(packed)
 	var meshes := (opened.root as Node).find_children("*", "MeshInstance3D", true, false).filter(func(m: MeshInstance3D) -> bool: return m.skin != null)
 	check(not meshes.is_empty(), "the turned fixture's skinned mesh instances")
-	var spaced := meshes.filter(func(m: MeshInstance3D) -> bool: return packed.spaces.has((opened.root as Node).get_path_to(m)))
-	check(not spaced.is_empty() and spaced.all(func(m: MeshInstance3D) -> bool:
-		var space: Transform3D = packed.spaces[(opened.root as Node).get_path_to(m)]
-		return m.get_instance_shader_parameter("root_space_y") == Vector4(space.basis.x.y, space.basis.y.y, space.basis.z.y, space.origin.y)), "each instance's skinned mesh reads positions in its root bone's space")
 	var before := meshes.map(func(m: MeshInstance3D) -> Transform3D: return m.transform)
 	var ev: AvatarEvaluator = opened.evaluator
 	ev.evaluate(1.0 / 60.0, Transform3D.IDENTITY, [])
 	ev.apply()
 	check(meshes.map(func(m: MeshInstance3D) -> Transform3D: return m.transform) == before, "apply leaves a skinned mesh where the importer put it")
 	(opened.root as Node).free()
+
+
+## A scrolling emission reads positions in the posed root bone's space, as Unity's skinned meshes have them, on a copy of
+## the mesh too.
+func root_spaces() -> void:
+	var still := AvatarScene.instance(AvatarScene.pack(synthetic_with("\"skin\":", "\"skin\":")))
+	check((still.root as Node).find_children("*", "Skeleton3D", true, false).all(func(s: Skeleton3D) -> bool: return s.skeleton_updated.get_connections().is_empty()), "without a scrolling emission nothing follows a skeleton")
+	(still.root as Node).free()
+	var unknown: Dictionary = AvatarScene.pack(synthetic_with("\"shader\":\"poiyomi\"", "\"shader\":\"unknown\"", "synthetic.glb", {"\"version\":\"9.2.38\",\"properties\":{": "\"version\":\"9.2.38\",\"properties\":{\"shader_master_label\":{\"float\":0},\"_LightingMode\":{\"float\":0},\"_ScrollingEmission\":{\"float\":1},"}))
+	var ported := (unknown.scene as PackedScene).instantiate()
+	check(ported.find_children("*", "MeshInstance3D", true, false).any(func(m: Node) -> bool: return m.has_meta(AvatarScene.ROOT_BONE)), "a shader Poiyomi's port draws scrolls as Poiyomi does")
+	ported.free()
+	var root: Node3D = AvatarScene.instance(AvatarScene.pack(synthetic_with("\"version\":\"9.2.38\",\"properties\":{", "\"version\":\"9.2.38\",\"properties\":{\"_ScrollingEmission\":{\"float\":1},"))).root
+	get_root().add_child(root)
+	var meshes := root.find_children("*", "MeshInstance3D", true, false).filter(func(m: Node) -> bool: return m.has_meta(AvatarScene.ROOT_BONE))
+	check(not meshes.is_empty(), "the scrolling fixture's skinned meshes")
+	for mesh: MeshInstance3D in meshes:
+		var copy := MeshInstance3D.new()
+		copy.set_meta(AvatarScene.ROOT_BONE, mesh.get_meta(AvatarScene.ROOT_BONE))
+		mesh.add_sibling(copy)
+		var skeleton := mesh.get_parent() as Skeleton3D
+		var bone: int = mesh.get_meta(AvatarScene.ROOT_BONE)
+		var reads := func(m: MeshInstance3D, at: Transform3D) -> bool:
+			var space := at.orthonormalized().affine_inverse()
+			return [0, 1, 2].all(func(row: int) -> bool: return (m.get_instance_shader_parameter(AvatarScene.ROOT_SPACE[row]) as Vector4).is_equal_approx(Vector4(space.basis.x[row], space.basis.y[row], space.basis.z[row], space.origin[row])))
+		check(reads.call(mesh, skeleton.get_bone_global_pose(bone)), "a skinned mesh starts in its root bone's space")
+		skeleton.set_bone_pose_rotation(bone, Quaternion(Vector3.RIGHT, 1.2))
+		skeleton.set_bone_pose_position(bone, Vector3(0.1, 0.4, -0.2))
+		await process_frame
+		await process_frame
+		check(reads.call(mesh, skeleton.get_bone_global_pose(bone)) and reads.call(copy, skeleton.get_bone_global_pose(bone)), "it and its copy follow that bone's pose")
+		var parent := skeleton.get_bone_parent(bone)
+		var above := skeleton.get_bone_global_pose(parent).affine_inverse() if parent >= 0 else Transform3D.IDENTITY
+		var up: Vector4
+		for size: float in [2.0, 0.01]:
+			skeleton.set_bone_pose(bone, above * Transform3D(Basis(Vector3.RIGHT, PI / 2).scaled(Vector3.ONE * size), Vector3(0, size, 0)))
+			await process_frame
+			await process_frame
+			up = mesh.get_instance_shader_parameter(AvatarScene.ROOT_SPACE[1])
+			check(up.is_equal_approx(Vector4(0, 0, 1, 0)), "in a bone lying on its back at size %s, up is the mesh's +Z, unscaled, from the bone: %s" % [size, up])
+			var front: Vector4 = mesh.get_instance_shader_parameter(AvatarScene.ROOT_SPACE[2])
+			check(front.is_equal_approx(Vector4(0, -1, 0, size)), "and front its -Y, from where the bone is: %s" % front)
+		skeleton.set_bone_pose_scale(bone, Vector3.ZERO)
+		await process_frame
+		await process_frame
+		check(mesh.get_instance_shader_parameter(AvatarScene.ROOT_SPACE[1]) == up, "a bone scaled to nothing leaves it where it was")
+	root.free()
 
 
 ## A node's morph weights, or else its mesh's (the fixture's mesh holds zeros), are its renderer's authored blendshape weights, drawn where no animation

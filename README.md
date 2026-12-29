@@ -199,7 +199,8 @@ host; another target is `cargo build --release --target <triple>` in `avatar-god
   which glibc keeps otherwise: gigabytes over a few large files.
 - `AvatarScene.pack(model)` (`addons/avatar_workshop/avatar_scene.gd`) builds the model's scene once with Godot's
   glTF importer, each image as the host's `decode` returns it (a third argument, for a host that shrinks or refuses images) given mipmaps and a greyscale one widened to RGB so Godot reads it as sRGB, and packs it with what binds an evaluator to it, or returns `{error}`; `AvatarScene.instance(packed)`
-  instantiates it with its own evaluator, `{root, evaluator, restyler}`, for each avatar wearing the model. Setting `restyler.behind`
+  instantiates it with its own evaluator, `{root, evaluator, restyler}`, for each avatar wearing the model. Where a
+  material's emission scrolls, each mesh whose skin names a root bone carries the meta `AvatarScene.ROOT_BONE`; a host's own copy of one needs it too, and the same parent, to scroll as it does. Setting `restyler.behind`
   builds the lilToon and Poiyomi materials its clips change on a worker, so they draw a few frames behind, but for one that comes on screen in that frame; `AvatarScene.Restyler.finish()`, on the
   main thread, draws what is still being built and builds the rest there from then on, as a program calls before it ends. It draws each
   lilToon and Poiyomi record with `toon.gd` (below), each VRChat Mobile Toon Standard one with `toon_standard.gd`, and every other record that is neither MToon nor a Unity particle shader's with its glTF fallback,
@@ -459,7 +460,9 @@ monochrome, alpha mask (replacing, multiplying, adding or subtracting, offset an
 counted up from the image's bottom as Unity counts them, whichever way the rows are drawn, less its bias, times its gradient and alpha's distance from one. Its colour
 adjustment turns the base colour's hue (in OKLab, HSV or a mix; shifting or selecting it, replacing by the
 adjustment mask's red or offsetting by it, turning at its speed), then applies its gamma, saturation and brightness,
-each by its channel of that mask. A Poiyomi feature draws when its shader keyword is listed or its toggle is on, since
+each by its channel of that mask. Its UV tile discard, and lilToon's, hides each tile of its UV set whose value is above 0.001, whole triangles or by
+pixel as the record says, in the outline too; a record whose clips set a tile is built to look (a mesh without that UV
+set reads as tile row 1, where Unity reads row 0; a clip that changes a Poiyomi record's UV set or mode is not followed). A Poiyomi feature draws when its shader keyword is listed or its toggle is on, since
 a locked shader drops the keywords it was locked with from the material's list. A record's property is read as its shader reads it
 (`Material::resolve`, whose renames `AvatarScene.pack` gives each record as `renamed`): as the shader declares it,
 unless a locked shader holds that as a constant, else as it declares the one property named it, `_` and more that the
@@ -478,10 +481,10 @@ width and sharpness, scaled by its mask and bias), in its colour,
 texture, base colour share and brightness, added, replacing, multiplying, mixed or screened at its blend alpha,
 with its emission. Its four emissions then each glow by their strength, map (on its UV set, panned, or read by
 facing in centre-out mode) and its alpha, mask channel (inverted, then blended with its global mask), colour or theme
-colour (the theme colour turned by its saved hue, saturation and value at its HDR exposure; a locked shader's
+colour (the theme colour turned by its hue, by its hue speed over time, and by its saturation and value at its HDR exposure; a locked shader's
 emission and theme colours keep their saved values, unconverted, as Poiyomi's locker bakes an HDR colour without a
 Gamma flag, unless the record lists them as `live`, which are linear), base colour share,
-scrolling over the mesh's position or vertex colour and blinking at their speeds, faded by their fluorescence as the sun brightens; the share of them each replaces moves
+scrolling over the mesh's position in its posed root bone's space or vertex colour and blinking at their speeds, faded by their fluorescence as the sun brightens; the share of them each replaces moves
 the lit colour toward their clamped sum by its greatest channel, and then all of them add past it. Past a greatest
 channel of one, Poiyomi's lerp overshoots and clamps the lit colour at zero before they add; here none of the lit
 colour is left, which agrees where the lit colour or that channel of the replacing colour is zero. The lerp also takes
@@ -527,7 +530,7 @@ The post-processing emission multiplier scales a matcap's light add too, which P
 Its other outline modes, lilToon's hue shift, Poiyomi's rim lights in other styles and their hue shifts, its environment rim, matcaps' own normal maps, anisotropics,
 glitter's other modes, shapes, blend, rotation and hue shift, the metallic layer's global masks, split sampling and map panning, shadow masks, its alpha mask's panning and UV sets past UV0, its gradient and
 light-direction matcap UV modes, its decals' mirrored UV modes, its emissions' glow in the dark, hue
-shift, scrolling curve, theme hue speed and UV sets past the second, and dissolve are not drawn. Malformed values
+shift, scrolling curve and UV sets past the second, its UV tile discard by face, and dissolve are not drawn. Malformed values
 fall back to the shaders' defaults.
 
 Poiyomi 6 and 7 records, which save `_LightingType` and no `_LightingMode`, light by their ramp texture. The light map is

@@ -182,6 +182,16 @@ func _init() -> void:
 	check(code(Toon.material(plain.merged({RenderState.CLIPPED: PackedStringArray(["_PPLightingAddition"])}), textures, null, 0, false)).contains("#define POST"), "one whose clips set the addition draws by it from its first build")
 	var posted_line := Toon.material({"shader": "poiyomi", "declared": {"_EnableOutlines": f(1), "_PPFinalColorMultiplier": f(0.5), "_PPLightingMultiplier": f(0.5)}}, textures, null, 0, false).next_pass as ShaderMaterial
 	check(posted_line.get_shader_parameter("post_light") == Vector2(0.5, 0) and posted_line.get_shader_parameter("post_scale") == Vector3.ONE, "the outline takes the light's multiplier and not the final colour's")
+	var tile_record := {"shader": "poiyomi", "keywords": ["POI_UDIMDISCARD"], "declared": {"_UDIMDiscardRow0_1": f(0), "_EnableOutlines": f(1)}}
+	check(not code(Toon.material(tile_record, textures, null, 0, false)).contains("#define TILE_DISCARD"), "a record that hides no UV tile pays nothing to look")
+	var hiding := Toon.material(tile_record.merged({RenderState.CLIPPED: PackedStringArray(["_UDIMDiscardRow0_1"])}), textures, null, 0, false)
+	check(code(hiding).contains("#define TILE_DISCARD_VERTEX UV\n") and code(hiding.next_pass).contains("#define TILE_DISCARD_VERTEX UV\n"), "one whose clips hide a tile looks from its first build, its outline too")
+	var lil_line := Toon.material({"shader": "liltoon", "shaderName": "Hidden/lilToonOutline", "declared": {"_OutlineWidth": f(5), "_UDIMDiscardCompile": f(1), "_UDIMDiscardRow1_2": f(1)}}, textures, null, 0, false).next_pass as ShaderMaterial
+	check(code(lil_line).contains("#define TILE_DISCARD_VERTEX UV\n") and lil_line.get_shader_parameter("tile_discard")[1] == Vector4(0, 0, 1, 0), "lilToon's outline hides the tiles its surface does")
+	for slot in 4:
+		var suffix := "" if slot == 0 else str(slot)
+		var moving := {"shader": "poiyomi", "declared": {"_EnableEmission" + suffix: f(1), "_ScrollingEmission" + suffix: f(1)}}
+		check(Toon.scrolls(moving) and not Toon.scrolls(moving.merged({"shader": "liltoon"}, true)), "emission %d scrolls" % slot)
 	var fluorescent := {"shader": "poiyomi", "declared": {"_EnableEmission1": f(1), "_EmissionStrength1": f(1), "_EmissionFluorescence1": f(0)}}
 	check(not code(Toon.material(fluorescent, textures, null, 0, false)).contains("#define EMISSION_FLUORESCENT") and code(Toon.material(fluorescent.merged({RenderState.CLIPPED: PackedStringArray(["_EmissionFluorescence1"])}), textures, null, 0, false)).contains("#define EMISSION_FLUORESCENT"), "an emission reads the sun where its fluorescence is set or a clip sets it")
 	var lit_ball := {"shader": "poiyomi", "keywords": ["POI_MATCAP0"], "declared": {"_MatcapLightColorMix": f(0)}}
@@ -198,6 +208,14 @@ func _init() -> void:
 	check(near(unlocked.get_shader_parameter("emission_color")[0], Vector3(0, half, 1)) and near(locked.get_shader_parameter("emission_color")[0], Vector3(0, 0.5, 1)) and near(locked.get_shader_parameter("emission_color")[1], Vector3(0.5, 0.5, 0.5)), "a locked shader's HDR colours hold their saved values, as its locker writes them; an unlocked shader's are linear")
 	var emission := func(record: Dictionary) -> Vector3: return Toon.material(record, textures, null, 0, false).get_shader_parameter("emission_color")[0]
 	var held := {"shader": "poiyomi", "shaderName": "Hidden/Locked/.poiyomi/Poiyomi Toon/0", "declared": themed, "live": []}
+	var turning := Toon.material({"shader": "poiyomi", "declared": themed.merged({"_GlobalThemeHueSpeed0": f(3), "_GlobalThemeHueSpeed1": f(5)})}, textures, null, 0, false)
+	check(turning.get_shader_parameter("emission_hue_speed")[0] == 3.0 and code(turning).contains("#define THEME_HUE") and not code(unlocked).contains("THEME_HUE"), "a theme colour with a hue speed turns the emission that picks it")
+	var picks := {"shader": "poiyomi", RenderState.CLIPPED: PackedStringArray(["_EmissionColorThemeIndex"]), "declared": themed.merged({"_EmissionColorThemeIndex": f(0), "_GlobalThemeHueSpeed0": f(3)}, true)}
+	check(code(Toon.material(picks, textures, null, 0, false)).contains("#define THEME_HUE"), "as it can one a clip has pick it")
+	var sped := {"shader": "poiyomi", RenderState.CLIPPED: PackedStringArray(["_GlobalThemeHueSpeed0"]), "declared": themed}
+	check(code(Toon.material(sped, textures, null, 0, false)).contains("#define THEME_HUE"), "or one a clip sets turning")
+	var others := Toon.material({"shader": "poiyomi", "keywords": ["_CUBEMAP", "_SUNDISK_SIMPLE"], "declared": {"_CubeMapColorThemeIndex": f(1), "_GlitterColorThemeIndex": f(2), "_GlobalThemeHueSpeed0": f(3), "_GlobalThemeHueSpeed1": f(5)}}, textures, null, 0, false)
+	check(others.get_shader_parameter("cubemap_hue_speed") == 3.0 and others.get_shader_parameter("glitter_hue_speed") == 5.0 and code(others).contains("#define THEME_HUE"), "the CubeMap and the glitter turn as the theme colours they pick")
 	var kept := held.merged({"live": ["_GlobalThemeColor0"]}, true)
 	var clip := {"_GlobalThemeColor0": {1: 0.25}}
 	check(near(emission.call(kept), Vector3(0, half, 1)) and near(emission.call(RenderState.animated(kept, clip)), Vector3(0, Color(0.25, 0.25, 0.25).srgb_to_linear().r, 1)), "one the locker keeps live under its own name is linear, at rest and under a clip")

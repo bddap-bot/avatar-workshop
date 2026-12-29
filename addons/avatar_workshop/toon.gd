@@ -66,11 +66,39 @@ static func material(record: Variant, textures: Array, fallback: Material, prior
 		_liltoon(record, textures, u, defines)
 	else:
 		_poiyomi(record, textures, cubemaps, u, defines)
+	_tile_discard(record, u, defines)
 	var out := RenderState.state_material(INCLUDES, state, priority)
 	out.next_pass = _outline(record, textures, u, defines, modes) if str(record.shader) == "poiyomi" else _liltoon_outline(record, textures, u, defines, modes)
 	if out.next_pass != null:
 		out.next_pass.render_priority = out.render_priority + (1 if state.sorted else 0)
 	return out
+
+
+## The UV tiles a record hides, which both shaders read under the same names: whole triangles, or pixels where it says so.
+static func _tile_discard(record: Dictionary, u: Dictionary, defines: Array[String]) -> void:
+	if not (_on(record, "_UDIMDiscardCompile") if str(record.shader) == "liltoon" else _compiled(record, "POI_UDIMDISCARD", "_EnableUDIMDiscardOptions")):
+		return
+	var rows := PackedVector4Array()
+	var hides := false
+	for y in 4:
+		var row := Vector4()
+		for x in 4:
+			var name := "_UDIMDiscardRow%d_%d" % [y, x]
+			row[x] = RenderState.number_or(record, name, 0.0)
+			hides = hides or row[x] != 0.0 or RenderState.clipped(record, name)
+		rows.append(row)
+	if not hides:
+		return
+	defines.append("TILE_DISCARD")
+	u.tile_discard = rows
+	var uv := _int(record, "_UDIMDiscardUV", 0)
+	var from: String = {1: "UV2", 2: "CUSTOM0.xy", 3: "CUSTOM0.zw"}.get(uv, "UV")
+	if _int(record, "_UDIMDiscardMode", 0) != 1:
+		defines.append("TILE_DISCARD_VERTEX " + from)
+	elif from.begins_with("CUSTOM0"):
+		defines.append_array(["TILE_DISCARD_VARYING " + from, "TILE_DISCARD_PIXEL tile_uv"])
+	else:
+		defines.append("TILE_DISCARD_PIXEL " + from)
 
 
 ## Poiyomi's outline pass in its basic mode, or null (README.md, "lilToon and Poiyomi").
@@ -82,7 +110,7 @@ static func _outline(record: Dictionary, textures: Array, base: Dictionary, defi
 	var d: Array[String] = ["OUTLINE"]
 	# Poiyomi's outline pass draws no matcap, rim light, decal, CubeMap, emission or clear coat.
 	for x in defines:
-		if not (x.begins_with("MATCAP") or x.begins_with("RIM") or x.begins_with("DECAL") or x.begins_with("CUBEMAP") or x.begins_with("EMISSION") or x == "FALLBACK_EMISSION" or x == "CLEARCOAT" or x == "SURFACE" or x == "OCCLUSION" or x == "AUDIO_LINK" or x == "LIGHT_MASKED" or x.begins_with("GLITTER")):
+		if not (x.begins_with("MATCAP") or x.begins_with("RIM") or x.begins_with("DECAL") or x.begins_with("CUBEMAP") or x.begins_with("EMISSION") or x == "FALLBACK_EMISSION" or x == "CLEARCOAT" or x == "SURFACE" or x == "OCCLUSION" or x == "AUDIO_LINK" or x == "LIGHT_MASKED" or x == "THEME_HUE" or x.begins_with("GLITTER")):
 			d.append(x)
 	if RenderState.number_or(record, "_OutlineSpace", 0.0) == 1.0:
 		d.append("OUTLINE_WORLD")
@@ -129,7 +157,7 @@ static func _liltoon_outline(record: Dictionary, textures: Array, base: Dictiona
 		if base.has(k):
 			u[k] = base[k]
 	for k: String in base:
-		if k.begins_with("alpha_mask"):
+		if k.begins_with("alpha_mask") or k.begins_with("tile_discard"):
 			u[k] = base[k]
 	u.outline_width = width / 100.0
 	u.outline_fixed_share = RenderState.number_or(record, "_OutlineFixWidth", 0.5)
@@ -146,7 +174,7 @@ static func _liltoon_outline(record: Dictionary, textures: Array, base: Dictiona
 	u.lil_outline_squared = "BLEND" in defines and _int(record, "_OutlineSrcBlend", 5) == 5
 	var d: Array[String] = ["OUTLINE"]
 	for x in defines:
-		if x in ["LILTOON", "BLEND", "BLEND_OVER", "SQUARE_ROOT_BLEND", "CUTOUT", "ALPHA_MASK"] or x.begins_with("SPS"):
+		if x in ["LILTOON", "BLEND", "BLEND_OVER", "SQUARE_ROOT_BLEND", "CUTOUT", "ALPHA_MASK"] or x.begins_with("SPS") or x.begins_with("TILE_DISCARD"):
 			d.append(x)
 	var cull := _int(record, "_OutlineCull", 1)
 	var m: Array[String] = ["cull_disabled" if cull == 0 else "cull_back" if cull == 2 else "cull_front"]
@@ -611,6 +639,7 @@ static func _cubemap(record: Dictionary, textures: Array, cubemaps: Array, u: Di
 	RenderState.bind(record, textures, u, "_CubeMapMask", "cubemap_mask")
 	var c := _themed(record, "_CubeMapColor", "_CubeMapColorThemeIndex") * RenderState.number_or(record, "_CubeMapIntensity", 1.0)
 	u.cubemap_color = Vector3(c.r, c.g, c.b)
+	u.cubemap_hue_speed = _theme_speed(record, "_CubeMapColorThemeIndex", defines)
 	var smooth := RenderState.number_or(record, "_CubeMapSmoothness", 1.0)
 	u.cubemap_strengths = Vector4(RenderState.number_or(record, "_CubeMapBlendAmount", 1.0), RenderState.number_or(record, "_CubeMapEmissionStrength", 0.0), (1.0 - smooth) * (1.0 - smooth) * 8.0, RenderState.number_or(record, "_CubeMapWorldNormalsStrength", 1.0))
 	u.cubemap_modes = Vector4i(int(RenderState.number_or(record, "_CubeMapUVMode", 1.0)), int(RenderState.number_or(record, "_CubemapBlendType", 0.0)), int(RenderState.number_or(record, "_CubeMapMaskUV", 0.0)), int(RenderState.number_or(record, "_CubeMapMaskInvert", 0.0) != 0.0))
@@ -724,6 +753,7 @@ static func _glitter(record: Dictionary, textures: Array, u: Dictionary, defines
 	u.glitter_masking = Vector3i(int(_on(record, "_GlitterMaskInvert")), _int(record, "_GlitterMaskGlobalMask", 0), _int(record, "_GlitterMaskGlobalMaskBlendType", 2))
 	var tint := _themed(record, "_GlitterColor", "_GlitterColorThemeIndex")
 	u.glitter_color = Vector4(tint.r, tint.g, tint.b, tint.a)
+	u.glitter_hue_speed = _theme_speed(record, "_GlitterColorThemeIndex", defines)
 	u.glitter_layers = _int(record, "_GlitterLayers", 2)
 	var pan := _vector(record, "_GlitterUVPanning", Vector4.ZERO)
 	u.glitter_cells = Vector4(RenderState.number_or(record, "_GlitterFrequency", 300.0), RenderState.number_or(record, "_GlitterRandomLocation", 1.0), pan.x, pan.y)
@@ -803,7 +833,7 @@ static func _rims(record: Dictionary, textures: Array, u: Dictionary, defines: A
 ## Poiyomi's four emissions (README.md, "lilToon and Poiyomi"), each where `_compiled` compiles it in: EMISSION0 to
 ## EMISSION3, with EMISSIONn_MAP and EMISSIONn_MASK where it binds them.
 static func _emissions(record: Dictionary, textures: Array, u: Dictionary, defines: Array[String]) -> void:
-	var floats := {"strength": PackedFloat32Array([0, 0, 0, 0]), "base_mix": PackedFloat32Array([0, 0, 0, 0]), "replace": PackedFloat32Array([0, 0, 0, 0]), "fluorescence": PackedFloat32Array([0, 0, 0, 0]), "center_out_speed": PackedFloat32Array([0, 0, 0, 0]), "scroll_velocity": PackedFloat32Array([0, 0, 0, 0]), "scroll_interval": PackedFloat32Array([1, 1, 1, 1]), "scroll_width": PackedFloat32Array([0, 0, 0, 0]), "scroll_offset": PackedFloat32Array([0, 0, 0, 0])}
+	var floats := {"strength": PackedFloat32Array([0, 0, 0, 0]), "base_mix": PackedFloat32Array([0, 0, 0, 0]), "replace": PackedFloat32Array([0, 0, 0, 0]), "fluorescence": PackedFloat32Array([0, 0, 0, 0]), "center_out_speed": PackedFloat32Array([0, 0, 0, 0]), "scroll_velocity": PackedFloat32Array([0, 0, 0, 0]), "scroll_interval": PackedFloat32Array([1, 1, 1, 1]), "scroll_width": PackedFloat32Array([0, 0, 0, 0]), "scroll_offset": PackedFloat32Array([0, 0, 0, 0]), "hue_speed": PackedFloat32Array([0, 0, 0, 0])}
 	var ints := {"map_uv": PackedInt32Array([0, 0, 0, 0]), "mask_uv": PackedInt32Array([0, 0, 0, 0]), "mask_invert": PackedInt32Array([0, 0, 0, 0]), "global": PackedInt32Array([0, 0, 0, 0]), "global_blend": PackedInt32Array([2, 2, 2, 2]), "center_out": PackedInt32Array([0, 0, 0, 0]), "scroll": PackedInt32Array([0, 0, 0, 0]), "scroll_vertex_color": PackedInt32Array([0, 0, 0, 0])}
 	var unit := Vector4(1, 1, 0, 0)
 	var vectors := {"color": PackedVector3Array([Vector3.ONE, Vector3.ONE, Vector3.ONE, Vector3.ONE]), "map_st": PackedVector4Array([unit, unit, unit, unit]), "mask_st": PackedVector4Array([unit, unit, unit, unit]), "pan": PackedVector4Array([Vector4.ZERO, Vector4.ZERO, Vector4.ZERO, Vector4.ZERO]), "mask_channel": PackedVector4Array([Vector4(1, 0, 0, 0), Vector4(1, 0, 0, 0), Vector4(1, 0, 0, 0), Vector4(1, 0, 0, 0)]), "blink": PackedVector4Array([Vector4(1, 1, 0, 0), Vector4(1, 1, 0, 0), Vector4(1, 1, 0, 0), Vector4(1, 1, 0, 0)]), "scroll_direction": PackedVector3Array([Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO])}
@@ -825,6 +855,7 @@ static func _emissions(record: Dictionary, textures: Array, u: Dictionary, defin
 			defines.append("EMISSION%d_MASK" % i)
 		var c := _themed(record, "_EmissionColor" + n, "_EmissionColor%sThemeIndex" % n)
 		vectors.color[i] = Vector3(c.r, c.g, c.b)
+		floats.hue_speed[i] = _theme_speed(record, "_EmissionColor%sThemeIndex" % n, defines)
 		var map_pan: Vector4 = _vector(record, "_EmissionMap%sPan" % n, Vector4.ZERO)
 		var mask_pan: Vector4 = _vector(record, "_EmissionMask%sPan" % n, Vector4.ZERO)
 		vectors.pan[i] = Vector4(map_pan.x, map_pan.y, mask_pan.x, mask_pan.y)
@@ -842,7 +873,7 @@ static func _emissions(record: Dictionary, textures: Array, u: Dictionary, defin
 			defines.append("EMISSION_FLUORESCENT")
 		ints.center_out[i] = int(RenderState.number_or(record, "_EmissionCenterOutEnabled" + n, 0.0) == 1.0)
 		floats.center_out_speed[i] = RenderState.number_or(record, "_EmissionCenterOutSpeed" + n, 5.0)
-		if RenderState.number_or(record, "_ScrollingEmission" + n, 0.0) == 1.0:
+		if _emission_scrolls(record, i):
 			ints.scroll[i] = 1
 			ints.scroll_vertex_color[i] = int(RenderState.number_or(record, "_EmissionScrollingVertexColor" + n, 0.0) != 0.0)
 			if not "EMISSION_SCROLL" in defines:
@@ -902,8 +933,14 @@ static func _audio_link(record: Dictionary, u: Dictionary, defines: Array[String
 
 ## The linear colour `name`, or the theme colour its `theme` index picks (1 to 4, as poiThemeColor reads it).
 static func _themed(record: Dictionary, name: String, theme: String) -> Color:
+	var i := _theme_index(record, theme)
+	return _theme(record, i) if i >= 0 else _color(record, name)
+
+
+## Which theme colour the property `theme` picks, 0 to 3, or -1 for none.
+static func _theme_index(record: Dictionary, theme: String) -> int:
 	var i := int(RenderState.number_or(record, theme, 0.0))
-	return _theme(record, i - 1) if i >= 1 and i <= 4 else _color(record, name)
+	return i - 1 if i >= 1 and i <= 4 else -1
 
 
 ## The colour `name` as Poiyomi's shader receives it, linear unless its locker baked it in unconverted.
@@ -923,6 +960,26 @@ static func _theme(record: Dictionary, i: int) -> Color:
 	var sdr := Color(c.r / scale, c.g / scale, c.b / scale)
 	var turned := Color.from_hsv(fposmod(sdr.h + RenderState.number_or(record, "_GlobalThemeHue%d" % i, 0.0), 1.0), clampf(sdr.s + RenderState.number_or(record, "_GlobalThemeSaturation%d" % i, 0.0), 0.0, 1.0), clampf(sdr.v + RenderState.number_or(record, "_GlobalThemeValue%d" % i, 0.0), 0.0, 1.0))
 	return Color(turned.r * scale, turned.g * scale, turned.b * scale)
+
+
+## Whether an emission of `record` scrolls over the mesh's positions or colours.
+static func scrolls(record: Variant) -> bool:
+	return record is Dictionary and str(record.get("shader")) == "poiyomi" and range(4).any(func(i: int) -> bool: return _emission_scrolls(record, i))
+
+
+static func _emission_scrolls(record: Dictionary, i: int) -> bool:
+	var n := "" if i == 0 else str(i)
+	return _compiled(record, EMISSION_KEYWORDS[i], "_EnableEmission" + n) and RenderState.number_or(record, "_ScrollingEmission" + n, 0.0) == 1.0
+
+
+## The turns per twenty seconds of the theme colour the `theme` index picks, with THEME_HUE where one can turn.
+static func _theme_speed(record: Dictionary, theme: String, defines: Array[String]) -> float:
+	var picked := _theme_index(record, theme)
+	for i in range(4) if RenderState.clipped(record, theme) else [picked]:
+		var name := "_GlobalThemeHueSpeed%d" % i
+		if i >= 0 and (_on(record, name) or RenderState.clipped(record, name)) and not "THEME_HUE" in defines:
+			defines.append("THEME_HUE")
+	return RenderState.number_or(record, "_GlobalThemeHueSpeed%d" % picked, 0.0) if picked >= 0 else 0.0
 
 
 ## lilToon's shadows, which Poiyomi's Multilayer Math saves under the same names, each missing property at its own

@@ -46,6 +46,53 @@ func spares_a_varying(declared: Dictionary, keywords: Array, extra := {}) -> boo
 	return not shader.get_shader_uniform_list().is_empty()
 
 
+## A square of two triangles that each cross from tile (0, 0) on its left half into (1, 0) on its right.
+func crossing() -> ArrayMesh:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for corner: Vector2 in [Vector2(0, 0), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0), Vector2(0, 1), Vector2(1, 1)]:
+		tool.set_normal(Vector3.BACK)
+		tool.set_uv(Vector2(corner.x * 2.0, 0.9 - corner.y * 0.8))
+		tool.add_vertex(Vector3(corner.x * 2.0 - 1.0, corner.y * 2.0 - 1.0, 0.0))
+	return tool.commit()
+
+
+## Two halves of a square side by side: on UV set `set_index`, the left lies in tile (0, 0) and the right in (1, 2).
+func tiled(set_index: int) -> ArrayMesh:
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	var points := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	for half in 2:
+		for corner: Vector2 in [Vector2(0, 0), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0), Vector2(0, 1), Vector2(1, 1)]:
+			points.append(Vector3(corner.x - 1.0 + half, corner.y * 2.0 - 1.0, 0.0))
+			var unity := Vector2(half, 2 * half) + Vector2(0.1, 0.1) + corner * 0.8
+			uvs.append(Vector2(unity.x, 1.0 - unity.y))
+	arrays[Mesh.ARRAY_VERTEX] = points
+	var normals := PackedVector3Array()
+	normals.resize(12)
+	normals.fill(Vector3.BACK)
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	if set_index < 2:
+		arrays[Mesh.ARRAY_TEX_UV if set_index == 0 else Mesh.ARRAY_TEX_UV2] = uvs
+	else:
+		var custom := PackedFloat32Array()
+		for uv in uvs:
+			custom.append_array([uv.x, uv.y, 0, 0] if set_index == 2 else [0, 0, uv.x, uv.y])
+		arrays[Mesh.ARRAY_CUSTOM0] = custom
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT if set_index > 1 else 0)
+	return mesh
+
+
+func halves_drawn(declared: Dictionary, mesh: Mesh, extra := {}) -> Array:
+	var image := await draw(declared, false, [], mesh, Basis(), [], [], Basis(), 1.0, 0.0, extra)
+	var out := []
+	for x in [SIZE / 4, SIZE * 3 / 4]:
+		out.append(not close(linear(image, x, SIZE / 2), background))
+	return out
+
+
 func run() -> void:
 	RenderState.set_clock(5.0)
 	var base := Color(0.8, 0.4, 0.2).srgb_to_linear()
@@ -54,6 +101,22 @@ func run() -> void:
 	var front := Basis()
 	var side := Basis(Vector3.UP, PI / 2)
 	var behind := Basis(Vector3.UP, PI)
+
+	for shader: Array in [["poiyomi", "_EnableUDIMDiscardOptions"], ["liltoon", "_UDIMDiscardCompile"]]:
+		var who := {"shader": shader[0]}
+		for uv in 4:
+			for mode in 2:
+				var hidden := {shader[1]: f(1), "_UDIMDiscardMode": f(mode), "_UDIMDiscardUV": f(uv)}
+				var called := "%s, UV set %d, mode %d" % [shader[0], uv, mode]
+				check(await halves_drawn(hidden.merged({"_UDIMDiscardRow0_0": f(1), "_UDIMDiscardRow1_2": f(1)}), tiled(uv), who) == [false, true], "a discarded UV tile alone is not drawn: " + called)
+				check(await halves_drawn(hidden.merged({"_UDIMDiscardRow2_1": f(1)}), tiled(uv), who) == [true, false], "nor is one in another row and column: " + called)
+		var across := {shader[1]: f(1), "_UDIMDiscardRow0_0": f(1)}
+		check(await halves_drawn(across.merged({"_UDIMDiscardMode": f(1)}), crossing(), who) == [false, true], "a triangle across tiles loses the pixels in the discarded one: " + shader[0])
+		check(await halves_drawn(across, crossing(), who) == [false, false], "or all of it, where a corner of it lies there: " + shader[0])
+		check(await halves_drawn({"_UDIMDiscardRow0_0": f(1)}, tiled(0), who) == [true, true], "with the discard off every tile is drawn: " + shader[0])
+
+	var glow := {"_EnableEmission": f(1), "_EmissionStrength": f(0.5), "_EmissionColorThemeIndex": f(1), "_GlobalThemeColor0": colour(Color(0, 0.5, 0)), "_GlobalThemeHueSpeed0": f(1)}
+	check(close(centre(await draw(glow)), plus(base, Color(0, 0.25, 0.5), 0.5)), "a theme colour turning once in twenty seconds is a quarter round after five, green towards blue")
 
 	var layer := {"_UseMain2ndTex": f(1), "_Color2nd": colour(lilac, 0.5)}
 	check(close(centre(await draw(layer, false, [], null, front, [], [], Basis(), 0.5, 0.0, lil)), base.lerp(lilac, 0.5) * 0.5), "lilToon's second layer replaces the main colour by its alpha")
@@ -470,8 +533,8 @@ func run() -> void:
 	check(close(centre(await draw({"_LightingColorMode": f(2), "_Unlit_Intensity": f(4)}, false, [], null, front, [], [], Basis(), 0.5, 0.2)), base * 0.8), "UTS by its unlit intensity")
 
 	# Every layer at once, on a device that passes one varying fewer than this one's 32.
-	var full := {"_Anisotropy": f(0), "_ClearCoatBRDF": f(1), "_MochieBRDF": f(1), "_EnableRimLighting": f(1), "_RimShadowToggle": f(1), "_EnableRim2Lighting": f(1), "_Rim2ShadowToggle": f(1), "_GlitterEnable": f(1), "_GlitterHideInShadow": f(1), "_EnableEmission": f(1), "_EmissionReplace0": f(1), "_ScrollingEmission": f(1)}
-	var full_on := ["POI_CLEARCOAT", "MOCHIE_PBR", "_EMISSION", "_SUNDISK_SIMPLE"]
+	var full := {"_Anisotropy": f(0), "_ClearCoatBRDF": f(1), "_MochieBRDF": f(1), "_EnableRimLighting": f(1), "_RimShadowToggle": f(1), "_EnableRim2Lighting": f(1), "_Rim2ShadowToggle": f(1), "_GlitterEnable": f(1), "_GlitterHideInShadow": f(1), "_EnableEmission": f(1), "_EmissionReplace0": f(1), "_ScrollingEmission": f(1), "_EnableUDIMDiscardOptions": f(1), "_UDIMDiscardMode": f(1), "_UDIMDiscardUV": f(2), "_UDIMDiscardRow0_0": f(1)}
+	var full_on := ["POI_CLEARCOAT", "MOCHIE_PBR", "_EMISSION", "_SUNDISK_SIMPLE", "POI_UDIMDISCARD"]
 	for mode in [1, 3, 5]:
 		check(spares_a_varying(full.merged({"_LightingMode": f(mode)}), full_on), "Poiyomi's lighting mode %d with every layer leaves a varying spare" % mode)
 	check(spares_a_varying({"_UseShadow": f(1), "_UseMain2ndTex": f(1), "_UseRimShade": f(1), "_UseReflection": f(1), "_UseMatCap": f(1), "_UseMatCap2nd": f(1), "_UseRim": f(1)}, [], lil), "and so does lilToon")

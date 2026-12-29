@@ -1358,10 +1358,14 @@ impl Chain {
         let pose_carry = own_carry - posed * carried_by_immobile;
         let (carried, into_velocity) = match self.integration {
             IntegrationType::Simplified => (Vec3::ZERO, Vec3::ZERO),
-            IntegrationType::Advanced => (
-                world_carry * advanced_carry(q.stiffness) + pose_carry * (q.stiffness * POSE_CARRY_IN_PLACE),
-                pose_carry * (q.stiffness * POSE_CARRY_IN_VELOCITY).min(1.0 - q.stiffness * POSE_CARRY_IN_PLACE),
-            ),
+            IntegrationType::Advanced => {
+                let share = advanced_carry(q);
+                // The share of itself velocity loses each step: over all later steps it brings `late`. Without stiffness it
+                // can lose none, and `min` passes over the 0 / 0.
+                let lost = 1.0 - q.spring * advanced_damping(q) * (1.0 - q.stiffness);
+                let late = share.min(q.stiffness * POSE_CARRY_IN_VELOCITY / lost);
+                (world_carry * share + pose_carry * (share - late), pose_carry * late * lost)
+            }
         };
         let bone = &mut self.bones[i];
         bone.position += carried;
@@ -1597,13 +1601,13 @@ impl Chain {
     }
 }
 
-/// Advanced integration carries a bone along with its parent's movement from the avatar's own motion by
-/// `CARRY_PER_STIFFNESS` times stiffness at low stiffness, nearing all of it as stiffness nears 1; measured against the
-/// reference traces at stiffness 0.1 to 0.8.
-fn advanced_carry(stiffness: f32) -> f32 {
-    (stiffness * CARRY_PER_STIFFNESS).min(1.0 - (1.0 - stiffness).powf(CARRY_EXPONENT))
+/// The share of its parent's movement advanced integration carries a bone along with: stiffness alone without spring, and
+/// more of the rest the more spring there is. `CARRY_PER_SPRING` is fitted to the probe chains at stiffness 0.2 to 0.8 and
+/// spring 0.2 to 0.8.
+fn advanced_carry(q: Params) -> f32 {
+    1.0 - (1.0 - q.stiffness).powf(1.0 + CARRY_PER_SPRING * q.spring)
 }
-const CARRY_PER_STIFFNESS: f32 = 1.45;
+const CARRY_PER_SPRING: f32 = 1.4;
 /// The smallest step of its own, over the bone's length, that frees a bone held since its chain's reset: fitted to the chains
 /// resting under a tilted parent, where 0.0012 leaves a chain the SDK holds bending and 0.0017 holds one the SDK bends.
 const STEP_FROM_REST: f32 = 0.0015;
@@ -1630,14 +1634,10 @@ const SWING_AS_POSE: f32 = 0.1;
 /// off on the next frame without it. 2° measures the same.
 const SNAP: f32 = 0.0873;
 
-/// How fast advanced integration's carry nears all of the parent's movement as stiffness rises.
-const CARRY_EXPONENT: f32 = 1.6;
-/// Advanced integration carries a bone with what all-motion immobile leaves of a change of its parent's pose, apart from
-/// the avatar's own motion, by stiffness times `POSE_CARRY_IN_PLACE` in place and times `POSE_CARRY_IN_VELOCITY` more,
-/// which also stays in its next step's velocity, never more than all of that between them. Fitted to the stiffness jump
-/// cases at stiffness 0.1 and 0.3, with and without immobile: all of it in place leaves the short bones behind a
+/// What all-motion immobile leaves of a change of its parent's pose, apart from the avatar's own motion, carries a bone by
+/// the same share in the end, stiffness times this of it through velocity and the rest in place. Fitted to the stiffness
+/// jump cases at stiffness 0.1 and 0.3, with and without immobile: all of it in place leaves the short bones behind a
 /// swinging bone too still, and all of it in velocity throws 2 cm bones under the 20 cm jump most of their length.
-const POSE_CARRY_IN_PLACE: f32 = 0.725;
 const POSE_CARRY_IN_VELOCITY: f32 = 0.5;
 /// The share of its pull an advanced bone below another simulated bone keeps: with stiffness the SDK's second and third
 /// bones of a chain returning from a turn of its parent trail their parent's return further than the full pull leaves
@@ -1657,9 +1657,8 @@ const CHILD_PULL_FULL_AT: f32 = 0.15;
 
 /// The share of a bone's momentum advanced integration keeps after its pull. Without stiffness the SDK moves the bone
 /// by its momentum and then toward its target by pull, so pull takes its share of the momentum too and a chain at
-/// spring 1 settles. With stiffness the carry and stretch share above, fitted without this damping, already stand in
-/// for it: the full damping misses the probes at stiffness 0.2 to 0.8 by up to three times their bounds, and a refit of
-/// those constants with it stays above them. `PULL_DAMPING_STIFFNESS_EXPONENT` fades it out, fitted to the jump rows at
+/// spring 1 settles. With stiffness the stretch share above, fitted without this damping, already stands in for it: the
+/// full damping misses the probes at stiffness 0.2 to 0.8. `PULL_DAMPING_STIFFNESS_EXPONENT` fades it out, fitted to the jump rows at
 /// stiffness 0, 0.1, 0.15 and 0.3 and the probes at 0 to 0.8.
 fn advanced_damping(q: Params) -> f32 {
     1.0 - q.pull * (1.0 - q.stiffness).powi(PULL_DAMPING_STIFFNESS_EXPONENT)

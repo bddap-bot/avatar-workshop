@@ -4,11 +4,15 @@
 
 const RenderState = preload("res://addons/avatar_workshop/render_state.gd")
 const Restyler = preload("res://addons/avatar_workshop/restyler.gd")
+const Toon = preload("res://addons/avatar_workshop/toon.gd")
 const ToonStandard = preload("res://addons/avatar_workshop/toon_standard.gd")
 ## The metas a state being imported by `pack` carries: its model, `pack`'s `decode`, and by glTF image the textures made.
 const MODEL := &"avatar_workshop_model"
 const DECODE := &"avatar_workshop_decode"
 const MADE := &"avatar_workshop_made"
+## The meta of a skinned mesh that `instance` keeps in its root bone's space, a copy of it too: its skeleton's bone index.
+const ROOT_BONE := &"avatar_workshop_root_bone"
+const ROOT_SPACE: Array[StringName] = [&"root_space_x", &"root_space_y", &"root_space_z"]
 ## Unity's Standard particle shaders' own keywords; `_SOFTPARTICLES_ON` is left out, since any shader may compile it.
 const PARTICLE_KEYWORDS: Array[String] = ["_COLOROVERLAY_ON", "_COLORCOLOR_ON", "_COLORADDSUBDIFF_ON", "_FADING_ON", "_DISTORTION_ON"]
 ## The properties shaders bind their pass state to by convention, which the exporter resolves into the record's own
@@ -81,7 +85,6 @@ static func pack(model: AvatarModel, state := GLTFState.new(), decode := decoded
 		var mesh := root.get_node(meshes[i]) as MeshInstance3D
 		for k in mini(weights.size(), mesh.get_blend_shape_count()):
 			mesh.set_blend_shape_value(k, float(weights[k]))
-	var spaces := _root_spaces(state, root, meshes)
 	for n in root.find_children("*", "", true, false):
 		n.owner = root
 	var images := state.get_images()
@@ -114,12 +117,14 @@ static func pack(model: AvatarModel, state := GLTFState.new(), decode := decoded
 			push_warning("cubemap %d does not decode; its materials draw without it" % i)
 		cubemaps.append(cube)
 	var unported := nearest_ports(records, {"materials": materials_built, "textures": textures, "cubemaps": cubemaps})
+	if records.any(Toon.scrolls):
+		_mark_roots(state, root, meshes)
 	var scene := PackedScene.new()
 	err = scene.pack(root)
 	root.free()
 	if err != OK:
 		return {"error": "pack: %s" % error_string(err)}
-	return {"scene": scene, "model": model, "json": json, "skeletons": skeletons, "bones": bones, "nodes": nodes, "renderers": renderers, "spaces": spaces, "materials": state.get_materials(), "textures": textures, "cubemaps": cubemaps, "particle_meshes": particle_meshes, "unported": unported}
+	return {"scene": scene, "model": model, "json": json, "skeletons": skeletons, "bones": bones, "nodes": nodes, "renderers": renderers, "materials": state.get_materials(), "textures": textures, "cubemaps": cubemaps, "particle_meshes": particle_meshes, "unported": unported}
 
 
 ## `table` with each name and value it shares with those before it the one `held` keeps: every material saves the
@@ -202,10 +207,8 @@ static func _draws(value: Variant) -> bool:
 	return true
 
 
-## By skinned mesh, what places its vertices in the space its shader reads positions in: Unity draws one in its root
-## bone's, unscaled. The bone's rest stands for its pose.
-static func _root_spaces(state: GLTFState, root: Node, meshes: Array[NodePath]) -> Dictionary:
-	var out := {}
+## Marks each skinned mesh whose skin names a root bone with it, as ROOT_BONE.
+static func _mark_roots(state: GLTFState, root: Node, meshes: Array[NodePath]) -> void:
 	var gltf_nodes: Array = state.json.get("nodes", [])
 	for i in mini(gltf_nodes.size(), meshes.size()):
 		var skin: Dictionary = state.json.skins[int(gltf_nodes[i].skin)] if gltf_nodes[i].has("skin") else {}
@@ -215,8 +218,21 @@ static func _root_spaces(state: GLTFState, root: Node, meshes: Array[NodePath]) 
 		var skeleton := mesh.get_node_or_null(mesh.skeleton) as Skeleton3D
 		var bone := skeleton.find_bone(state.get_nodes()[int(skin.skeleton)].resource_name) if skeleton != null else -1
 		if bone >= 0:
-			out[meshes[i]] = skeleton.get_bone_global_rest(bone).orthonormalized().affine_inverse()
-	return out
+			mesh.set_meta(ROOT_BONE, bone)
+
+
+## Gives each mesh of `skeleton` marked with a ROOT_BONE what places its vertices in the space its shader reads positions
+## in: Unity draws a skinned mesh in its root bone's, unscaled. A bone scaled to nothing leaves it where it was.
+static func _place_roots(skeleton: Skeleton3D) -> void:
+	for mesh in skeleton.get_children():
+		if not mesh.has_meta(ROOT_BONE):
+			continue
+		var pose := skeleton.get_bone_global_pose(mesh.get_meta(ROOT_BONE))
+		if pose.basis.determinant() == 0.0:
+			continue
+		var space := pose.orthonormalized().affine_inverse()
+		for row in 3:
+			(mesh as MeshInstance3D).set_instance_shader_parameter(ROOT_SPACE[row], Vector4(space.basis.x[row], space.basis.y[row], space.basis.z[row], space.origin[row]))
 
 
 ## A new instance of a packed scene with its own evaluator bound to it and its own materials, each drawn as `Restyler.drawn`
@@ -248,10 +264,10 @@ static func instance(packed: Dictionary) -> Dictionary:
 		restyler.restyle(target, i, values, appears)
 	evaluator.bind(held, bones, placed, renderers, materials, restyle)
 	evaluator.bind_particles(_particles(packed, evaluator, root))
-	for path: NodePath in packed.spaces:
-		var space: Transform3D = packed.spaces[path]
-		for row in 3:
-			(root.get_node(path) as MeshInstance3D).set_instance_shader_parameter("root_space_" + "xyz"[row], Vector4(space.basis.x[row], space.basis.y[row], space.basis.z[row], space.origin[row]))
+	for skeleton: Skeleton3D in root.find_children("*", "Skeleton3D", true, false):
+		if skeleton.get_children().any(func(n: Node) -> bool: return n.has_meta(ROOT_BONE)):
+			_place_roots(skeleton)
+			skeleton.skeleton_updated.connect(_place_roots.bind(skeleton))
 	return {"root": root, "evaluator": evaluator, "restyler": restyler}
 
 

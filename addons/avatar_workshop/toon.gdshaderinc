@@ -193,6 +193,7 @@ uniform vec4 glitter_mask_channel = vec4(1.0, 0.0, 0.0, 0.0);
 // Whether the mask is inverted, and the global mask it blends with and how.
 uniform ivec3 glitter_masking = ivec3(0, 0, 2);
 uniform vec4 glitter_color = vec4(1.0);
+uniform float glitter_hue_speed = 0.0;
 uniform int glitter_layers = 2;
 // Cells across the UV square, how far a grain strays in its cell, and the UVs' panning.
 uniform vec4 glitter_cells;
@@ -253,6 +254,7 @@ uniform vec4 cubemap_mask_st = vec4(1.0, 1.0, 0.0, 0.0);
 uniform vec4 cubemap_mask_channel = vec4(1.0, 0.0, 0.0, 0.0);
 // The cube's colour times its brightness.
 uniform vec3 cubemap_color = vec3(1.0);
+uniform float cubemap_hue_speed = 0.0;
 // Its blend alpha, emission strength, mip level, and the pixel normal's share in the world normal direction.
 uniform vec4 cubemap_strengths = vec4(1.0, 0.0, 0.0, 1.0);
 // Its direction (0 skybox, 1 reflection, 2 world normal, 3 local normal), blend (0 replace, 1 multiply, 2 add), the
@@ -316,6 +318,7 @@ uniform sampler2D emission1_mask : SRGB_emission1_mask hint_default_white, FILTE
 uniform sampler2D emission2_mask : SRGB_emission2_mask hint_default_white, FILTER_emission2_mask, repeat_enable;
 uniform sampler2D emission3_mask : SRGB_emission3_mask hint_default_white, FILTER_emission3_mask, repeat_enable;
 uniform vec3 emission_color[4];
+uniform float emission_hue_speed[4];
 uniform vec4 emission_map_st[4];
 uniform vec4 emission_mask_st[4];
 // Unity's pan of the map (xy) and the mask (zw), in UV per twenty seconds.
@@ -477,7 +480,23 @@ varying uvec4 surface_halves;
 varying vec3 surface_reflection;
 #endif
 
+#ifdef TILE_DISCARD
+// The UV tiles of Unity's 4x4 the surface draws nothing of, a row of v each, where above 0.001.
+uniform vec4 tile_discard[4];
+
+bool tile_discarded(vec2 uv) {
+	vec2 tile = floor(vec2(uv.x, 1.0 - uv.y));
+	return all(greaterThanEqual(tile, vec2(0.0))) && all(lessThan(tile, vec2(4.0))) && tile_discard[int(tile.y)][int(tile.x)] > 0.001;
+}
+#ifdef TILE_DISCARD_VARYING
+varying vec2 tile_uv;
+#endif
+#endif
+
 void vertex() {
+#ifdef TILE_DISCARD_VARYING
+	tile_uv = TILE_DISCARD_VARYING;
+#endif
 #if defined(PARTICLE_BILLBOARD) || defined(PARTICLE_BILLBOARD_Y)
 	particle_billboard(MODEL_MATRIX, VIEW_MATRIX, INV_VIEW_MATRIX, INSTANCE_CUSTOM.x, MODELVIEW_MATRIX, MODELVIEW_NORMAL_MATRIX);
 #endif
@@ -496,6 +515,12 @@ void vertex() {
 	VERTEX += NORMAL * width;
 #endif
 #endif
+#ifdef TILE_DISCARD_VERTEX
+	if (tile_discarded(TILE_DISCARD_VERTEX)) {
+		// A triangle with a corner that is no number is not drawn.
+		VERTEX = vec3(uintBitsToFloat(0x7fc00000u));
+	}
+#endif
 }
 
 #ifdef DITHER
@@ -508,6 +533,18 @@ const float BAYER[64] = float[](
 	0.546875, 0.296875, 0.734375, 0.484375, 0.53125, 0.28125, 0.71875, 0.46875,
 	0.171875, 0.921875, 0.109375, 0.859375, 0.15625, 0.90625, 0.09375, 0.84375,
 	0.671875, 0.421875, 0.609375, 0.359375, 0.65625, 0.40625, 0.59375, 0.34375);
+#endif
+
+#if defined(HUE_SHIFT) || defined(DECAL_HUE) || defined(MATCAP_HUE) || defined(THEME_HUE)
+// `c` with its HSV hue turned by `shift` where `select` is 1, set to `shift` where 0.
+vec3 hsv_shifted(vec3 c, float shift, float select) {
+	vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+	vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+	vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+	float d = q.x - min(q.w, q.y);
+	vec3 hsv = vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)) * select + shift, d / (q.x + 1e-10), q.x);
+	return hsv.z * mix(vec3(1.0), clamp(abs(fract(hsv.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0), hsv.y);
+}
 #endif
 
 #if defined(HUE_SHIFT) || defined(DECAL_HUE) || defined(MATCAP_HUE)
@@ -523,15 +560,18 @@ vec3 hue_shifted(vec3 c, float shift, float space, float select) {
 	lab.yz = vec2(co * lab.y - s * lab.z, s * lab.y + co * lab.z);
 	lms = mat3(vec3(1.0), vec3(0.3963377774, -0.1055613458, -0.0894841775), vec3(0.2158037573, -0.0638541728, -1.2914855480)) * lab;
 	vec3 from_oklab = mat3(vec3(4.0767416621, -1.2684380046, -0.0041960863), vec3(-3.3077115913, 2.6097574011, -0.7034186147), vec3(0.2309699292, -0.3413193965, 1.7076147010)) * (lms * lms * lms);
-	vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
-	vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
-	vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
-	float d = q.x - min(q.w, q.y);
-	vec3 hsv = vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)) * select + shift, d / (q.x + 1e-10), q.x);
-	vec3 rgb = hsv.z * mix(vec3(1.0), clamp(abs(fract(hsv.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0), hsv.y);
-	return mix(from_oklab, rgb, clamp(space, 0.0, 1.0));
+	return mix(from_oklab, hsv_shifted(c, shift, select), clamp(space, 0.0, 1.0));
 }
 #endif
+
+// `c`, its hue turning `speed` times per twenty seconds.
+vec3 themed(vec3 c, float speed, float time) {
+#ifdef THEME_HUE
+	return hsv_shifted(c, speed * time / 20.0, 1.0);
+#else
+	return c;
+#endif
+}
 
 // A mask texture's `pick` channel, inverted where `invert` is set.
 float channel(vec4 mask, vec4 pick, int invert) {
@@ -931,7 +971,7 @@ float coat_visibility(float brdf, vec3 light, float facing) {
 // Emission `i` by Poiyomi's applyEmission: its map sample `map` and mask `m` over the base colour `base`, the share
 // that replaces the lit colour added to `replaced` and the whole to `glow`.
 void emit(int i, vec4 map, float m, vec3 base, vec3 at, float time, float facing, inout vec3 replaced, inout vec3 glow) {
-	vec3 c = map.rgb * mix(vec3(1.0), base, emission_base_mix[i]) * emission_color[i];
+	vec3 c = map.rgb * mix(vec3(1.0), base, emission_base_mix[i]) * themed(emission_color[i], emission_hue_speed[i], time);
 #ifdef EMISSION_FLUORESCENT
 	vec3 sun = sun_light();
 	c *= mix(vec3(1.0), clamp((1.0 - sun) * sqrt(sun), 0.0, 1.0), emission_fluorescence[i]);
@@ -1073,6 +1113,11 @@ float alpha_masked(float alpha, float mask) {
 #endif
 
 void fragment() {
+#ifdef TILE_DISCARD_PIXEL
+	if (tile_discarded(TILE_DISCARD_PIXEL)) {
+		discard;
+	}
+#endif
 #ifdef POST
 	// The base pass's ambient light, scaled as its directional light is; a Realistic record's takes the light's own terms.
 #ifdef LAMBERT
@@ -1247,7 +1292,7 @@ void fragment() {
 #else
 		vec4 cube = vec4(0.21763764082, 0.21763764082, 0.21763764082, 0.5);
 #endif
-		cube.rgb *= cubemap_color;
+		cube.rgb *= themed(cubemap_color, cubemap_hue_speed, CLOCK);
 		float cube_mask = masked(channel(aw_sample(cubemap_mask, SAMPLING_cubemap_mask, unity_space(cubemap_modes.z == 1 ? UV2 : UV, cubemap_mask_st)), cubemap_mask_channel, 0), cubemap_global.x, cubemap_global.y, UV);
 		cube_mask = cubemap_modes.w != 0 ? 1.0 - cube_mask : cube_mask;
 		float cube_alpha = cube_mask * cube.a * cubemap_strengths.x;
@@ -1311,7 +1356,7 @@ void fragment() {
 	{
 		vec3 facing = normalize((INV_VIEW_MATRIX * vec4(mix(NORMAL, mapped, glitter_shares.x), 0.0)).xyz) * vec3(-1.0, 1.0, 1.0);
 		vec3 viewed = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz) * vec3(-1.0, 1.0, 1.0);
-		vec3 tint = glitter_color.rgb * aw_sample(glitter_colors, SAMPLING_glitter_colors, unity_space(UV, glitter_colors_st)).rgb;
+		vec3 tint = themed(glitter_color.rgb, glitter_hue_speed, CLOCK) * aw_sample(glitter_colors, SAMPLING_glitter_colors, unity_space(UV, glitter_colors_st)).rgb;
 		float mask = channel(aw_sample(glitter_mask, SAMPLING_glitter_mask, unity_space(UV, glitter_mask_st)), glitter_mask_channel, glitter_masking.x);
 		vec3 glints = glitter(vec2(UV.x, 1.0 - UV.y), dFdx(UV), dFdy(UV), facing, viewed, base.rgb, tint, CLOCK) * masked(mask * glitter_color.a, glitter_masking.y, glitter_masking.z, UV);
 		EMISSION += glints;
