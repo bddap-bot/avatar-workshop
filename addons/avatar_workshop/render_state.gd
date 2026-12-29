@@ -33,7 +33,8 @@ const ANIMATED := "avatar_workshop_animated"
 ## Where a record `animated` made keeps what its builder read of each property no clip sets, for the next build of the
 ## same record to take again: a build reads hundreds, and a clip changes a few.
 const KNOWN := "avatar_workshop_known"
-## The meta a texture holds whether its image is sRGB-encoded colour in (`AvatarModel.image_srgb`).
+## The meta a texture holds whether its image is sRGB-encoded colour in (`AvatarModel.image_srgb`). A map an include
+## declares `SRGB_<uniform>` before its other hints is decoded where it is, as Unity decodes a mask imported as colour.
 const SRGB := &"avatar_srgb"
 ## The global uniform materials built after `record_terms` read: 0 draws their colour, K their Kth term
 ## (README.md, "Reference harness").
@@ -93,7 +94,7 @@ static func texture_filter(how: Vector3i) -> BaseMaterial3D.TextureFilter:
 
 static var _shaders := {}
 static var _sampled := {}
-static var _sampled_token := RegEx.create_from_string("\\b(?:FILTER|SAMPLING)_(\\w+)")
+static var _sampled_token := RegEx.create_from_string("\\b(?:FILTER|SAMPLING|SRGB)_(\\w+)")
 static var _lock := Mutex.new()
 static var _ambient_declared := false
 static var _sun_declared := false
@@ -613,7 +614,7 @@ static func shader_material(includes: Array[String], modes: Array, defines: Arra
 	for u: String in sampled:
 		var t: Variant = params.get(u)
 		var how: Vector3i = t.get_meta(SAMPLING) if t is Texture2D and t.has_meta(SAMPLING) else BLENDED
-		sampling += "#define FILTER_%s filter_%s_mipmap%s\n#define SAMPLING_%s vec2(%.1f, %.1f)\n" % [u, "nearest" if how.x else "linear", "_anisotropic" if how.z > 1 else "", u, how.y, how.z]
+		sampling += "#define FILTER_%s filter_%s_mipmap%s\n#define SAMPLING_%s vec2(%.1f, %.1f)\n#define SRGB_%s%s\n" % [u, "nearest" if how.x else "linear", "_anisotropic" if how.z > 1 else "", u, how.y, how.z, u, " source_color," if t is Texture2D and t.get_meta(SRGB, false) else ""]
 	if _terms:
 		globals += "global uniform int %s;\n#define TERM %s\n" % [TERM_UNIFORM, TERM_UNIFORM]
 	var code := "shader_type spatial;\nrender_mode %s;\n%s%s%s%s" % [", ".join(modes), globals, "".join(defines.map(func(d: String) -> String: return "#define %s\n" % d)), sampling, "".join(includes.map(func(i: String) -> String: return "#include \"%s\"\n" % i))]

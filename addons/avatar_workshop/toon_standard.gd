@@ -38,8 +38,7 @@ static func material(record: Variant, textures: Array, priority: int, plug: bool
 		if RenderState.keyword(record, k):
 			defines.append(KEYWORDS[k])
 	u.vertex_color = RenderState.number_or(r, "_VertexColor", 0.0) != 0.0
-	if RenderState.bind(r, textures, u, "_Ramp", "ramp") and (u.ramp as Texture2D).get_meta(RenderState.SRGB, false):
-		defines.append("RAMP_SRGB")
+	RenderState.bind(r, textures, u, "_Ramp", "ramp")
 	u.shadow_boost = RenderState.number_or(r, "_ShadowBoost", 0.0)
 	u.shadow_albedo = RenderState.number_or(r, "_ShadowAlbedo", 0.5)
 	u.min_brightness = RenderState.number_or(r, "_MinBrightness", 0.0)

@@ -325,6 +325,8 @@ takes at the texture's own anisotropy. Poiyomi samples its decals with explicit
 gradients, which llvmpipe filters isotropically whatever the anisotropy; a decal that reads one mip level reads the one that
 filtering picks.
 A material drawn by the glTF fallback takes its base colour texture's filter without that bias.
+`toon.gd` and `toon_standard.gd` decode a mask, a ramp or any other map they read as data where its image was imported as sRGB
+(`AvatarModel.image_srgb`), as Unity's sampler does, and read it as stored where it was not.
 Each glTF image has an `imageMipmaps` record of its texture's mip import settings (filter, border, fade, coverage);
 the runtime builds its levels from it (`avatar_core::mipmaps::chain`), and an export without it takes box-filtered
 levels. `avatar-core/fixtures/unity-mip-levels` holds the levels Unity builds for two square images under seven
@@ -524,7 +526,7 @@ fall back to the shaders' defaults.
 
 Poiyomi 6 and 7 records, which save `_LightingType` and no `_LightingMode`, light by their ramp texture. The light map is
 half Lambert times the light's grey, the light's attenuation weighed by the attenuation multiplier, over that grey,
-smoothed and scaled by the detail shadows; the ramp, decoded as its image was imported (`AvatarModel.image_srgb`) and
+smoothed and scaled by the detail shadows; the ramp,
 clamped at its ends, is read at it plus the shadow offset, mixed from white by the shadow mask's red times the shadow
 strength. Type 0 mixes the indirect light (times the occlusion) toward the direct light by the ramp, type 1 the ramp
 times the direct light, and the gradient type the start colour's direct light toward the end colour's indirect light

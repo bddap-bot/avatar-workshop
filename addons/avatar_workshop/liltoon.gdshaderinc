@@ -28,7 +28,7 @@ uniform float lil_aa = 1.0;
 // How far each layer turns from the mesh's normal to the normal map's.
 uniform vec2 lil_shadow_normal = vec2(1.0);
 uniform sampler2D lil_layer_texture : source_color, hint_default_white, FILTER_lil_layer_texture, repeat_enable;
-uniform sampler2D lil_layer_mask : hint_default_white, FILTER_lil_layer_mask, repeat_enable;
+uniform sampler2D lil_layer_mask : SRGB_lil_layer_mask hint_default_white, FILTER_lil_layer_mask, repeat_enable;
 uniform vec4 lil_layer_st = vec4(1.0, 1.0, 0.0, 0.0);
 // Scroll (xy), turn (z) and turning speed (w).
 uniform vec4 lil_layer_turn = vec4(0.0);
@@ -40,12 +40,12 @@ uniform bool lil_layer_decal = false;
 uniform vec4 lil_rim_shade_color = vec4(0.5, 0.5, 0.5, 1.0);
 // Normal strength, border, blur and fresnel power.
 uniform vec4 lil_rim_shade_edge = vec4(1.0, 0.5, 1.0, 1.0);
-uniform sampler2D lil_rim_shade_mask : hint_default_white, FILTER_lil_rim_shade_mask, repeat_enable;
+uniform sampler2D lil_rim_shade_mask : SRGB_lil_rim_shade_mask hint_default_white, FILTER_lil_rim_shade_mask, repeat_enable;
 // Smoothness, metallic, reflectance and GSAA strength.
 uniform vec4 lil_surface = vec4(1.0, 0.0, 0.04, 0.0);
-uniform sampler2D lil_smoothness_texture : hint_default_white, FILTER_lil_smoothness_texture, repeat_enable;
+uniform sampler2D lil_smoothness_texture : SRGB_lil_smoothness_texture hint_default_white, FILTER_lil_smoothness_texture, repeat_enable;
 uniform vec4 lil_smoothness_texture_st = vec4(1.0, 1.0, 0.0, 0.0);
-uniform sampler2D lil_metallic_texture : hint_default_white, FILTER_lil_metallic_texture, repeat_enable;
+uniform sampler2D lil_metallic_texture : SRGB_lil_metallic_texture hint_default_white, FILTER_lil_metallic_texture, repeat_enable;
 uniform vec4 lil_metallic_texture_st = vec4(1.0, 1.0, 0.0, 0.0);
 uniform vec4 lil_reflection_color = vec4(1.0);
 uniform sampler2D lil_reflection_texture : source_color, hint_default_white, FILTER_lil_reflection_texture, repeat_enable;
@@ -57,8 +57,8 @@ uniform ivec4 lil_specular_modes = ivec4(1, 1, 1, 1);
 uniform bool lil_reflection_fades = true;
 uniform sampler2D lil_matcap0_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform sampler2D lil_matcap1_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
-uniform sampler2D lil_matcap0_mask : source_color, hint_default_white, FILTER_lil_matcap0_mask, repeat_enable;
-uniform sampler2D lil_matcap1_mask : source_color, hint_default_white, FILTER_lil_matcap1_mask, repeat_enable;
+uniform sampler2D lil_matcap0_mask : SRGB_lil_matcap0_mask hint_default_white, FILTER_lil_matcap0_mask, repeat_enable;
+uniform sampler2D lil_matcap1_mask : SRGB_lil_matcap1_mask hint_default_white, FILTER_lil_matcap1_mask, repeat_enable;
 uniform vec4 lil_matcap_st[2];
 uniform vec4 lil_matcap_mask_st[2];
 uniform vec4 lil_matcap_color[2];

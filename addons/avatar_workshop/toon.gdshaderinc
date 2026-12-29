@@ -27,13 +27,8 @@ uniform float light_color_unlit = 1.0;
 global uniform vec3 avatar_ambient;
 #endif
 #ifdef RAMP
-// Poiyomi 6 and 7's ramp lighting. Its ramp is read across at the light map plus the offset, decoded as its image
-// was imported.
-#ifdef RAMP_SRGB
-uniform sampler2D toon_ramp : source_color, hint_default_white, FILTER_toon_ramp, repeat_disable;
-#else
-uniform sampler2D toon_ramp : hint_default_white, FILTER_toon_ramp, repeat_disable;
-#endif
+// Poiyomi 6 and 7's ramp lighting. Its ramp is read across at the light map plus the offset.
+uniform sampler2D toon_ramp : SRGB_toon_ramp hint_default_white, FILTER_toon_ramp, repeat_disable;
 // 0 ramps from the indirect light, 1 from the ramp times the direct light, 3 by a gradient.
 uniform int ramp_type = 1;
 uniform float ramp_offset = 0.0;
@@ -46,12 +41,12 @@ uniform vec2 ramp_gradient = vec2(0.0, 0.5);
 uniform vec3 ramp_start_color = vec3(1.0);
 uniform vec3 ramp_end_color = vec3(1.0);
 uniform float ramp_floor = 0.0;
-uniform sampler2D ramp_occlusion : hint_default_white, FILTER_ramp_occlusion, repeat_enable;
+uniform sampler2D ramp_occlusion : SRGB_ramp_occlusion hint_default_white, FILTER_ramp_occlusion, repeat_enable;
 uniform vec4 ramp_occlusion_st = vec4(1.0, 1.0, 0.0, 0.0);
 uniform float ramp_occlusion_strength = 1.0;
-uniform sampler2D ramp_shadow_mask : hint_default_white, FILTER_ramp_shadow_mask, repeat_enable;
+uniform sampler2D ramp_shadow_mask : SRGB_ramp_shadow_mask hint_default_white, FILTER_ramp_shadow_mask, repeat_enable;
 uniform vec4 ramp_shadow_mask_st = vec4(1.0, 1.0, 0.0, 0.0);
-uniform sampler2D ramp_detail : hint_default_white, FILTER_ramp_detail, repeat_enable;
+uniform sampler2D ramp_detail : SRGB_ramp_detail hint_default_white, FILTER_ramp_detail, repeat_enable;
 uniform vec4 ramp_detail_st = vec4(1.0, 1.0, 0.0, 0.0);
 uniform float ramp_detail_strength = 1.0;
 // The occlusion, the detail shadow and the ramp's strength at the pixel.
@@ -84,7 +79,7 @@ uniform float hue_select_or_shift = 1.0;
 uniform float gamma = 1.0;
 uniform float saturation = 0.0;
 uniform float brightness = 0.0;
-uniform sampler2D adjust_mask : hint_default_white, FILTER_adjust_mask, repeat_enable;
+uniform sampler2D adjust_mask : SRGB_adjust_mask hint_default_white, FILTER_adjust_mask, repeat_enable;
 uniform vec4 adjust_mask_st = vec4(1.0, 1.0, 0.0, 0.0);
 uniform int rim_invert[2];
 uniform float rim_power[2];
@@ -108,16 +103,16 @@ uniform float rim_bias[2];
 uniform float rim_normal[2];
 uniform sampler2D rim0_texture : source_color, hint_default_white, FILTER_rim0_texture, repeat_enable;
 uniform sampler2D rim1_texture : source_color, hint_default_white, FILTER_rim1_texture, repeat_enable;
-uniform sampler2D rim0_mask : hint_default_white, FILTER_rim0_mask, repeat_enable;
-uniform sampler2D rim1_mask : hint_default_white, FILTER_rim1_mask, repeat_enable;
+uniform sampler2D rim0_mask : SRGB_rim0_mask hint_default_white, FILTER_rim0_mask, repeat_enable;
+uniform sampler2D rim1_mask : SRGB_rim1_mask hint_default_white, FILTER_rim1_mask, repeat_enable;
 uniform sampler2D matcap0_texture : source_color, hint_default_white, FILTER_matcap0_texture, repeat_enable;
 uniform sampler2D matcap1_texture : source_color, hint_default_white, FILTER_matcap1_texture, repeat_enable;
 uniform sampler2D matcap2_texture : source_color, hint_default_white, FILTER_matcap2_texture, repeat_enable;
 uniform sampler2D matcap3_texture : source_color, hint_default_white, FILTER_matcap3_texture, repeat_enable;
-uniform sampler2D matcap0_mask : hint_default_white, FILTER_matcap0_mask, repeat_enable;
-uniform sampler2D matcap1_mask : hint_default_white, FILTER_matcap1_mask, repeat_enable;
-uniform sampler2D matcap2_mask : hint_default_white, FILTER_matcap2_mask, repeat_enable;
-uniform sampler2D matcap3_mask : hint_default_white, FILTER_matcap3_mask, repeat_enable;
+uniform sampler2D matcap0_mask : SRGB_matcap0_mask hint_default_white, FILTER_matcap0_mask, repeat_enable;
+uniform sampler2D matcap1_mask : SRGB_matcap1_mask hint_default_white, FILTER_matcap1_mask, repeat_enable;
+uniform sampler2D matcap2_mask : SRGB_matcap2_mask hint_default_white, FILTER_matcap2_mask, repeat_enable;
+uniform sampler2D matcap3_mask : SRGB_matcap3_mask hint_default_white, FILTER_matcap3_mask, repeat_enable;
 // 0 normal, 1 top pinch, 2 reflection.
 uniform int matcap_uv_mode[4];
 // How far each matcap turns from the mesh's normal to the normal map's.
@@ -179,12 +174,8 @@ varying uvec4 layer_rims;
 #endif
 #endif
 #ifdef SKIN
-#ifdef SKIN_SRGB
-uniform sampler2D skin_lut : source_color, hint_default_white, filter_linear, repeat_disable;
-#else
-uniform sampler2D skin_lut : hint_default_white, filter_linear, repeat_disable;
-#endif
-uniform sampler2D skin_thickness : hint_default_black, FILTER_skin_thickness, repeat_enable;
+uniform sampler2D skin_lut : SRGB_skin_lut hint_default_white, filter_linear, repeat_disable;
+uniform sampler2D skin_thickness : SRGB_skin_thickness hint_default_black, FILTER_skin_thickness, repeat_enable;
 uniform vec4 skin_thickness_st = vec4(1.0, 1.0, 0.0, 0.0);
 // Whether the thickness map is inverted, and its exponent.
 uniform vec2 skin_thickness_shape = vec2(0.0, 1.0);
@@ -196,7 +187,7 @@ uniform sampler2D glitter_texture : source_color, hint_default_white, filter_lin
 uniform vec4 glitter_texture_st = vec4(1.0, 1.0, 0.0, 0.0);
 uniform sampler2D glitter_colors : source_color, hint_default_white, FILTER_glitter_colors, repeat_enable;
 uniform vec4 glitter_colors_st = vec4(1.0, 1.0, 0.0, 0.0);
-uniform sampler2D glitter_mask : hint_default_white, FILTER_glitter_mask, repeat_enable;
+uniform sampler2D glitter_mask : SRGB_glitter_mask hint_default_white, FILTER_glitter_mask, repeat_enable;
 uniform vec4 glitter_mask_st = vec4(1.0, 1.0, 0.0, 0.0);
 uniform vec4 glitter_mask_channel = vec4(1.0, 0.0, 0.0, 0.0);
 // Whether the mask is inverted, and the global mask it blends with and how.
@@ -221,7 +212,7 @@ uniform sampler2D decal0_texture : source_color, hint_default_white, FILTER_deca
 uniform sampler2D decal1_texture : source_color, hint_default_white, FILTER_decal1_texture, repeat_enable;
 uniform sampler2D decal2_texture : source_color, hint_default_white, FILTER_decal2_texture, repeat_enable;
 uniform sampler2D decal3_texture : source_color, hint_default_white, FILTER_decal3_texture, repeat_enable;
-uniform sampler2D decal_mask : hint_default_white, FILTER_decal_mask, repeat_enable;
+uniform sampler2D decal_mask : SRGB_decal_mask hint_default_white, FILTER_decal_mask, repeat_enable;
 uniform vec4 decal_mask_st = vec4(1.0, 1.0, 0.0, 0.0);
 uniform vec4 decal_color[4];
 uniform vec4 decal_st[4];
@@ -251,13 +242,13 @@ uniform int decal_global_blend[4];
 uniform int decal_hue_on[4];
 uniform vec4 decal_hue[4];
 uniform float decal_hue_angle[4];
-uniform sampler2D global_mask0 : hint_default_white, FILTER_global_mask0, repeat_enable;
-uniform sampler2D global_mask1 : hint_default_white, FILTER_global_mask1, repeat_enable;
-uniform sampler2D global_mask2 : hint_default_white, FILTER_global_mask2, repeat_enable;
-uniform sampler2D global_mask3 : hint_default_white, FILTER_global_mask3, repeat_enable;
+uniform sampler2D global_mask0 : SRGB_global_mask0 hint_default_white, FILTER_global_mask0, repeat_enable;
+uniform sampler2D global_mask1 : SRGB_global_mask1 hint_default_white, FILTER_global_mask1, repeat_enable;
+uniform sampler2D global_mask2 : SRGB_global_mask2 hint_default_white, FILTER_global_mask2, repeat_enable;
+uniform sampler2D global_mask3 : SRGB_global_mask3 hint_default_white, FILTER_global_mask3, repeat_enable;
 uniform vec4 global_mask_st[4];
 uniform samplerCube cubemap_texture : hint_default_black, filter_linear_mipmap;
-uniform sampler2D cubemap_mask : hint_default_white, FILTER_cubemap_mask, repeat_enable;
+uniform sampler2D cubemap_mask : SRGB_cubemap_mask hint_default_white, FILTER_cubemap_mask, repeat_enable;
 uniform vec4 cubemap_mask_st = vec4(1.0, 1.0, 0.0, 0.0);
 uniform vec4 cubemap_mask_channel = vec4(1.0, 0.0, 0.0, 0.0);
 // The cube's colour times its brightness.
@@ -269,7 +260,7 @@ uniform vec4 cubemap_strengths = vec4(1.0, 0.0, 0.0, 1.0);
 uniform ivec4 cubemap_modes = ivec4(1, 0, 0, 0);
 uniform ivec2 cubemap_global = ivec2(0, 2);
 uniform samplerCube clearcoat_fallback : hint_default_black, filter_linear_mipmap;
-uniform sampler2D clearcoat_maps : hint_default_white, FILTER_clearcoat_maps, repeat_enable;
+uniform sampler2D clearcoat_maps : SRGB_clearcoat_maps hint_default_white, FILTER_clearcoat_maps, repeat_enable;
 uniform vec4 clearcoat_maps_st = vec4(1.0, 1.0, 0.0, 0.0);
 // The coat's strength, smoothness, reflection and specular strengths, each scaled by its channel of the maps.
 uniform vec4 clearcoat_strengths = vec4(1.0);
@@ -288,7 +279,7 @@ uniform vec2 clearcoat_gsaa = vec2(0.15, 0.1);
 uniform float clearcoat_lit_fallback = 1.0;
 #ifdef SURFACE
 uniform samplerCube surface_fallback : hint_default_black, filter_linear_mipmap;
-uniform sampler2D surface_maps : hint_default_white, FILTER_surface_maps, repeat_enable;
+uniform sampler2D surface_maps : SRGB_surface_maps hint_default_white, FILTER_surface_maps, repeat_enable;
 uniform vec4 surface_maps_st = vec4(1.0, 1.0, 0.0, 0.0);
 // Its metallic, smoothness, reflection and specular strengths, each scaled by its channel of the maps, 4 for none.
 uniform vec4 surface_strengths = vec4(0.0, 1.0, 1.0, 1.0);
@@ -307,7 +298,7 @@ uniform bool surface_unshadowed = false;
 #endif
 // Poiyomi's ambient occlusion maps: the least of each channel weighed by its strength, which darkens the coat's
 // reflection and highlight.
-uniform sampler2D occlusion_map : hint_default_white, FILTER_occlusion_map, repeat_enable;
+uniform sampler2D occlusion_map : SRGB_occlusion_map hint_default_white, FILTER_occlusion_map, repeat_enable;
 uniform vec4 occlusion_map_st = vec4(1.0, 1.0, 0.0, 0.0);
 // The UV set the maps read, 0 or 1.
 uniform int occlusion_uv = 0;
@@ -320,10 +311,10 @@ uniform sampler2D emission0_map : source_color, hint_default_white, FILTER_emiss
 uniform sampler2D emission1_map : source_color, hint_default_white, FILTER_emission1_map, repeat_enable;
 uniform sampler2D emission2_map : source_color, hint_default_white, FILTER_emission2_map, repeat_enable;
 uniform sampler2D emission3_map : source_color, hint_default_white, FILTER_emission3_map, repeat_enable;
-uniform sampler2D emission0_mask : hint_default_white, FILTER_emission0_mask, repeat_enable;
-uniform sampler2D emission1_mask : hint_default_white, FILTER_emission1_mask, repeat_enable;
-uniform sampler2D emission2_mask : hint_default_white, FILTER_emission2_mask, repeat_enable;
-uniform sampler2D emission3_mask : hint_default_white, FILTER_emission3_mask, repeat_enable;
+uniform sampler2D emission0_mask : SRGB_emission0_mask hint_default_white, FILTER_emission0_mask, repeat_enable;
+uniform sampler2D emission1_mask : SRGB_emission1_mask hint_default_white, FILTER_emission1_mask, repeat_enable;
+uniform sampler2D emission2_mask : SRGB_emission2_mask hint_default_white, FILTER_emission2_mask, repeat_enable;
+uniform sampler2D emission3_mask : SRGB_emission3_mask hint_default_white, FILTER_emission3_mask, repeat_enable;
 uniform vec3 emission_color[4];
 uniform vec4 emission_map_st[4];
 uniform vec4 emission_mask_st[4];
@@ -431,7 +422,7 @@ varying vec3 emission_local;
 uniform float outline_width = 0.0;
 uniform float outline_fixed_share = 0.0;
 uniform float outline_max_distance = 1.0;
-uniform sampler2D outline_mask : hint_default_white, FILTER_outline_mask, repeat_enable;
+uniform sampler2D outline_mask : SRGB_outline_mask hint_default_white, FILTER_outline_mask, repeat_enable;
 uniform vec4 outline_mask_st = vec4(1.0, 1.0, 0.0, 0.0);
 uniform vec4 outline_mask_channel = vec4(1.0, 0.0, 0.0, 0.0);
 uniform vec3 outline_color = vec3(1.0);
@@ -1057,7 +1048,7 @@ float alpha_combined(float alpha, float by, int mode) {
 #endif
 
 #ifdef ALPHA_MASK
-uniform sampler2D alpha_mask : hint_default_white, FILTER_alpha_mask, repeat_enable;
+uniform sampler2D alpha_mask : SRGB_alpha_mask hint_default_white, FILTER_alpha_mask, repeat_enable;
 uniform vec4 alpha_mask_st = vec4(1.0, 1.0, 0.0, 0.0);
 // As `alpha_combined` takes it.
 uniform int alpha_mask_mode = 0;

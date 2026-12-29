@@ -275,5 +275,12 @@ func _init() -> void:
 
 	var junk := Toon.material({"shader": "poiyomi", "declared": {"_Color": {"color": ["x", 1]}, "_MainTex": {"texture": {"texture": 99, "tiling": ["a"], "offset": null}}, "_LightingMode": {"float": INF}, "_ShadowStrength": "bad", "_Matcap": tex(-3), "_DecalPosition": {"vector": ["a", 0, 0, 0]}, "_ClearCoatFallback": {"texture": {"cubemap": 7}}}, "keywords": ["POI_MATCAP0", "GEOM_TYPE_BRANCH", "POI_CLEARCOAT"]}, textures, null, 0, false)
 	check(junk != null and near(junk.get_shader_parameter("base_color"), Vector4(1, 1, 1, 1)) and junk.get_shader_parameter("base_texture") == null and near(junk.get_shader_parameter("uv_transform"), Vector4(1, 1, 0, 0)) and junk.get_shader_parameter("matcap0_texture") == null and near(junk.get_shader_parameter("decal_place")[0], Vector4(0.5, 0.5, 1, 1)) and junk.get_shader_parameter("clearcoat_fallback") == null, "malformed values fall back to the shaders' defaults")
+	var sampler := RegEx.create_from_string("(?m)^uniform sampler2D (\\w+) : (.*)$")
+	for port in ["toon", "liltoon", "toon_standard"]:
+		var found := sampler.search_all((load("res://addons/avatar_workshop/%s.gdshaderinc" % port) as ShaderInclude).code)
+		check(not found.is_empty(), "%s declares textures" % port)
+		for m in found:
+			var hints := m.get_string(2)
+			check(hints.contains("source_color") or hints.contains("hint_normal") or hints.begins_with("SRGB_%s " % m.get_string(1)), "%s's %s is read as its import encodes it" % [port, m.get_string(1)])
 	print("toon: %s (%d checks)" % ["ok" if failures == 0 else "FAILED", count])
 	quit(0 if failures == 0 else 1)

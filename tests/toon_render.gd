@@ -182,6 +182,18 @@ func run() -> void:
 	image.fill(Color(0.25, 0.5, 0.75, 1.0))
 	var masked := await draw(red.merged({"_RimLightingInvert": f(1), "_RimMask": {"texture": {"texture": 0, "tiling": [1, 1], "offset": [0, 0]}}, "_RimMaskChannel": f(2), "_RimMaskInvert": f(1)}), false, [ImageTexture.create_from_image(image)])
 	check(close(centre(masked), base.lerp(Color.RED, 0.25)), "its mask's blue, inverted, scales it")
+	# Grey 0.5 is 0.214 decoded from sRGB, which leaves alpha alone.
+	var grey_mask := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+	grey_mask.fill(Color(0.5, 0.5, 0.5, 0.5))
+	var stored := ImageTexture.create_from_image(grey_mask)
+	var colour := ImageTexture.create_from_image(grey_mask)
+	colour.set_meta(RenderState.SRGB, true)
+	var slot := {"texture": {"texture": 0, "tiling": [1, 1], "offset": [0, 0]}}
+	for how: Array in [[stored, 0.5, "as stored"], [colour, Color(0.5, 0.5, 0.5).srgb_to_linear().r, "decoded"]]:
+		for channel in [0, 3]:
+			var share: float = 0.5 if channel == 3 else how[1]
+			check(close(centre(await draw(red.merged({"_RimLightingInvert": f(1), "_RimMask": slot, "_RimMaskChannel": f(channel)}), false, [how[0]])), base.lerp(Color.RED, share)), "a Poiyomi mask is read %s by its import, channel %d" % [how[2], channel])
+		check(close(centre(await draw({"_AlphaMask": slot, "_AlphaMaskMode": f(2)}, true, [how[0]], null, Basis(), [], [], Basis(), 1.0, 0.0, lil)), base * float(how[1])), "a lilToon mask is read %s by its import" % how[2])
 
 	# A locked shader reads a decal's alpha under the name it renamed it to, past the value the material saved.
 	var black_decal := {"_DecalEnabled": f(1), "_DecalColor": {"color": [0.0, 0.0, 0.0, 1.0]}, "_DecalBlendAlpha_Locked": f(1)}

@@ -168,7 +168,7 @@ func run() -> void:
 	check(close(centre(await draw(matcap.merged(bump), false, ball, null, front, [], [], Basis(), 1.0, 0.0, lil)), plus(base, Color(0, 0, 0.5), 0.5)), "its matcap adds the ball's right side to a surface leaning right, by its colour and blend")
 	check(close(centre(await draw(matcap.merged(bump).merged({"_BumpMap": texture(2)}, true), false, ball, null, front, [], [], Basis(), 1.0, 0.0, lil)), base), "and its dark left side to one leaning left")
 	var over := {"_UseMatCap": f(1), "_MatCapColor": colour(lilac)}
-	check(close(centre(await draw(over.merged({"_MatCapBlendMask": texture(0)}), false, [grey], null, front, [], [], Basis(), 1.0, 0.0, lil)), plus(base, times(lilac, m))), "by its mask's colour")
+	check(close(centre(await draw(over.merged({"_MatCapBlendMask": texture(0)}), false, [grey], null, front, [], [], Basis(), 1.0, 0.0, lil)), plus(base, lilac, 0.5)), "by its mask's colour")
 	check(close(centre(await draw(over, false, [], null, front, [], [], Basis(), 0.5, 0.0, lil)), plus(base, lilac) * 0.5) and close(centre(await draw(over.merged({"_MatCapEnableLighting": f(0)}), false, [], null, front, [], [], Basis(), 0.5, 0.0, lil)), plus(base * 0.5, lilac)), "lit by the light by its share")
 	check(close(centre(await draw(over.merged(banded).merged({"_MatCapShadowMask": f(1)}), false, [], null, behind, [], [], Basis(), 1.0, 0.0, lil)), unlit), "and hidden by shadow by its share")
 	var second := {"_UseMatCap2nd": f(1), "_MatCap2ndColor": colour(lilac), "_MatCap2ndBlendMode": f(3)}
@@ -200,7 +200,7 @@ func run() -> void:
 	check(close(await lil_at(over.merged({"_MatCapBlendMask": texture(0)}), [solid(Color.BLUE)]), plus(base, Color(0, 0, 0.5))), "its mask weighs each channel")
 	check(close(await lil_at(over.merged({"_MatCapBackfaceMask": f(1)}), [], front, 1.0, false, behind, {"cull": "off"}), base), "hidden on back faces")
 	check(close(await lil_at(second.merged({"_MatCap2ndTex": texture(0)}), [grey]), times(base, times(lilac, m))), "the second reads its texture")
-	check(close(await lil_at(second.merged({"_MatCap2ndBlendMask": texture(0)}), [grey]), base.lerp(times(base, lilac), m.r)), "and its mask")
+	check(close(await lil_at(second.merged({"_MatCap2ndBlendMask": texture(0)}), [grey]), base.lerp(times(base, lilac), 0.5)), "and its mask")
 	check(close(await lil_at(shine.merged({"_ReflectionColorTex": texture(0)}), [grey]), plus(base, times(lilac, m))), "the highlight by its colour texture")
 	check(close(await lil_at(shine.merged({"_ReflectionBlendMode": f(3)})), times(base, lilac)), "in its blend mode")
 	check(close(await lil_at(shine.merged(bump).merged({"_SpecularNormalStrength": f(0)}), bent), plus(base, lilac)), "by its share of the normal map")

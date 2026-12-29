@@ -370,8 +370,6 @@ static func _poiyomi(record: Dictionary, textures: Array, cubemaps: Array, u: Di
 			var lut := {}
 			if RenderState.bind(record, textures, lut, "_SkinLUT", "texture"):
 				u.skin_lut = lut.texture
-				if (lut.texture as Texture2D).get_meta(RenderState.SRGB, false):
-					defines.append("SKIN_SRGB")
 			RenderState.bind(record, textures, u, "_SkinThicknessMap", "skin_thickness")
 			u.skin_thickness_shape = Vector2(float(_on(record, "_SkinThicknessMapInvert")), RenderState.number_or(record, "_SkinThicknessPower", 1.0))
 			u.skin_scatter = RenderState.number_or(record, "_SssScale", 1.0)
@@ -431,8 +429,6 @@ static func _ramp_lighting(record: Dictionary, textures: Array, u: Dictionary, d
 	var ramp := {}
 	if RenderState.bind(record, textures, ramp, "_ToonRamp", "texture"):
 		u.toon_ramp = ramp.texture
-		if (ramp.texture as Texture2D).get_meta(RenderState.SRGB, false):
-			defines.append("RAMP_SRGB")
 	u.ramp_type = kind
 	u.ramp_offset = RenderState.number_or(record, "_ShadowOffset", 0.0)
 	u.ramp_shadow = RenderState.number_or(record, "_ShadowStrength", 1.0)
