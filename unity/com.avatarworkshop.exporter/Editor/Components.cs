@@ -355,11 +355,14 @@ namespace AvatarWorkshop.Exporter
                     _ => new Obj { { "type", "plane" } },
                 };
                 if (c.globalCollision != VRCPhysBoneBase.AdvancedBool.False) Drop("physbone collider global collision");
-                list.Add(new Obj
+                var record = new Obj
                 {
-                    { "node", NodeOr(c.rootTransform, c, "physbone collider root") },
+                    { "node", nodeIndex[c.transform] },
                     { "shape", shape }, { "position", Space.P(c.position) }, { "rotation", Space.Q(c.rotation) }, { "bonesAsSpheres", c.bonesAsSpheres },
-                });
+                };
+                int placed = NodeOr(c.rootTransform, c, "physbone collider root");
+                if (placed != nodeIndex[c.transform]) record.Add("root", placed);
+                list.Add(record);
             }
             return list;
         }

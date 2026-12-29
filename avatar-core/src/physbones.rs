@@ -87,7 +87,8 @@ pub struct Frame {
     /// Every node's pose relative to the avatar root, scale included, after animation and IK and before
     /// PhysBones.
     pub nodes: Vec<Transform>,
-    /// Every node's local pose as animation left it.
+    /// Every node's local pose as animation left it, and a stopped chain's bones where it holds them
+    /// ([`PhysBones::local`]).
     pub locals: Vec<Transform>,
     /// Every node's own active flag as animation left it. A PhysBone runs while its object is active in
     /// the hierarchy and the component is enabled.
@@ -180,8 +181,9 @@ enum LimitAt {
 struct Bone {
     /// None for a chain end placed at the endpoint position.
     node: Option<usize>,
-    /// The authored local pose, the rest of a chain that is not animated.
-    authored: Transform,
+    /// The rest pose of a chain that is not animated: the file's, or the one the bone was held in when the chain last
+    /// started again.
+    rest_local: Transform,
     parent: Option<usize>,
     children: Vec<usize>,
     params: Params,
@@ -199,10 +201,10 @@ struct Bone {
 impl Bone {
     /// The bone `share` of the way from `self` to `to`, a later step of it; what a step does not move is `to`'s.
     fn lerp(&self, to: &Bone, share: f32) -> Bone {
-        let Bone { node, authored, parent, children, params, position, previous, shown, strain, resting } = to.clone();
+        let Bone { node, rest_local, parent, children, params, position, previous, shown, strain, resting } = to.clone();
         Bone {
             node,
-            authored,
+            rest_local,
             parent,
             children,
             params,
@@ -273,7 +275,10 @@ struct Grab {
 
 #[derive(Clone, Debug)]
 struct ColliderAt {
+    /// The object whose activity switches the collider.
     node: usize,
+    /// The object it is placed on.
+    root: usize,
     shape: ColliderShape,
     position: Vec3,
     rotation: Quat,
@@ -479,7 +484,7 @@ fn chain(pb: &model::PhysBone, roots: &[usize], nodes: &Nodes) -> Chain {
     let endpoint = Vec3::from(pb.endpoint_position);
     let fresh = |node: Option<usize>, parent: Option<usize>| Bone {
         node,
-        authored: node.map_or(Transform { translation: endpoint, ..Transform::IDENTITY }, |n| nodes.rest[n]),
+        rest_local: node.map_or(Transform { translation: endpoint, ..Transform::IDENTITY }, |n| nodes.rest[n]),
         parent,
         children: vec![],
         params: params(pb, 0.0),
@@ -563,6 +568,7 @@ impl PhysBones {
             .iter()
             .map(|c| ColliderAt {
                 node: c.node.0 as usize,
+                root: c.root.unwrap_or(c.node).0 as usize,
                 shape: c.shape.clone(),
                 position: Vec3::from(c.position),
                 rotation: unit(Quat::from_array(c.rotation)),
@@ -584,7 +590,7 @@ impl PhysBones {
                 ContactShape::Sphere { .. } => None,
             })
             .collect();
-        let authored: Vec<Vec<Transform>> = chains.iter().map(|c| c.bones.iter().filter(|b| b.node.is_some()).map(|b| b.authored).collect()).collect();
+        let authored: Vec<Vec<Transform>> = chains.iter().map(|c| c.bones.iter().filter(|b| b.node.is_some()).map(|b| b.rest_local).collect()).collect();
         let (order, below) = schedule(&chains, &colliders, &nodes);
         Ok(PhysBones {
             chains,
@@ -688,13 +694,23 @@ impl PhysBones {
     /// current frame sees it extrapolated from the last two, over at least half a step so a short frame's
     /// jitter is not magnified.
     pub fn advance(&mut self, dt: f32, frame: Frame) {
+        for (i, c) in self.chains.iter_mut().enumerate() {
+            if c.motion == Motion::Frozen && c.on(&frame, i, &self.parent) {
+                c.rest_where_held(&frame);
+            }
+        }
         let Some((t0, last)) = self.last.take() else {
             for (i, c) in self.chains.iter_mut().enumerate() {
+                let on = c.on(&frame, i, &self.parent);
+                if !on && c.motion != Motion::Off && !c.reset_when_disabled {
+                    c.motion = Motion::Frozen;
+                    continue;
+                }
                 c.reset(&frame);
-                c.motion = if c.on(&frame, i, &self.parent) { Motion::Running } else { Motion::Off };
+                c.motion = if on { Motion::Running } else { Motion::Off };
+                self.after[i] = c.locals(&frame);
             }
-            self.after = self.chains.iter().map(|c| c.locals(&frame)).collect();
-            self.before = self.after.clone();
+            self.before.clone_from(&self.after);
             self.last = Some((0.0, frame));
             return;
         };
@@ -886,7 +902,7 @@ fn schedule(chains: &[Chain], colliders: &[ColliderAt], nodes: &Nodes) -> (Vec<u
                 ImmobileType::Node(n) => Some(n.0 as usize),
                 ImmobileType::AllMotion | ImmobileType::World => None,
             };
-            let mut read: Vec<usize> = c.root_parent.into_iter().chain(reference).chain(c.colliders.iter().filter_map(|&k| colliders.get(k)).map(|k| k.node)).collect();
+            let mut read: Vec<usize> = c.root_parent.into_iter().chain(reference).chain(c.colliders.iter().filter_map(|&k| colliders.get(k)).map(|k| k.root)).collect();
             let mut on = vec![];
             while let Some(n) = read.pop() {
                 for &j in posed_by.get(n).into_iter().flatten() {
@@ -984,8 +1000,8 @@ impl Chain {
     fn local(&self, frame: &Frame, bone: usize) -> Transform {
         let bone = &self.bones[bone];
         match bone.node {
-            Some(n) if self.animated => frame.locals.get(n).copied().unwrap_or(bone.authored),
-            _ => bone.authored,
+            Some(n) if self.animated => frame.locals.get(n).copied().unwrap_or(bone.rest_local),
+            _ => bone.rest_local,
         }
     }
 
@@ -994,6 +1010,15 @@ impl Chain {
         for i in 0..self.bones.len() {
             let base = self.bones[i].parent.map_or(parent, |p| self.rest[p]);
             self.rest[i] = base.mul(&self.local(frame, i));
+        }
+    }
+
+    /// Makes the pose the bones hold in `frame` their rest pose, as the SDK does when it starts a stopped chain again.
+    fn rest_where_held(&mut self, frame: &Frame) {
+        for b in &mut self.bones {
+            if let Some(held) = b.node.and_then(|n| frame.locals.get(n)) {
+                b.rest_local = *held;
+            }
         }
     }
 
@@ -1059,7 +1084,7 @@ impl Chain {
             .iter()
             .filter_map(|&c| colliders.get(c))
             .filter(|c| crate::active_in_hierarchy(&frame.active, parent, c.node))
-            .map(|c| (c.clone(), node_world(frame, Some(c.node))))
+            .map(|c| (c.clone(), node_world(frame, Some(c.root))))
             .collect();
         let touches: Vec<Touch> = hands.iter().copied().filter(|h| allowed(&self.collision, h.owner)).collect();
         let scale = self.parent_world(frame).scale.x.abs();

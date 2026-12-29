@@ -223,6 +223,7 @@ fn collider(node: NodeIndex, shape: &Value, scale: f32) -> Result<Collider, Erro
     if let Some(s) = shape.get("sphere") {
         return Ok(Collider {
             node,
+            root: None,
             shape: ColliderShape::Sphere { radius: number(s.get("radius"), 0.0) / scale, inside_bounds: inside(s) },
             position: at(s, "offset").to_array(),
             rotation: Quat::IDENTITY.to_array(),
@@ -234,6 +235,7 @@ fn collider(node: NodeIndex, shape: &Value, scale: f32) -> Result<Collider, Erro
         let axis = b - a;
         return Ok(Collider {
             node,
+            root: None,
             shape: ColliderShape::Capsule { radius, height: axis.length() + 2.0 * radius, inside_bounds: inside(s) },
             position: ((a + b) / 2.0).to_array(),
             rotation: Quat::from_rotation_arc(Vec3::Y, axis.normalize_or(Vec3::Y)).to_array(),
@@ -244,6 +246,7 @@ fn collider(node: NodeIndex, shape: &Value, scale: f32) -> Result<Collider, Erro
         let normal = at(s, "normal").normalize_or(Vec3::Y);
         return Ok(Collider {
             node,
+            root: None,
             shape: ColliderShape::Plane {},
             position: at(s, "offset").to_array(),
             rotation: Quat::from_rotation_arc(Vec3::Y, normal).to_array(),

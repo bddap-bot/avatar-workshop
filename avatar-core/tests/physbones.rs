@@ -4868,3 +4868,82 @@ fn a_fresh_hand_contact_ends_a_pose() {
     }
     assert!(pb.local(chain)[0].rotation.angle_between(held.rotation) > 0.2);
 }
+
+/// A sphere on another chain's bone, over the tip of a chain at rest: the two chains' avatar, the chain, the sphere's
+/// node, and the frame.
+fn sphere_over_a_tip() -> (avatar_core::Avatar, usize, usize, avatar_core::physbones::Frame) {
+    use avatar_core::model::{Collider, ColliderIndex, ColliderShape, NodeIndex};
+    let replay = replay("fixtures/reference/grips", "fixtures/unity-grips.glb", 0..1);
+    let frame = replay.frames().next().unwrap();
+    let mut avatar = replay.avatar.clone();
+    let find = |name: &str| avatar.model.physbones.iter().position(|p| p.parameter.as_deref() == Some(name)).unwrap();
+    let (chain, other) = (find("Grip4"), find("Grip2"));
+    let pb = avatar_core::physbones::PhysBones::new(&avatar).unwrap();
+    let (tip, node) = (pb.bones(chain).last().unwrap(), pb.bones(other).last().unwrap());
+    let at = &frame.nodes[node];
+    let beside = frame.nodes[tip].translation + glam::Vec3::X * 0.02;
+    let position = (at.rotation.inverse() * (beside - at.translation) / at.scale).to_array();
+    avatar.model.colliders.push(Collider {
+        node: NodeIndex(node as u32),
+        root: None,
+        shape: ColliderShape::Sphere { radius: 0.05 / at.scale.x.abs(), inside_bounds: false },
+        position,
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        bones_as_spheres: false,
+    });
+    avatar.model.physbones[chain].colliders = vec![ColliderIndex(avatar.model.colliders.len() as u32 - 1)];
+    (avatar, chain, node, frame)
+}
+
+/// How far, in radians, the chain's first bone stands from `from` after `steps` steps at `frame`.
+fn turned(pb: &mut avatar_core::physbones::PhysBones, chain: usize, frame: &avatar_core::physbones::Frame, steps: usize, from: glam::Quat) -> f32 {
+    for _ in 0..steps {
+        pb.advance(avatar_core::physbones::STEP, frame.clone());
+    }
+    pb.local(chain)[0].rotation.angle_between(from)
+}
+
+#[test]
+fn a_collider_placed_on_another_object_pushes_while_its_own_is_active() {
+    let (mut avatar, chain, placed, frame) = sphere_over_a_tip();
+    let rest = frame.locals[avatar.model.physbones[chain].root.0 as usize].rotation;
+    let parent = avatar_core::physbones::Nodes::read(&avatar).unwrap().parent;
+    let above = |n: usize| std::iter::successors(Some(n), |&p| parent[p]);
+    let needed: Vec<usize> = above(placed).chain(above(avatar.model.physbones[chain].node.0 as usize)).collect();
+    let own = (0..parent.len()).find(|&n| !needed.contains(&n) && parent[n].is_some_and(|p| !needed.contains(&p))).unwrap();
+    let collider = avatar.model.colliders.last_mut().unwrap();
+    (collider.node, collider.root) = (avatar_core::model::NodeIndex(own as u32), Some(avatar_core::model::NodeIndex(placed as u32)));
+    let push = |off: &[usize]| {
+        let mut frame = frame.clone();
+        off.iter().for_each(|&n| frame.active[n] = false);
+        turned(&mut avatar_core::physbones::PhysBones::new(&avatar).unwrap(), chain, &frame, 30, rest)
+    };
+    let pushed = push(&[]);
+    assert_eq!(push(&[placed, parent[placed].unwrap()]), pushed, "what it is placed on off");
+    for off in [own, parent[own].unwrap()] {
+        assert!(pushed - push(&[off]) > 0.02, "its own object or that object's parent off");
+    }
+}
+
+#[test]
+fn a_chain_started_again_rests_where_it_was_held() {
+    use avatar_core::physbones::{PhysBones, STEP};
+    let (avatar, chain, node, frame) = sphere_over_a_tip();
+    let rest = frame.locals[avatar.model.physbones[chain].root.0 as usize].rotation;
+    for (stopped_for, started_after) in [(2.0 * STEP, STEP), (1.0 / 45.0, 1.0 / 45.0), (2.0 * STEP, 0.3), (0.3, STEP)] {
+        let mut frame = frame.clone();
+        let mut pb = PhysBones::new(&avatar).unwrap();
+        turned(&mut pb, chain, &frame, 30, rest);
+        let held = pb.local(chain);
+        frame.active[node] = false;
+        frame.enabled[chain] = false;
+        pb.advance(stopped_for, frame.clone());
+        let bones: Vec<usize> = pb.bones(chain).collect();
+        bones.iter().zip(&held).for_each(|(&n, l)| frame.locals[n] = *l);
+        frame.enabled[chain] = true;
+        pb.advance(started_after, frame.clone());
+        let from_held = turned(&mut pb, chain, &frame, 120, held[0].rotation);
+        let from_rest = held[0].rotation.angle_between(rest);
+        assert!(from_held < from_rest * 0.25, "stopped for {stopped_for} s, started after {started_after} s: {from_held} from the held pose, which stands {from_rest} from the file's");
+    }
+}

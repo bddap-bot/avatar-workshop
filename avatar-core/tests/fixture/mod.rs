@@ -972,6 +972,7 @@ fn model() -> AwAvatar {
         colliders: vec![
             Collider {
                 node: n(HEAD),
+                root: None,
                 shape: ColliderShape::Sphere {
                     radius: 0.1,
                     inside_bounds: false,
@@ -982,6 +983,7 @@ fn model() -> AwAvatar {
             },
             Collider {
                 node: n(SPINE),
+                root: None,
                 shape: ColliderShape::Capsule {
                     radius: 0.12,
                     height: 0.4,
@@ -998,6 +1000,7 @@ fn model() -> AwAvatar {
             },
             Collider {
                 node: n(HIPS),
+                root: None,
                 shape: ColliderShape::Plane {},
                 position: [0.0; 3],
                 rotation: IDENTITY,

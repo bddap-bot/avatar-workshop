@@ -1173,7 +1173,11 @@ pub struct LimitRotation {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Collider {
+    /// The component's object, whose activity decides whether the collider pushes.
     pub node: NodeIndex,
+    /// The object the shape is placed on, when it is not the component's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<NodeIndex>,
     pub shape: ColliderShape,
     pub position: Vec3,
     pub rotation: Quat,

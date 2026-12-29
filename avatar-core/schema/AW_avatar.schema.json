@@ -2966,7 +2966,19 @@
       "type": "object",
       "properties": {
         "node": {
+          "description": "The component's object, whose activity decides whether the collider pushes.",
           "$ref": "#/$defs/NodeIndex"
+        },
+        "root": {
+          "description": "The object the shape is placed on, when it is not the component's own.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodeIndex"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "shape": {
           "$ref": "#/$defs/ColliderShape"
