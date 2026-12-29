@@ -78,6 +78,7 @@ static func stage(spec: Dictionary, lit: Dictionary, at: Transform3D) -> Node3D:
 	camera.transform = at * Transform3D(_turn(spec.rotation_euler) * Basis(Vector3.UP, PI), Vector3(-p[0], p[1], p[2]))
 	out.add_child(camera)
 	var light := DirectionalLight3D.new()
+	light.name = "sun"
 	light.light_color = lit.light_color
 	light.basis = at.basis * Basis.looking_at(_turn(spec.light_euler) * Vector3.BACK)
 	out.add_child(light)

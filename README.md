@@ -464,7 +464,7 @@ shifted, plus its angle strength times the view's facing on the normal map's nor
 matcaps, one implementation for all, mix in by replace, multiply, add, screen and mixed shares, colour, intensity,
 border, rotation, base colour share, mask, circle mask, global mask and alpha override, in the normal, top-pinch or
 reflected UV mode, turned toward the normal map's normal by their normal strength and blurred by smoothness through
-the texture's mip levels; and then each of its two rim lights in Poiyomi's own style, by how far the view turns from the
+the texture's mip levels, by its share tinted by the sun (`RenderState.set_sun`); and then each of its two rim lights in Poiyomi's own style, by how far the view turns from the
 surface (turned toward the normal map's normal by its normal strength, inverted, raised to its power, cut by its
 width and sharpness, scaled by its mask and bias), in its colour,
 texture, base colour share and brightness, added, replacing, multiplying, mixed or screened at its blend alpha,
@@ -473,7 +473,7 @@ facing in centre-out mode) and its alpha, mask channel (inverted, then blended w
 colour (the theme colour turned by its saved hue, saturation and value at its HDR exposure; a locked shader's
 emission and theme colours keep their saved values, unconverted, as Poiyomi's locker bakes an HDR colour without a
 Gamma flag, unless the record lists them as `live`, which are linear), base colour share,
-scrolling over the mesh's position or vertex colour and blinking at their speeds; the share of them each replaces moves
+scrolling over the mesh's position or vertex colour and blinking at their speeds, faded by their fluorescence as the sun brightens; the share of them each replaces moves
 the lit colour toward their clamped sum by its greatest channel, and then all of them add past it. Past a greatest
 channel of one, Poiyomi's lerp overshoots and clamps the lit colour at zero before they add; here none of the lit
 colour is left, which agrees where the lit colour or that channel of the replacing colour is zero. The lerp also takes
@@ -490,14 +490,17 @@ the environment, again whenever its ambient light changes, which must be a colou
 viewport draws), or sets `RenderState.AMBIENT_UNIFORM` to the mean of its sky, in linear light, after
 `RenderState.declare_ambient`. They then draw by that light in place of Godot's own ambient, and it comes off each
 directional light's share, so a second directional light reads darker by it. Without it, and under Realistic, Godot's
-ambient light adds past the cap, unshadowed. Each light is clamped on
+ambient light adds past the cap, unshadowed. The surface colour that the sun's own colour moves (matcaps that take the
+light's colour, fluorescent emissions) reads it from `RenderState.set_sun`, given the sun again whenever it changes, or
+from `RenderState.SUN_UNIFORM` set to its linear colour times its energy after `RenderState.declare_sun`; until then it
+is white. Each light is clamped on
 its own, so several lights read brighter than either shader draws them. Poiyomi's outline in its
 basic mode is the record's next pass: the surface pushed out along its normals by the line width in centimetres (in the
 mesh's space, or the world's when the record picks world space), scaled by the outline mask's channel and its fixed-size
 term (its share of the camera distance up to its maximum), culled as the record's outline sets, blended as the base
 and, when blended, depth-written as its outline sets, in the line colour tinted by the colour-adjusted base colour by
 its tint share, its back faces lit by their own normals as the base is lit, or unshaded, without matcaps, rim lights or
-emission. Poiyomi's CubeMap, after the decals, reads its cube texture (Poiyomi's constant grey where none is bound)
+emission; from 9.3 the final colour's terms reach it too. Poiyomi's CubeMap, after the decals, reads its cube texture (Poiyomi's constant grey where none is bound)
 along the reflected view, the view, the world normal or the mesh's normal at the mip level its smoothness picks, in
 its colour and brightness, and by its mask (one channel on UV0 or UV1, blended with its global mask, then inverted)
 and blend alpha replaces, multiplies or adds to the base colour, and adds to the emission by its emission strength;
@@ -515,7 +518,7 @@ and glitter that hide in shadow do so by the light map of the lighting mode, fro
 The post-processing emission multiplier scales a matcap's light add too, which Poiyomi adds past it.
 Its other outline modes, lilToon's hue shift, Poiyomi's rim lights in other styles and their hue shifts, its environment rim, matcaps' own normal maps, anisotropics,
 glitter's other modes, shapes, blend, rotation and hue shift, the metallic layer's global masks, split sampling and map panning, shadow masks, its alpha mask's panning and UV sets past UV0, its gradient and
-light-direction matcap UV modes, its decals' mirrored UV modes, its emissions' fluorescence, glow in the dark, hue
+light-direction matcap UV modes, its decals' mirrored UV modes, its emissions' glow in the dark, hue
 shift, scrolling curve, theme hue speed and UV sets past the second, and dissolve are not drawn. Malformed values
 fall back to the shaders' defaults.
 
@@ -541,7 +544,10 @@ such an engine sets the project setting `avatar_workshop/rendering/square_root_s
 particle shader material that mixes by alpha, with its outline, then
 blend premultiplied, with the alpha and per-channel colour scale of a least-squares line fitting the linear mix over
 stored values 0-1, exact for black layers. The fit takes the material's unlit colour, so it is closest where the
-light leaves a colour about as bright as its albedo.
+light leaves a colour about as bright as its albedo. A colour already multiplied by its alpha is fitted as it is. A Poiyomi
+layer that a negative brightness takes below zero darkens what is behind it. The Mobile renderer's scene buffer stores
+none below zero, so the layer lets through less by its unlit colour's luminance instead; Forward+ stores it, and darkens
+twice.
 
 ## VRChat Mobile
 

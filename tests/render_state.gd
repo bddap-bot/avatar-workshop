@@ -98,6 +98,8 @@ func _init() -> void:
 	var setting: Variant = ProjectSettings.get_setting(RenderState.SQUARE_ROOT_SCENE_BUFFER, false)
 	ProjectSettings.set_setting(RenderState.SQUARE_ROOT_SCENE_BUFFER, true)
 	var fitted := RenderState.particles({"shader": "particles", "declared": {"_SrcBlend": f(5), "_DstBlend": f(10)}}, [], 0)
+	var premixed := RenderState.particles({"shader": "particles", "declared": {"_SrcBlend": f(1), "_DstBlend": f(10)}}, [], 0)
+	check("#define SQUARE_ROOT_BLEND" in premixed.shader.code and "#define BLEND_ADDS_WHOLE" in premixed.shader.code and not "#define BLEND_ADDS_WHOLE" in fitted.shader.code, "a premultiplied one fits its colour as it is")
 	var summed := RenderState.particles({"shader": "particles", "declared": {"_SrcBlend": f(5), "_DstBlend": f(1)}}, [], 0)
 	ProjectSettings.set_setting(RenderState.SQUARE_ROOT_SCENE_BUFFER, setting)
 	check("#define SQUARE_ROOT_BLEND" in fitted.shader.code and "blend_premul_alpha" in fitted.shader.code and not "SQUARE_ROOT_BLEND" in summed.shader.code, "over a square-root scene buffer, an alpha-mixed particle material fits linear mixing; an additive one adds")

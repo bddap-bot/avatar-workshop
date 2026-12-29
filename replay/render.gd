@@ -183,6 +183,7 @@ func _stage(spec: Dictionary, lit: Dictionary, at: Transform3D) -> String:
 	root.size = Vector2i(int(spec.width), int(spec.height))
 	var stage := Reference.stage(spec, lit, at)
 	root.add_child(stage)
+	RenderState.set_sun(stage.get_node("sun"))
 	var camera: Camera3D = stage.get_node("camera")
 	camera.make_current()
 	return Draw.rows_up(self, camera, root)

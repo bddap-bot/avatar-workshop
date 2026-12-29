@@ -17,12 +17,12 @@ uniform float light_cap = 1.0;
 uniform float monochrome = 0.0;
 uniform vec3 monochrome_weights = vec3(0.333333);
 uniform float unlit = 0.0;
-#ifdef AMBIENT_UNDER_CAP
+#ifdef LIGHT_COLOR_MODE
 // Poiyomi's light colour mode: 0 its own, 1 Standard, 2 UTS at its unlit intensity, 3 OpenLit.
 uniform int light_color_mode = 0;
 uniform float light_color_unlit = 1.0;
 #endif
-#if defined(AMBIENT_UNDER_CAP) || defined(RAMP) || defined(LILTOON) || defined(SKIN) || defined(POST)
+#if defined(LIGHT_COLOR_MODE) || defined(RAMP) || defined(LILTOON) || defined(SKIN) || defined(POST)
 // The scene's ambient light in linear light (RenderState.set_ambient).
 global uniform vec3 avatar_ambient;
 #endif
@@ -355,6 +355,64 @@ vec3 posted_light(vec3 light) {
 	return max(max(light * post_light.x, vec3(0.0)) + post_light.y, vec3(0.0));
 }
 #endif
+#ifdef LIGHT_COLOR_MODE
+// The light Poiyomi's shadows are lit by where they do not ignore the ambient probe.
+vec3 indirect_light() {
+	vec3 indirect = light_color_mode == 2 ? clamp(max(avatar_ambient, vec3(0.05)) * light_color_unlit, 0.0, 1.0) : avatar_ambient;
+	// OpenLit raises the direct light alone to the floor.
+	indirect = max(indirect, vec3(light_color_mode == 3 ? 0.0 : light_floor));
+	return min(mix(indirect, vec3(dot(indirect, monochrome_weights)), monochrome), vec3(light_cap));
+}
+
+// Poiyomi takes the ambient probe into the directional light before the cap: its own light colour weighs each by its
+// luminance (the weights its monochrome takes), Standard leaves it out, UTS takes the greater and OpenLit the sum.
+vec3 with_ambient(vec3 light) {
+	if (light_color_mode == 0) {
+		vec3 normal_light = light + avatar_ambient;
+		float a = dot(avatar_ambient, monochrome_weights);
+		float l = dot(normal_light, monochrome_weights);
+		light = (avatar_ambient + normal_light) * (a * a + l * l) / max((a + l) * (a + l), 1e-8);
+	} else if (light_color_mode == 2) {
+		light = max(light, indirect_light());
+	} else if (light_color_mode == 3) {
+		light += avatar_ambient;
+	}
+	return light;
+}
+#endif
+
+#ifndef LILTOON
+vec3 capped(vec3 light) {
+	light = clamp(light, vec3(light_floor), vec3(light_cap));
+	return mix(light, vec3(dot(light, monochrome_weights)), monochrome);
+}
+#endif
+
+#ifdef MATCAP_LIT
+// How far each matcap's colour takes the sun's, as the surface is lit by it.
+uniform float matcap_light_mix[4];
+#endif
+#ifdef EMISSION_FLUORESCENT
+// How far the sun fades each emission, as Poiyomi's fluorescence does.
+uniform float emission_fluorescence[4];
+#endif
+#if defined(MATCAP_LIT) || defined(EMISSION_FLUORESCENT)
+// The scene's sun in linear light (RenderState.set_sun).
+global uniform vec3 avatar_sun;
+
+vec3 sun_light() {
+	vec3 light = avatar_sun;
+#ifdef LIGHT_COLOR_MODE
+	light = with_ambient(light);
+#endif
+	light = capped(light);
+#ifdef POST
+	light = posted_light(light);
+#endif
+	return light;
+}
+#endif
+
 #ifdef EMISSION_SCROLL
 uniform vec3 emission_scroll_direction[4];
 uniform float emission_scroll_velocity[4];
@@ -699,6 +757,9 @@ vec2 matcap_uv(int i, vec3 normal, vec3 view, vec3 world_normal, vec3 world_view
 // Mixes matcap `i`'s colour into the base colour and emission by its share, by Poiyomi's blendMatcap.
 void mix_matcap(int i, vec3 c, float share, float lit, float time, inout vec3 base, inout vec3 glow) {
 	c = mix(c, c * base, matcap_base_mix[i]);
+#ifdef MATCAP_LIT
+	c *= mix(vec3(1.0), sun_light(), matcap_light_mix[i]);
+#endif
 #ifdef MATCAP_HUE
 	// Unity's _Time.x is seconds over 20.
 	if (matcap_hued[i] != 0) {
@@ -880,6 +941,10 @@ float coat_visibility(float brdf, vec3 light, float facing) {
 // that replaces the lit colour added to `replaced` and the whole to `glow`.
 void emit(int i, vec4 map, float m, vec3 base, vec3 at, float time, float facing, inout vec3 replaced, inout vec3 glow) {
 	vec3 c = map.rgb * mix(vec3(1.0), base, emission_base_mix[i]) * emission_color[i];
+#ifdef EMISSION_FLUORESCENT
+	vec3 sun = sun_light();
+	c *= mix(vec3(1.0), clamp((1.0 - sun) * sqrt(sun), 0.0, 1.0), emission_fluorescence[i]);
+#endif
 	float strength = emission_strength[i];
 #ifdef AUDIO_LINK
 	strength = audio_link_strength(i, strength, facing);
@@ -1456,7 +1521,7 @@ void fragment() {
 #ifdef POST
 	EMISSION = emitted_alone + (EMISSION - emitted_alone) * post_scale + post_lift;
 #endif
-#if defined(SQUARE_ROOT_BLEND)
+#if defined(BLEND_OVER) && (defined(SQUARE_ROOT_BLEND) || defined(POST))
 #ifdef POST
 	vec3 shown = ALBEDO * post_scale + EMISSION;
 #else
@@ -1469,10 +1534,13 @@ void fragment() {
 	shown += surface_reflection * surface_lit_fallback;
 #endif
 #endif
-#ifdef POST
-	shown = max(shown, vec3(0.0));
 #endif
+#if defined(BLEND_OVER) && (defined(SQUARE_ROOT_BLEND) || defined(POST))
+#ifdef SQUARE_ROOT_BLEND
 	vec4 fit = square_root_blend(shown, base.a);
+#else
+	vec4 fit = linear_blend(shown, base.a);
+#endif
 	ALBEDO *= fit.rgb;
 #ifdef LIGHT_MASKED
 	layer_share *= fit.rgb;
@@ -1501,6 +1569,10 @@ void fragment() {
 #endif
 #ifdef SURFACE
 	surface_halves = halves(surface_f0, surface_shine);
+#endif
+#if defined(POST) && defined(OUTLINE_UNLIT)
+	// Godot draws an unshaded surface's albedo alone.
+	ALBEDO = max(ALBEDO * post_scale + EMISSION, vec3(0.0));
 #endif
 #ifdef TERM
 	// 1: the lit colour over the base colour, ambient light included; 2: the base colour; 3: the toon band, half
@@ -1588,14 +1660,6 @@ vec3 lil_lit(vec3 light, vec3 to_light, vec3 view, float cast, bool added, vec3 
 #endif
 
 #ifdef AMBIENT_UNDER_CAP
-// The light Poiyomi's shadows are lit by where they do not ignore the ambient probe.
-vec3 indirect_light() {
-	vec3 indirect = light_color_mode == 2 ? clamp(max(avatar_ambient, vec3(0.05)) * light_color_unlit, 0.0, 1.0) : avatar_ambient;
-	// OpenLit raises the direct light alone to the floor.
-	indirect = max(indirect, vec3(light_color_mode == 3 ? 0.0 : light_floor));
-	return min(mix(indirect, vec3(dot(indirect, monochrome_weights)), monochrome), vec3(light_cap));
-}
-
 vec3 indirect_shade() {
 #ifdef POST
 	return posted_light(indirect_light());
@@ -1615,21 +1679,8 @@ void light() {
 #endif
 	vec3 light = LIGHT_COLOR / PI * (LIGHT_IS_DIRECTIONAL ? 1.0 : ATTENUATION);
 #ifdef AMBIENT_UNDER_CAP
-	// Poiyomi takes the ambient probe into the directional light before the cap: its own light colour weighs each by its
-	// luminance (the weights its monochrome takes), Standard leaves it out, UTS takes the greater and OpenLit the sum.
 	// Godot adds its ambient past the cap; it comes off the diffuse light below.
-	if (LIGHT_IS_DIRECTIONAL) {
-		if (light_color_mode == 0) {
-			vec3 normal_light = light + avatar_ambient;
-			float a = dot(avatar_ambient, monochrome_weights);
-			float l = dot(normal_light, monochrome_weights);
-			light = (avatar_ambient + normal_light) * (a * a + l * l) / max((a + l) * (a + l), 1e-8);
-		} else if (light_color_mode == 2) {
-			light = max(light, indirect_light());
-		} else if (light_color_mode == 3) {
-			light += avatar_ambient;
-		}
-	}
+	light = LIGHT_IS_DIRECTIONAL ? with_ambient(light) : light;
 #endif
 #ifdef LILTOON
 	// lilToon clamps the directional light together with the ambient light, which Godot adds past the cap and which comes off
@@ -1638,8 +1689,7 @@ void light() {
 	light = mix(light, vec3(dot(light, monochrome_weights)), monochrome);
 	light = mix(light, vec3(LIGHT_IS_DIRECTIONAL ? 1.0 : 0.0), unlit);
 #else
-	light = clamp(light, vec3(light_floor), vec3(light_cap));
-	light = mix(light, vec3(dot(light, monochrome_weights)), monochrome);
+	light = capped(light);
 #ifdef POST
 #ifdef LAMBERT
 	// Realistic shadows its light before the multiplier and the addition.

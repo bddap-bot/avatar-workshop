@@ -333,6 +333,46 @@ func run() -> void:
 	check(close(centre(await draw(veiled.merged({"_AlphaPremultiply": f(1)}), false, half)), base), "an opaque premultiplied surface reads no alpha mask")
 	check(close(centre(await draw(turned.merged({"_Matcap3HueShift": f(0), "_Matcap3HueShiftSpeed": f(4.0 / 3.0)}, true), false, [], null, front, ["POI_MATCAP2"])), Color(0, 0.5, 0)), "a matcap's hue turns with time")
 
+	var light_ball := {"_MatcapReplace": f(0), "_MatcapAdd": f(1), "_MatcapColor": colour(lilac)}
+	check(close(centre(await draw(light_ball, false, [], null, front, ["POI_MATCAP0"], [], Basis(), 0.5)), plus(base, lilac) * 0.5), "a matcap adds its own colour under any light")
+	check(close(centre(await draw(light_ball.merged({"_MatcapLightColorMix": f(1)}), false, [], null, front, ["POI_MATCAP0"], [], Basis(), 0.5)), plus(base, lilac, 0.5) * 0.5), "one that takes the light's colour adds it tinted by the light")
+	check(close(centre(await draw(light_ball.merged({"_MatcapLightColorMix": f(0.5), "_PPLightingMultiplier": f(0.5)}), false, [], null, front, ["POI_MATCAP0"])), plus(base, lilac, 0.75) * 0.5), "by its share, and as the light's multiplier leaves it")
+	var lit_ball := light_ball.merged({"_MatcapLightColorMix": f(1)})
+	for mode: float in [0.0, 6.0]:
+		check(close(centre(await draw(lit_ball.merged({"_LightingMode": f(mode), "_LightingColorMode": f(3)}), false, [], null, front, ["POI_MATCAP0"], [], Basis(), 0.25, 0.25)), plus(base, lilac, 0.5) * 0.5), "with the ambient light its colour mode adds, in lighting mode %d" % mode)
+	check(close(centre(await draw(lit_ball.merged({"_LightingCap": f(0.5)}), false, [], null, front, ["POI_MATCAP0"])), plus(base, lilac, 0.5) * 0.5), "and no brighter than the light's cap")
+	sun_colour = Color(0.7, 0.7, 0.7)
+	var sun_grey := sun_colour.srgb_to_linear().r
+	check(close(centre(await draw(lit_ball, false, [], null, front, ["POI_MATCAP0"])), plus(base, lilac, sun_grey) * sun_grey), "the light's colour is taken in linear light")
+	sun_colour = Color.WHITE
+
+	var pane := {"srcColor": "srcAlpha", "dstColor": "oneMinusSrcAlpha", "srcAlpha": "one", "dstAlpha": "one", "colorOp": "add", "alphaOp": "add"}
+	var added := pane.merged({"srcColor": "one"}, true)
+	background = Color(0.6, 0.6, 0.6)
+	for squared: bool in [false, true]:
+		ProjectSettings.set_setting(RenderState.SQUARE_ROOT_SCENE_BUFFER, squared)
+		var mixed := centre(await draw({"_Color": colour(lilac, 0.5)}, false, [], null, front, [], [], Basis(), 1.0, 0.0, {"blend": pane}))
+		check(close(centre(await draw({"_Color": colour(lilac * 0.5, 0.5)}, false, [], null, front, [], [], Basis(), 1.0, 0.0, {"blend": added})), mixed), "a premultiplied colour blends as the one it was multiplied from, square roots stored: %s" % squared)
+		check(close(await lil_at({"_Color": colour(lilac, 0.5)}, [], front, 1.0, false, Basis(), {"blend": added}), await lil_at({"_Color": colour(lilac, 0.5)}, [], front, 1.0, false, Basis(), {"blend": pane})), "lilToon premultiplies its own, square roots stored: %s" % squared)
+		var line_pass := Toon.material({"blend": pane, "declared": line}.merged(named), [], null, 0, false).next_pass as ShaderMaterial
+		check(line_pass != null and not line_pass.shader.get_shader_uniform_list().is_empty(), "lilToon's blended outline compiles, square roots stored: %s" % squared)
+	background = Color.WHITE
+	for squared: bool in [true, false]:
+		ProjectSettings.set_setting(RenderState.SQUARE_ROOT_SCENE_BUFFER, squared)
+		var taking := centre(await draw({"_Color": colour(Color(0.4, 0.4, 0.4), 0.5), "_PPBrightness": f(-0.5)}, false, [], null, front, ["POSTPROCESS"], [], Basis(), 1.0, 0.0, {"blend": pane}))
+		check(close(taking, Color.WHITE * (sqrt(0.4) if squared else 0.4)), "a colour below zero takes its light from what is behind it, square roots stored: %s, %s" % [squared, taking])
+	ProjectSettings.set_setting(RenderState.SQUARE_ROOT_SCENE_BUFFER, false)
+	var under := {"_Color": colour(Color(0.4, 0.4, 0.4), 0.5), "_PPBrightness": f(-1), "_PPRGB": {"vector": [1.0, 1.0, -1.0, 1.0]}}
+	var through := 1.0 - (0.5 + 0.5 * 0.4 * (0.2126 + 0.7152 - 0.0722))
+	for blend: Dictionary in [pane, added]:
+		var adds := 0.4 * (0.5 if blend == pane else 1.0)
+		if blend == added:
+			through = 1.0 - (0.5 + 0.4 * (0.2126 + 0.7152 - 0.0722))
+		check(close(centre(await draw(under, false, [], null, front, ["POSTPROCESS"], [], Basis(), 1.0, 0.0, {"blend": blend})), Color(through, through, through + adds)), "where a channel stands above zero it adds its own light whole")
+	background = Color(0.5, 0.5, 0.5)
+	check(close(centre(await draw(under, false, [], null, front, ["POSTPROCESS"], [], Basis(), 1.0, 0.0, {"blend": pane.merged({"dstColor": "one"}, true)})), Color(0.5, 0.5, 0.7)), "an additive one takes nothing away")
+	background = Color.BLACK
+
 	# Poiyomi's glitter, worked from its glitter code. One grain a cell, unscattered, stands at each corner of a cell as
 	# wide as the UV square, 0.71 from the centre, and leans nowhere.
 	var glitter := {"_GlitterFrequency": f(1), "_GlitterRandomLocation": f(0), "_GlitterLayers": f(1), "_GlitterSize": f(1), "_GlitterSpeed": f(0), "_GlitterAngleRange": f(0), "_GlitterColor": colour(lilac), "_GlitterBrightness": f(0.5), "_GlitterBias": f(0), "_GlitterContrast": f(1)}

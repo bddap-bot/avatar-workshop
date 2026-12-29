@@ -11,6 +11,8 @@ const UNITY_SPACE := "res://addons/avatar_workshop/unity_space.gdshaderinc"
 const SQUARE_ROOT_SCENE_BUFFER := "avatar_workshop/rendering/square_root_scene_buffer"
 ## The global uniform Poiyomi's flat light reads the scene's ambient light from (`set_ambient`).
 const AMBIENT_UNIFORM := &"avatar_ambient"
+## The global uniform matcaps tinted by the light and fluorescent emissions read the sun from (`set_sun`).
+const SUN_UNIFORM := &"avatar_sun"
 ## The global uniform materials built after the first `set_clock` read in place of `TIME`.
 const CLOCK_UNIFORM := &"avatar_clock"
 ## AudioLink's texture of what the host plays, which Poiyomi's AudioLink terms read.
@@ -94,6 +96,7 @@ static var _sampled := {}
 static var _sampled_token := RegEx.create_from_string("\\b(?:FILTER|SAMPLING)_(\\w+)")
 static var _lock := Mutex.new()
 static var _ambient_declared := false
+static var _sun_declared := false
 static var _audio_link_declared := false
 static var _clock_set := false
 static var _built_on_time := false
@@ -232,9 +235,16 @@ static func base_state(record: Dictionary, textures: Array, cut: float, tint := 
 	if not pair.is_empty():
 		defines.append("BLEND")
 		var mode: String = godot_blend(pair)[1]
-		if mode == "blend_mix" and ProjectSettings.get_setting(SQUARE_ROOT_SCENE_BUFFER, false):
-			defines.append("SQUARE_ROOT_BLEND")
-			mode = "blend_premul_alpha"
+		# lilToon multiplies its colour by its alpha itself before it adds it whole.
+		if mode == "blend_premul_alpha" and record.get("shader") == "liltoon":
+			mode = "blend_mix"
+		if mode == "blend_premul_alpha":
+			defines.append("BLEND_ADDS_WHOLE")
+		if mode in ["blend_mix", "blend_premul_alpha"]:
+			defines.append("BLEND_OVER")
+			if ProjectSettings.get_setting(SQUARE_ROOT_SCENE_BUFFER, false):
+				defines.append("SQUARE_ROOT_BLEND")
+				mode = "blend_premul_alpha"
 		modes.append(mode)
 	elif cut >= 0.0:
 		defines.append("CUTOUT")
@@ -637,6 +647,14 @@ static func set_ambient(env: Environment) -> void:
 	RenderingServer.global_shader_parameter_set(AMBIENT_UNIFORM, Vector3(c.r, c.g, c.b))
 
 
+## Gives Poiyomi's matcaps that take the light's colour and its fluorescent emissions `sun`'s as it is now; call it again
+## when it changes. They read a white light until this is called.
+static func set_sun(sun: DirectionalLight3D) -> void:
+	declare_sun()
+	var c := sun.light_color.srgb_to_linear() * sun.light_energy
+	RenderingServer.global_shader_parameter_set(SUN_UNIFORM, Vector3(c.r, c.g, c.b))
+
+
 ## Draws the materials built after the first call as at `seconds`, in place of the engine's `TIME`, until called
 ## again: a host that draws a recorded frame gives it the time it was recorded at.
 static func set_clock(seconds: float) -> void:
@@ -657,6 +675,15 @@ static func declare_ambient() -> void:
 	if not _ambient_declared:
 		RenderingServer.global_shader_parameter_add(AMBIENT_UNIFORM, RenderingServer.GLOBAL_VAR_TYPE_VEC3, Vector3.ZERO)
 		_ambient_declared = true
+	_lock.unlock()
+
+
+## Declares `SUN_UNIFORM`, white until it is set.
+static func declare_sun() -> void:
+	_lock.lock()
+	if not _sun_declared:
+		RenderingServer.global_shader_parameter_add(SUN_UNIFORM, RenderingServer.GLOBAL_VAR_TYPE_VEC3, Vector3.ONE)
+		_sun_declared = true
 	_lock.unlock()
 
 

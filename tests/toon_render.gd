@@ -27,6 +27,9 @@ func check(ok: bool, label: String) -> void:
 
 ## Where not negative, the ambient light the scene is drawn in, past the one `RenderState` was given.
 var engine_ambient := -1.0
+var background := Color.BLACK
+var sun_colour := Color.WHITE
+var outline_alone := false
 
 
 func f(v: float) -> Dictionary:
@@ -50,7 +53,7 @@ func draw(declared: Dictionary, blended := false, textures: Array = [], mesh: Me
 	var env := WorldEnvironment.new()
 	env.environment = Environment.new()
 	env.environment.background_mode = Environment.BG_COLOR
-	env.environment.background_color = Color.BLACK
+	env.environment.background_color = background.linear_to_srgb()
 	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.environment.ambient_light_color = Color(ambient, ambient, ambient).linear_to_srgb()
 	RenderState.set_ambient(env.environment)
@@ -60,6 +63,8 @@ func draw(declared: Dictionary, blended := false, textures: Array = [], mesh: Me
 	var sun := DirectionalLight3D.new()
 	sun.basis = light
 	sun.light_energy = energy
+	sun.light_color = sun_colour
+	RenderState.set_sun(sun)
 	view.add_child(sun)
 	var camera := Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
@@ -73,7 +78,8 @@ func draw(declared: Dictionary, blended := false, textures: Array = [], mesh: Me
 		quad.mesh = QuadMesh.new()
 		quad.scale = Vector3.ONE * 2.0
 	quad.basis = turn * quad.basis
-	quad.material_override = Toon.material(record, textures, null, 0, false, cubemaps)
+	var material := Toon.material(record, textures, null, 0, false, cubemaps)
+	quad.material_override = material.next_pass if outline_alone else material
 	view.add_child(quad)
 	root.add_child(view)
 	for i in 4:
@@ -239,10 +245,20 @@ func run() -> void:
 	check(close(centre(await draw({"_LightingColorMode": f(2), "_PPLightingMultiplier": f(0.5)}, false, [], null, Basis(), [], [], Basis(), 0.2, 0.6)), base * 0.3), "a colour mode that takes the greater of light and ambient multiplies it once")
 	check(close(centre(await draw({"_LightingMode": f(6), "_PPFinalColorMultiplier": f(0.5)}, false, [], null, Basis(), [], [], Basis(), 0.0, 0.4)), base * 0.2), "ambient light alone takes the final multiplier")
 	var glowing := {"_EnableEmission": f(1), "_EmissionStrength": f(0.25), "_EmissionColor": {"color": [0.0, 0.0, 1.0, 1.0]}}
+	var fluorescent := glowing.merged({"_EmissionStrength": f(1), "_EmissionFluorescence": f(0.5)}, true)
+	check(close(centre(await draw(fluorescent)), plus(base, Color.BLUE, 0.5)), "full sun takes a fluorescent emission's whole share")
+	check(close(centre(await draw(fluorescent, false, [], null, Basis(), [], [], Basis(), 0.25)), plus(base * 0.25, Color.BLUE, 0.5 + 0.5 * 0.75 * 0.5)), "and dim light part of it")
 	check(close(centre(await draw(glowing.merged({"_PPFinalColorMultiplier": f(0.5)}), false, [], null, Basis(), [], [], Basis(), 0.4, 0.3)), plus(base * weighed * 0.5, Color.BLUE, 0.25)), "its final multiplier scales the lit colour, ambient light included, and not the emission")
 	var posted := {"_PPBrightness": f(0.5), "_PPRGB": {"vector": [1.0, 0.5, 1.0, 1.0]}, "_PPLightness": f(0.125)}
 	check(close(centre(await draw(glowing.merged(posted), false, [], null, Basis(), ["POSTPROCESS"])), Color(base.r * 0.5 + 0.125, base.g * 0.25 + 0.125, base.b * 0.5 + 0.375)) and close(centre(await draw(glowing.merged(posted))), plus(base, Color.BLUE, 0.25)), "its brightness, channel scales and lightness reach the lit colour where its post-processing is compiled in")
 	check(close(centre(await draw({"_EnableEmission": f(1), "_EmissionStrength": f(0.5), "_EmissionColor": {"color": [1.0, 1.0, 1.0, 1.0]}, "_PPBrightness": f(-0.5)}, false, [], null, Basis(), ["POSTPROCESS"])), Color(0.5 - base.r * 0.5, 0.5 - base.g * 0.5, 0.5 - base.b * 0.5)), "a brightness below zero darkens what the material emits")
+	outline_alone = true
+	var lined := {"_EnableOutlines": f(1), "_LineWidth": f(0.001), "_OutlineCull": f(2), "_LineColor": {"color": [1.0, 1.0, 1.0, 1.0]}, "_OutlineTintMix": f(1), "_PPBrightness": f(0.5), "_PPLightness": f(0.125)}
+	for lit: float in [1.0, 0.0]:
+		var line := lined.merged({"_OutlineLit": f(lit)})
+		check(close(centre(await draw(line, false, [], null, Basis(), ["POSTPROCESS"])), base), "an outline before 9.3 takes no post-processing")
+		check(close(centre(await draw(line.merged({"_Anisotropy": f(0)}), false, [], null, Basis(), ["POSTPROCESS"])), plus(base * 0.5, Color.WHITE, 0.125)), "9.3's takes it as its base does, lit at %s" % lit)
+	outline_alone = false
 	check(close(centre(await draw({"_LightingMode": f(6), "_PPLightingMultiplier": f(0.5), "_PPLightingAddition": f(0.25)}, false, [], null, Basis(), [], [], Basis(), 0.4, 0.2)), base * (0.4 * 0.5 + 0.25 + 0.2 * 0.5 + 0.25)), "a Realistic record's ambient light takes both as its light does")
 	check(close(centre(await draw({"_EnableEmission": f(1), "_EmissionStrength": f(2), "_EmissionColor": {"color": [1.0, 0.0, 0.0, 1.0]}, "_EmissionReplace0": f(1)})), Color.RED), "a replacing emission past one leaves none of the lit colour")
 	check(close(centre(await draw({"_EnableEmission": f(1), "_EmissionStrength": f(0.25), "_EmissionColor": {"color": [1.0, 0.0, 0.0, 1.0]}, "_PPEmissionMultiplier": f(0.5)})), plus(base, Color.RED, 0.125)), "the post-processing multiplier scales what it emits")

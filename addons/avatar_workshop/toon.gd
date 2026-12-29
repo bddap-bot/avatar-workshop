@@ -87,8 +87,10 @@ static func _outline(record: Dictionary, textures: Array, base: Dictionary, defi
 	if RenderState.number_or(record, "_OutlineSpace", 0.0) == 1.0:
 		d.append("OUTLINE_WORLD")
 	u.outline_width = width / 100.0
-	u.post_scale = Vector3.ONE
-	u.post_lift = 0.0
+	# 9.3 brought its post-processing to the outline.
+	if "POIYOMI_9_3" not in defines:
+		u.post_scale = Vector3.ONE
+		u.post_lift = 0.0
 	if RenderState.number_or(record, "_OutlineFixedSize", 1.0) == 1.0:
 		u.outline_fixed_share = RenderState.number_or(record, "_OutlineFixWidth", 0.5)
 		u.outline_max_distance = RenderState.number_or(record, "_OutlinesMaxDistance", 1.0)
@@ -113,6 +115,7 @@ static func _outline(record: Dictionary, textures: Array, base: Dictionary, defi
 		m.append("depth_draw_always")
 	if RenderState.number_or(record, "_OutlineLit", 1.0) != 1.0:
 		m.append("unshaded")
+		d.append("OUTLINE_UNLIT")
 	return RenderState.shader_material(INCLUDES, m, d, u)
 
 
@@ -143,7 +146,7 @@ static func _liltoon_outline(record: Dictionary, textures: Array, base: Dictiona
 	u.lil_outline_squared = "BLEND" in defines and _int(record, "_OutlineSrcBlend", 5) == 5
 	var d: Array[String] = ["OUTLINE"]
 	for x in defines:
-		if x in ["LILTOON", "BLEND", "SQUARE_ROOT_BLEND", "CUTOUT", "ALPHA_MASK"] or x.begins_with("SPS"):
+		if x in ["LILTOON", "BLEND", "BLEND_OVER", "SQUARE_ROOT_BLEND", "CUTOUT", "ALPHA_MASK"] or x.begins_with("SPS"):
 			d.append(x)
 	var cull := _int(record, "_OutlineCull", 1)
 	var m: Array[String] = ["cull_disabled" if cull == 0 else "cull_back" if cull == 2 else "cull_front"]
@@ -346,8 +349,10 @@ static func _poiyomi(record: Dictionary, textures: Array, cubemaps: Array, u: Di
 		return
 	var mode := int(RenderState.number_or(record, "_LightingMode", POIYOMI_FLAT))
 	if mode != POIYOMI_REALISTIC:
-		RenderState.declare_ambient()
 		defines.append("AMBIENT_UNDER_CAP")
+	if mode != POIYOMI_REALISTIC or "MATCAP_LIT" in defines or "EMISSION_FLUORESCENT" in defines:
+		RenderState.declare_ambient()
+		defines.append("LIGHT_COLOR_MODE")
 		u.light_color_mode = _int(record, "_LightingColorMode", 0)
 		u.light_color_unlit = RenderState.number_or(record, "_Unlit_Intensity", 1.0)
 	match mode:
@@ -535,6 +540,7 @@ static func _decals(record: Dictionary, textures: Array, u: Dictionary, defines:
 ## Poiyomi's four matcaps (README.md, "lilToon and Poiyomi"), each where `_compiled` compiles it in: MATCAP0 to MATCAP3.
 static func _matcaps(record: Dictionary, textures: Array, u: Dictionary, defines: Array[String]) -> void:
 	var floats := {"border": PackedFloat32Array(), "rotation": PackedFloat32Array(), "smoothness": PackedFloat32Array(), "base_mix": PackedFloat32Array(), "screen": PackedFloat32Array(), "emission": PackedFloat32Array(), "alpha_override": PackedFloat32Array(), "normal": PackedFloat32Array(), "intensity": PackedFloat32Array(), "light_mask": PackedFloat32Array()}
+	var light_mixes := PackedFloat32Array()
 	var ints := {"hued": PackedInt32Array(), "uv_mode": PackedInt32Array(), "mask_invert": PackedInt32Array(), "global": PackedInt32Array(), "global_blend": PackedInt32Array()}
 	var vectors := {"st": PackedVector4Array(), "color": PackedVector4Array(), "blend": PackedVector4Array(), "mask_channel": PackedVector4Array(), "mask_st": PackedVector4Array(), "hue": PackedVector4Array()}
 	var circles := PackedVector3Array()
@@ -572,6 +578,10 @@ static func _matcaps(record: Dictionary, textures: Array, u: Dictionary, defines
 		floats.light_mask.append(RenderState.number_or(record, p + "LightMask", 0.0))
 		if on and floats.light_mask[i] != 0.0:
 			_light_masked(record, u, defines)
+		light_mixes.append(RenderState.number_or(record, p + "LightColorMix", 0.0))
+		if on and not defines.has("MATCAP_LIT") and (light_mixes[i] != 0.0 or RenderState.clipped(record, p + "LightColorMix")):
+			RenderState.declare_sun()
+			defines.append("MATCAP_LIT")
 		var hued := on and _on(record, p + "HueShiftEnabled")
 		if hued and not defines.has("MATCAP_HUE"):
 			defines.append("MATCAP_HUE")
@@ -588,6 +598,8 @@ static func _matcaps(record: Dictionary, textures: Array, u: Dictionary, defines
 		for k: String in table:
 			u["matcap_" + k] = table[k]
 	u.matcap_circle = circles
+	if defines.has("MATCAP_LIT"):
+		u.matcap_light_mix = light_mixes
 
 
 ## Poiyomi's CubeMap (README.md, "lilToon and Poiyomi"): its cube texture, sampled along the reflection, view or
@@ -795,7 +807,7 @@ static func _rims(record: Dictionary, textures: Array, u: Dictionary, defines: A
 ## Poiyomi's four emissions (README.md, "lilToon and Poiyomi"), each where `_compiled` compiles it in: EMISSION0 to
 ## EMISSION3, with EMISSIONn_MAP and EMISSIONn_MASK where it binds them.
 static func _emissions(record: Dictionary, textures: Array, u: Dictionary, defines: Array[String]) -> void:
-	var floats := {"strength": PackedFloat32Array([0, 0, 0, 0]), "base_mix": PackedFloat32Array([0, 0, 0, 0]), "replace": PackedFloat32Array([0, 0, 0, 0]), "center_out_speed": PackedFloat32Array([0, 0, 0, 0]), "scroll_velocity": PackedFloat32Array([0, 0, 0, 0]), "scroll_interval": PackedFloat32Array([1, 1, 1, 1]), "scroll_width": PackedFloat32Array([0, 0, 0, 0]), "scroll_offset": PackedFloat32Array([0, 0, 0, 0])}
+	var floats := {"strength": PackedFloat32Array([0, 0, 0, 0]), "base_mix": PackedFloat32Array([0, 0, 0, 0]), "replace": PackedFloat32Array([0, 0, 0, 0]), "fluorescence": PackedFloat32Array([0, 0, 0, 0]), "center_out_speed": PackedFloat32Array([0, 0, 0, 0]), "scroll_velocity": PackedFloat32Array([0, 0, 0, 0]), "scroll_interval": PackedFloat32Array([1, 1, 1, 1]), "scroll_width": PackedFloat32Array([0, 0, 0, 0]), "scroll_offset": PackedFloat32Array([0, 0, 0, 0])}
 	var ints := {"map_uv": PackedInt32Array([0, 0, 0, 0]), "mask_uv": PackedInt32Array([0, 0, 0, 0]), "mask_invert": PackedInt32Array([0, 0, 0, 0]), "global": PackedInt32Array([0, 0, 0, 0]), "global_blend": PackedInt32Array([2, 2, 2, 2]), "center_out": PackedInt32Array([0, 0, 0, 0]), "scroll": PackedInt32Array([0, 0, 0, 0]), "scroll_vertex_color": PackedInt32Array([0, 0, 0, 0])}
 	var unit := Vector4(1, 1, 0, 0)
 	var vectors := {"color": PackedVector3Array([Vector3.ONE, Vector3.ONE, Vector3.ONE, Vector3.ONE]), "map_st": PackedVector4Array([unit, unit, unit, unit]), "mask_st": PackedVector4Array([unit, unit, unit, unit]), "pan": PackedVector4Array([Vector4.ZERO, Vector4.ZERO, Vector4.ZERO, Vector4.ZERO]), "mask_channel": PackedVector4Array([Vector4(1, 0, 0, 0), Vector4(1, 0, 0, 0), Vector4(1, 0, 0, 0), Vector4(1, 0, 0, 0)]), "blink": PackedVector4Array([Vector4(1, 1, 0, 0), Vector4(1, 1, 0, 0), Vector4(1, 1, 0, 0), Vector4(1, 1, 0, 0)]), "scroll_direction": PackedVector3Array([Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO])}
@@ -828,6 +840,10 @@ static func _emissions(record: Dictionary, textures: Array, u: Dictionary, defin
 		floats.replace[i] = RenderState.number_or(record, "_EmissionReplace%d" % i, 0.0)
 		if floats.replace[i] != 0.0 and not "EMISSION_REPLACE" in defines:
 			defines.append("EMISSION_REPLACE")
+		floats.fluorescence[i] = RenderState.number_or(record, "_EmissionFluorescence" + n, 0.0)
+		if not "EMISSION_FLUORESCENT" in defines and (floats.fluorescence[i] != 0.0 or RenderState.clipped(record, "_EmissionFluorescence" + n)):
+			RenderState.declare_sun()
+			defines.append("EMISSION_FLUORESCENT")
 		ints.center_out[i] = int(RenderState.number_or(record, "_EmissionCenterOutEnabled" + n, 0.0) == 1.0)
 		floats.center_out_speed[i] = RenderState.number_or(record, "_EmissionCenterOutSpeed" + n, 5.0)
 		if RenderState.number_or(record, "_ScrollingEmission" + n, 0.0) == 1.0:
