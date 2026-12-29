@@ -908,6 +908,11 @@ impl Animator {
         &self.targets.list
     }
 
+    /// Whether a playable layer's controller binds the target at `index` in `targets`.
+    pub fn plays(&self, index: usize) -> bool {
+        self.playables.iter().any(|p| p.bound.binary_search(&(index as u32)).is_ok())
+    }
+
     pub fn values(&self) -> &[f32] {
         &self.values
     }

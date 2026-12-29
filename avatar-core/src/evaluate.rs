@@ -62,7 +62,7 @@ pub struct Output {
     pub renderers: Vec<bool>,
     /// (renderer node, blendshape, weight from 0 to 100).
     pub blendshapes: Vec<(u32, String, f32)>,
-    /// (renderer node, property with its component, value).
+    /// (renderer node, property with its component, value), of the properties a controller plays a clip on.
     pub materials: Vec<(u32, String, f32)>,
     /// (renderer node, slot, material index).
     pub slots: Vec<(u32, u32, u32)>,
@@ -198,7 +198,7 @@ impl Evaluator {
                 Target::ContactSender(c, f) => e.fields.push((i, Field::Sender(*c as usize, f.clone()))),
                 Target::ContactReceiver(c, f) => e.fields.push((i, Field::Receiver(*c as usize, f.clone()))),
                 Target::BlendShape(n, s) => e.blendshapes.push((i, *n, s.clone())),
-                Target::MaterialProperty(n, p) => e.materials.push((i, *n, p.clone())),
+                Target::MaterialProperty(n, p) if e.animator.plays(i) => e.materials.push((i, *n, p.clone())),
                 Target::Slot(n, s) => e.slots.push((i, *n, *s)),
                 _ => {}
             }

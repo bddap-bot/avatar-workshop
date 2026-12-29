@@ -45,6 +45,21 @@ fn not_a_vrm_is_refused() {
     assert!(matches!(importer::import(&bytes), Err(importer::Error::NotVrm)));
 }
 
+#[test]
+fn an_avatar_file_opens_as_what_it_holds_and_a_broken_one_says_why() {
+    let vrm = std::fs::read(fixture("twist-1.0.vrm")).unwrap();
+    let imported = importer::import(&vrm).unwrap();
+    assert_eq!(avatar_core::open(Arc::new(vrm)).unwrap().model, imported.model);
+    let written = write(&imported).unwrap();
+    assert_eq!(avatar_core::open(Arc::new(written.clone())).unwrap().model, imported.model);
+
+    let (mut gltf, bin) = glb::parts(Arc::new(written)).unwrap();
+    gltf["extensions"]["AW_avatar"]["clips"] = Value::from(3);
+    assert!(matches!(avatar_core::open(Arc::new(glb_of(&gltf, &bin))), Err(importer::Error::Glb(_))));
+    gltf.remove("extensions");
+    assert!(matches!(avatar_core::open(Arc::new(glb_of(&gltf, &bin))), Err(importer::Error::NotVrm)));
+}
+
 /// The same local turn on the elbows and knees of the source and of the model skins every vertex to the same
 /// place, a VRM 0.x one turned half about Y to face +Z, and every blendshape keeps its targets and its name.
 #[test]
@@ -265,8 +280,10 @@ fn faces_map_to_the_descriptor_and_clips() {
     for name in FIXTURES {
         let avatar = import(name);
         let d = &avatar.model.descriptor;
-        let LipSync::VisemeBlendShape { visemes, .. } = &d.lip_sync else { panic!("{name}: {:?}", d.lip_sync) };
-        assert!([&visemes.aa, &visemes.e, &visemes.ih, &visemes.oh, &visemes.ou].iter().all(|v| !v.is_empty()), "{name}");
+        let LipSync::Expressions { visemes } = &d.lip_sync else { panic!("{name}: {:?}", d.lip_sync) };
+        let mouths = visemes.map(|v| v.map_or("", |v| avatar.model.clips[v.0 as usize].name.as_str()));
+        assert_eq!(mouths, ["", "", "", "ih", "ih", "ih", "ou", "ee", "ih", "ou", "aa", "ee", "ih", "oh", "ou"], "{name}");
+        assert_eq!(avatar_core::read(&glb::write(&avatar).unwrap()).unwrap().model, avatar.model, "{name}");
         let head = avatar.model.humanoid.bones[&HumanBodyBone::Head].node.0 as usize;
         let world = { let n = Nodes::read(&avatar).unwrap(); n.world(&n.rest) };
         let view = Vec3::from(d.view_position);
@@ -290,6 +307,194 @@ fn faces_map_to_the_descriptor_and_clips() {
         let look = d.eyes.look.is_some();
         assert_eq!(look, name == "twist-1.0", "{name}: eye look, which needs eye bones");
     }
+}
+
+#[test]
+fn moods_come_from_presets_then_from_names_and_the_rest_are_the_files_own() {
+    use avatar_core::model::Mood;
+
+    let (mut src, bin) = source("godette-0.x");
+    let binds = serde_json::json!([{"mesh": 0, "index": 5, "weight": 100}]);
+    let groups = src["extensions"]["VRM"]["blendShapeMaster"]["blendShapeGroups"].as_array_mut().unwrap();
+    groups.retain(|g| !["joy", "sorrow", "fun"].contains(&g["presetName"].as_str().unwrap()));
+    groups.push(serde_json::json!({"name": "Joy", "presetName": "joy", "binds": binds}));
+    groups.push(serde_json::json!({"name": "Fun", "presetName": "fun", "binds": binds}));
+    for name in ["HAPPY", "Surprised", "Smug", "Blink", "Neutral"] {
+        groups.push(serde_json::json!({"name": name, "presetName": "unknown", "binds": binds}));
+    }
+    groups.push(serde_json::json!({"name": "Bare", "presetName": "unknown", "binds": []}));
+    groups.push(serde_json::json!({"name": "Sorrow", "presetName": "sorrow", "binds": []}));
+    let model = importer::import(&glb_of(&src, &bin)).unwrap().model;
+    let name = |clip: &avatar_core::model::ClipIndex| model.clips[clip.0 as usize].name.as_str();
+    assert_eq!(name(&model.faces.moods[&Mood::Happy]), "happy");
+    assert_eq!(name(&model.faces.moods[&Mood::Surprised]), "Surprised");
+    assert_eq!(name(&model.faces.moods[&Mood::Relaxed]), "relaxed");
+    assert!(!model.faces.moods.contains_key(&Mood::Sad));
+    let own: Vec<&str> = model.faces.own.iter().map(name).collect();
+    assert!(own.contains(&"Smug") && ["HAPPY", "Surprised", "Blink", "Neutral", "Bare", "aa", "relaxed"].iter().all(|n| !own.contains(n)), "{own:?}");
+}
+
+/// Both versions' range maps: the gaze that turns an eye the whole way, and the turn.
+#[test]
+fn a_bone_look_at_keeps_the_gaze_its_turns_are_reached_at() {
+    use avatar_core::model::{EyeLook, EyeRotations, GazeRange};
+
+    let turned = |look: &EyeLook, to: &EyeRotations, left: bool| {
+        let of = |r: &EyeRotations| glam::Quat::from_array(if left { r.left } else { r.right });
+        of(&look.straight).angle_between(of(to)).to_degrees().round()
+    };
+
+    let (mut src, bin) = source("twist-1.0");
+    let look = &mut src["extensions"]["VRMC_vrm"]["lookAt"];
+    look["type"] = Value::from("bone");
+    for (map, input, output) in [("rangeMapHorizontalInner", 40, 8), ("rangeMapHorizontalOuter", 50, 12), ("rangeMapVerticalDown", 60, 10), ("rangeMapVerticalUp", 70, 9)] {
+        look[map] = serde_json::json!({"inputMaxValue": input, "outputScale": output});
+    }
+    let one = importer::import(&glb_of(&src, &bin)).unwrap().model.descriptor.eyes.look.unwrap();
+    assert_eq!(one.gaze, Some(GazeRange { inward: 40.0, outward: 50.0, down: 60.0, up: 70.0 }));
+    let turns = |look: &EyeLook, left: bool| [&look.left, &look.right, &look.down, &look.up].map(|to| turned(look, to, left));
+    assert_eq!([turns(&one, true), turns(&one, false)], [[12.0, 8.0, 10.0, 9.0], [8.0, 12.0, 10.0, 9.0]]);
+
+    src["extensions"]["VRMC_vrm"]["lookAt"]["rangeMapVerticalUp"]["inputMaxValue"] = Value::from(0);
+    let still = importer::import(&glb_of(&src, &bin)).unwrap().model.descriptor.eyes.look.unwrap();
+    assert_eq!(still.gaze.unwrap().up, 90.0, "a range that maps no gaze");
+
+    let (mut src, bin) = source("godette-0.x");
+    let vrm = &mut src["extensions"]["VRM"];
+    let head = vrm["humanoid"]["humanBones"].as_array().unwrap().iter().find(|b| b["bone"] == "head").unwrap()["node"].clone();
+    let child = src["nodes"][head.as_u64().unwrap() as usize]["children"].as_array().map_or(head.clone(), |c| c[0].clone());
+    let vrm = &mut src["extensions"]["VRM"];
+    vrm["humanoid"]["humanBones"].as_array_mut().unwrap().push(serde_json::json!({"bone": "leftEye", "node": child}));
+    vrm["firstPerson"]["lookAtTypeName"] = Value::from("Bone");
+    for (map, input, output) in [("lookAtHorizontalInner", 40, 8), ("lookAtHorizontalOuter", 50, 12), ("lookAtVerticalDown", 60, 9)] {
+        vrm["firstPerson"][map] = serde_json::json!({"xRange": input, "yRange": output});
+    }
+    vrm["firstPerson"].as_object_mut().unwrap().remove("lookAtVerticalUp");
+    let zero = importer::import(&glb_of(&src, &bin)).unwrap().model.descriptor.eyes.look.unwrap();
+    assert_eq!(zero.gaze, Some(GazeRange { inward: 40.0, outward: 50.0, down: 60.0, up: 90.0 }));
+    assert_eq!(turns(&zero, true), [12.0, 8.0, 9.0, 10.0]);
+}
+
+#[test]
+fn a_viseme_draws_its_expression_whole_and_lets_the_last_go() {
+    use avatar_core::animator::{motion::Target, Animator};
+
+    let (mut src, bin) = source("godette-0.x");
+    let groups = src["extensions"]["VRM"]["blendShapeMaster"]["blendShapeGroups"].as_array_mut().unwrap();
+    for (preset, binds) in [("a", serde_json::json!([{"mesh": 0, "index": 5, "weight": 60}, {"mesh": 0, "index": 6, "weight": 40}])), ("o", serde_json::json!([{"mesh": 0, "index": 6, "weight": 100}]))] {
+        groups.iter_mut().find(|g| g["presetName"] == preset).unwrap()["binds"] = binds;
+    }
+    let avatar = importer::import(&glb_of(&src, &bin)).unwrap();
+    let names = &avatar.gltf["meshes"][0]["extras"]["targetNames"];
+    let mut animator = Animator::new(&avatar);
+    for (viseme, expected) in [(10, [60., 40.]), (13, [0., 100.]), (1, [0., 0.])] {
+        assert!(animator.set_builtin("Viseme", viseme as f32));
+        animator.step(1.0 / 60.0);
+        let weight = [5, 6].map(|i: usize| animator.values()[animator.targets().iter().position(|t| matches!(t, Target::BlendShape(_, name) if names[i] == *name)).unwrap()]);
+        assert_eq!(weight, expected, "viseme {viseme}");
+    }
+}
+
+#[test]
+fn a_mouth_no_shape_draws_is_none_and_a_file_without_any_has_no_lip_sync() {
+    let (mut src, bin) = source("godette-0.x");
+    let material = src["extensions"]["VRM"]["materialProperties"][0]["name"].clone();
+    let groups = |src: &mut serde_json::Map<String, Value>, change: &dyn Fn(&mut Value)| {
+        src["extensions"]["VRM"]["blendShapeMaster"]["blendShapeGroups"].as_array_mut().unwrap().iter_mut().filter(|g| ["a", "i", "u", "e"].contains(&g["presetName"].as_str().unwrap())).for_each(change)
+    };
+    groups(&mut src, &|g| {
+        g["binds"] = serde_json::json!([]);
+        g["materialValues"] = serde_json::json!([{"materialName": material, "propertyName": "_Color", "targetValue": [1, 0, 0, 1]}]);
+    });
+    let sync = |src: &serde_json::Map<String, Value>| importer::import(&glb_of(src, &bin)).unwrap().model.descriptor.lip_sync;
+    let LipSync::Expressions { visemes } = sync(&src) else { panic!("oh still draws") };
+    assert_eq!((0..15).filter(|&v| visemes[v].is_some()).collect::<Vec<_>>(), [13]);
+    src["extensions"]["VRM"]["blendShapeMaster"]["blendShapeGroups"].as_array_mut().unwrap().retain(|g| g["presetName"] != "o");
+    assert!(matches!(sync(&src), LipSync::Default {}));
+}
+
+#[test]
+fn a_0x_mtoon_material_declares_what_mtoon_10_draws_the_same_from() {
+    let (mut src, mut bin) = source("crimsom-0.x");
+    bin.resize(bin.len().next_multiple_of(4), 0);
+    let vrm = &mut src["extensions"]["VRM"];
+    let entry = &mut vrm["materialProperties"][0];
+    entry["textureProperties"] = serde_json::json!({"_MainTex": 0, "_ShadeTexture": 0, "_SphereAdd": 0, "_RimTexture": 0, "_OutlineWidthTexture": 0, "_UvAnimMaskTexture": 0, "_BumpMap": 0, "_EmissionMap": 0});
+    entry["vectorProperties"] = serde_json::json!({"_ShadeColor": [0.5, 0.25, 0.0, 1.0], "_EmissionColor": [0.5, 0.0, 1.0, 0.5], "_RimColor": [0.1, 0.2, 0.3, 1.0], "_OutlineColor": [0.4, 0.5, 0.6, 1.0], "_RimTexture": [0.0, 0.0, 5.0, 5.0], "_ShadeTexture": [0.1, 0.2, 3.0, 4.0]});
+    entry["floatProperties"] = serde_json::json!({
+        "_ShadeShift": -0.2, "_ShadeToony": 0.8, "_IndirectLightIntensity": 0.3, "_BlendMode": 3, "_CullMode": 0, "_OutlineWidthMode": 1, "_OutlineWidth": 0.5,
+        "_OutlineColorMode": 1, "_OutlineLightingMix": 0.5, "_OutlineScaledMaxDistance": 2, "_UvAnimScrollX": 0.1, "_UvAnimScrollY": 0.25, "_UvAnimRotation": 0.5,
+        "_BumpScale": 0.6, "_RimFresnelPower": 3, "_RimLift": 0.15, "_RimLightingMix": 0.35,
+    });
+    let material = entry["name"].clone();
+    vrm["blendShapeMaster"]["blendShapeGroups"] = serde_json::json!([{"name": "Glow", "presetName": "unknown", "binds": [], "materialValues": [
+        {"materialName": material, "propertyName": "_EmissionColor", "targetValue": [1.0, 0.5, 0.0, 1.0]},
+        {"materialName": material, "propertyName": "_ShadeTexture_ST", "targetValue": [1.0, 2.0, 3.0, 4.0]},
+    ]}]);
+    let read = |src: &serde_json::Map<String, Value>| importer::import(&glb_of(src, &bin)).unwrap();
+    let avatar = read(&src);
+    let record = &avatar.model.materials[0];
+    let half = avatar_core::srgb::decode(0.5);
+    let toony = 0.8 + 0.2 * 0.4;
+    for (name, expected) in [
+        ("_ShadingToonyFactor", toony), ("_ShadingShiftFactor", 0.2 - (1.0 - toony)), ("_GiEqualization", 0.7), ("_AlphaMode", 2.0), ("_TransparentWithZWrite", 1.0),
+        ("_DoubleSided", 1.0), ("_OutlineWidth", 0.005), ("_OutlineLightingMix", 0.5), ("_OutlineScaledMaxDistance", 2.0), ("_UvAnimScrollXSpeed", 0.1),
+        ("_UvAnimScrollYSpeed", 0.25), ("_UvAnimRotationSpeed", 0.5), ("_Cutoff", 0.5), ("_BumpScale", 0.6), ("_RimFresnelPower", 3.0),
+        ("_RimLift", 0.15), ("_RimLightingMix", 0.35), ("_ShadingShiftTexScale", 1.0),
+    ] {
+        let MaterialProperty::Float(value) = record.declared[name] else { panic!("{name}") };
+        assert!((value - expected).abs() < 1e-6, "{name}: {value}, not {expected}");
+    }
+    for (name, expected) in [("_ShadeColor", [0.5, 0.25, 0.0, 1.0]), ("_EmissionColor", [half, 0.0, 1.0, 0.5]), ("_RimColor", [0.1, 0.2, 0.3, 1.0]), ("_OutlineColor", [0.4, 0.5, 0.6, 1.0]), ("_MatcapColor", [1.0; 4])] {
+        assert_eq!(record.declared[name], MaterialProperty::Color(expected), "{name}");
+    }
+    for name in ["_ShadeTex", "_MatcapTex", "_RimTex", "_OutlineWidthTex", "_UvAnimMaskTex", "_BumpMap", "_EmissionMap"] {
+        let MaterialProperty::Texture(texture) = &record.declared[name] else { panic!("{name}") };
+        assert!(texture.texture.is_some(), "{name}");
+        assert_eq!(texture.tiling == [3.0, 4.0] && texture.offset == [0.1, 0.2], name == "_ShadeTex", "{name}");
+        assert_eq!(texture.tiling == [5.0, 5.0], name == "_RimTex", "{name}");
+    }
+    assert!(matches!(&record.declared["_ShadingShiftTex"], MaterialProperty::Texture(t) if t.texture.is_none()));
+    let old = ["_ShadeTexture", "_SphereAdd", "_ShadeToony", "_ShadeShift", "_BlendMode"];
+    assert!(old.iter().all(|name| !record.declared.contains_key(*name) && (record.properties.contains_key(*name))), "0.x's own names stay in what the file saved alone");
+    let curves = |property: &str| -> Vec<f32> {
+        let of = avatar.model.clips[0].curves.iter().filter(|c| matches!(&c.binding, avatar_core::model::Binding::MaterialProperty { property: p, .. } if p.starts_with(property)));
+        of.take(4).map(|c| c.curve.keys[0].value).collect()
+    };
+    assert_eq!(curves("_EmissionColor."), [1.0, half, 0.0, 1.0]);
+    assert_eq!(curves("_ShadeTex_ST."), [1.0, 2.0, 3.0, 4.0]);
+
+    let entry = &mut src["extensions"]["VRM"]["materialProperties"][0];
+    for (name, value) in [("_OutlineWidthMode", 2), ("_OutlineColorMode", 0), ("_BlendMode", 1), ("_CullMode", 1)] {
+        entry["floatProperties"][name] = Value::from(value);
+    }
+    entry["textureProperties"].as_object_mut().unwrap().remove("_SphereAdd");
+    let record = &read(&src).model.materials[0];
+    for (name, expected) in [("_OutlineWidth", 0.0025), ("_OutlineLightingMix", 0.0), ("_AlphaMode", 1.0), ("_TransparentWithZWrite", 0.0), ("_DoubleSided", 0.0)] {
+        assert_eq!(record.declared[name], MaterialProperty::Float(expected), "{name}");
+    }
+    assert_eq!(record.declared["_MatcapColor"], MaterialProperty::Color([0.0, 0.0, 0.0, 1.0]));
+}
+
+/// An expression's clip is no controller's, so its materials stay as they are saved.
+#[test]
+fn the_evaluator_writes_no_material_only_an_expression_binds() {
+    let (mut src, mut bin) = source("crimsom-0.x");
+    bin.resize(bin.len().next_multiple_of(4), 0);
+    let vrm = &mut src["extensions"]["VRM"];
+    let material = vrm["materialProperties"][0]["name"].clone();
+    vrm["blendShapeMaster"]["blendShapeGroups"] = serde_json::json!([{"name": "Red", "presetName": "unknown", "materialValues": [{"materialName": material, "propertyName": "_Color", "targetValue": [1, 0, 0, 1]}]}]);
+    let avatar = importer::import(&glb_of(&src, &bin)).unwrap();
+    assert!(!avatar.model.clips[0].curves.is_empty());
+    assert!(avatar_core::evaluate::Evaluator::new(&avatar).unwrap().output().materials.is_empty());
+}
+
+#[test]
+fn a_humanoids_text_is_the_files_own_spelling() {
+    let text = r#"{ "extensions": { "VRM": { "a": 1, "humanoid": { "x" : 1.50 } }, "other": {} } }"#;
+    assert_eq!(importer::humanoid_text(text).unwrap(), ["", r#"{ "x" : 1.50 }"#]);
+    assert_eq!(importer::humanoid_text(r#"{"extensions":{"VRMC_vrm":{"humanoid":{}}}}"#).unwrap(), ["{}", ""]);
+    assert_eq!(importer::humanoid_text("{}").unwrap(), ["", ""]);
 }
 
 #[test]

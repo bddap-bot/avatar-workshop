@@ -775,6 +775,7 @@ fn model() -> AwAvatar {
                         left: [0.0, 0.130_526, 0.0, 0.991_445],
                         right: [0.0, 0.173_648, 0.0, 0.984_808],
                     },
+                    gaze: None,
                 }),
                 eyelids: Eyelids::BlendShapes {
                     mesh: n(BODY),
@@ -1485,6 +1486,7 @@ fn model() -> AwAvatar {
                 blend_duration: 0.0,
             },
         ],
+        faces: Default::default(),
         clips: vec![
             Clip {
                 slot_curves: vec![

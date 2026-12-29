@@ -87,7 +87,7 @@ static func _slots(packed: Dictionary) -> Array[Material]:
 		var r: Dictionary = records[i] if i < records.size() else {}
 		var two_sided: bool = r.get("cull") == "off"
 		var p: Dictionary = r.get("declared", {})
-		var mode: Dictionary = p.get("_BlendMode" if r.get("version") == "0.x" else "_AlphaMode", {})
+		var mode: Dictionary = p.get("_AlphaMode", {})
 		var cutoff := 0.02 if r.get("blend") is Dictionary else float(p.get("_Cutoff", {}).get("float", 0.5)) if mode.get("float", 0.0) == 1.0 else -1.0
 		var t: Variant = p.get("_MainTex", {}).get("texture")
 		if cutoff > 0.0 and t is Dictionary and t.get("texture") != null:

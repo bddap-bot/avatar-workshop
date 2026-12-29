@@ -15,9 +15,9 @@ use serde_json::{Map, Value};
 use crate::glb::{self, Avatar};
 use crate::model::{
     AnimationCurve, AwAvatar, Binding, Clip, ClipIndex, Contacts, Curve, Descriptor, DescriptorCollider, DescriptorColliderState,
-    DescriptorColliders, EyeLook, EyeMovement, EyeRotations, Eyelids, Eyes, HumanBodyBone, HumanBone, Humanoid,
-    Keyframe, LipSync, MaterialIndex, Menu, MuscleLimit, Node, NodeIndex, Renderer, SkeletonBone, Source, SourceFormat,
-    Unsupported, Visemes, WeightedMode,
+    DescriptorColliders, EyeLook, EyeMovement, EyeRotations, Eyelids, Eyes, Faces, GazeRange, HumanBodyBone, HumanBone, Humanoid,
+    Keyframe, LipSync, MaterialIndex, Menu, Mood, MuscleLimit, Node, NodeIndex, Renderer, ShaderFamily, SkeletonBone, Source, SourceFormat,
+    Unsupported, WeightedMode,
 };
 use crate::physbones::{Nodes, Transform};
 
@@ -34,7 +34,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Glb(e) => write!(f, "{e}"),
-            Error::NotVrm => write!(f, "no VRM or VRMC_vrm extension on the glTF root"),
+            Error::NotVrm => write!(f, "the glTF root has no avatar extension: AW_avatar, VRMC_vrm or VRM"),
             Error::Malformed(what) => write!(f, "VRM: {what}"),
             Error::Invalid(e) => write!(f, "the VRM importer built an invalid model, at AW_avatar{}: {}", e.at, e.reason),
         }
@@ -128,6 +128,24 @@ fn xyz(v: Option<&Value>) -> Option<Vec3> {
     Some(Vec3::new(number(v.get("x"), 0.0), number(v.get("y"), 0.0), number(v.get("z"), 0.0)))
 }
 
+/// Where a VRM file's glTF JSON `text` spells its humanoid, one part per place a VRM can hold it, empty where this one does
+/// not: what a digest of the avatar's body hashes in order, whatever this crate's model makes of it.
+pub fn humanoid_text(text: &str) -> serde_json::Result<[&str; 2]> {
+    use serde_json::value::RawValue;
+    type Parts<'a> = BTreeMap<String, &'a RawValue>;
+    fn member<'a>(parts: &'a str, name: &str) -> serde_json::Result<Option<&'a str>> {
+        Ok(serde_json::from_str::<Parts>(parts)?.get(name).map(|raw| raw.get()))
+    }
+    let mut out = [""; 2];
+    let Some(extensions) = member(text, "extensions")? else { return Ok(out) };
+    for (out, name) in out.iter_mut().zip(["VRMC_vrm", "VRM"]) {
+        if let Some(vrm) = member(extensions, name)? {
+            *out = member(vrm, "humanoid")?.unwrap_or_default();
+        }
+    }
+    Ok(out)
+}
+
 /// Reads a VRM 0.x or 1.0 file into the model.
 pub fn import(bytes: &[u8]) -> Result<Avatar, Error> {
     import_file(Arc::new(bytes.to_vec()))
@@ -156,7 +174,9 @@ pub fn import_file(file: glb::File) -> Result<Avatar, Error> {
     let materials = materials::materials(&mut doc)?;
     let (mut clips, custom) = expressions(&mut doc, &materials)?;
     let descriptor = descriptor(&mut doc, &humanoid, &clips)?;
+    let presets = clips.len();
     clips.extend(custom);
+    let faces = faces(&clips, presets);
     let (physbones, colliders) = springs::springs(&mut doc, &exts)?;
     first_person(&mut doc);
     let constraints: Vec<String> = doc
@@ -211,6 +231,7 @@ pub fn import_file(file: glb::File) -> Result<Avatar, Error> {
         layers: BTreeMap::new(),
         behaviours: vec![],
         clips,
+        faces,
         unsupported,
     };
     strip_vrm(&mut gltf);
@@ -599,6 +620,10 @@ fn expressions(doc: &mut Doc, materials: &[crate::model::Material]) -> Result<(V
                             (property, axes, value)
                         }
                     };
+                    let (property, value) = match materials.get(material) {
+                        Some(m) if m.shader == ShaderFamily::Mtoon => materials::mtoon0_value(&property, value),
+                        _ => (property, value),
+                    };
                     curves.extend(material_curves(doc, materials, material as u64, &property, &value, axes));
                 }
                 if g.get("isBinary").and_then(Value::as_bool) == Some(true) {
@@ -653,14 +678,35 @@ fn material_curves(doc: &mut Doc, materials: &[crate::model::Material], material
     out
 }
 
-/// An expression that is one blendshape at full weight on one node, as VRChat's descriptor binds a viseme or
-/// a blink.
+/// An expression that is one blendshape at full weight on one node, as VRChat's descriptor binds a blink.
 fn single_shape(clips: &[Clip], name: &str) -> Option<(NodeIndex, String)> {
     let clip = clips.iter().find(|c| c.name == name)?;
     match clip.curves.as_slice() {
         [Curve { binding: Binding::BlendShape { node, name }, curve }] if (curve.keys[0].value - 100.0).abs() < 1e-3 => Some((*node, name.clone())),
         _ => None,
     }
+}
+
+/// The mouth preset drawing each of VRChat's visemes; none where the lips meet the teeth or each other.
+const VISEMES: [Option<&str>; 15] =
+    [None, None, None, Some("ih"), Some("ih"), Some("ih"), Some("ou"), Some("ee"), Some("ih"), Some("ou"), Some("aa"), Some("ee"), Some("ih"), Some("oh"), Some("ou")];
+
+const PRESETS: [&str; 18] = [
+    "aa", "ih", "ou", "ee", "oh", "happy", "angry", "sad", "relaxed", "surprised", "neutral", "blink", "blinkLeft", "blinkRight", "lookUp", "lookDown", "lookLeft",
+    "lookRight",
+];
+
+/// The moods and the file's own faces, `clips` holding `presets` presets and then its custom expressions. VRM 0.x has no
+/// preset for surprise, so a file names its own, in whatever case.
+fn faces(clips: &[Clip], presets: usize) -> Faces {
+    let drawn = |i: &usize| !clips[*i].curves.is_empty();
+    let named = |i: usize, name: &str| clips[i].name.eq_ignore_ascii_case(name);
+    let moods = [("happy", Mood::Happy), ("angry", Mood::Angry), ("sad", Mood::Sad), ("relaxed", Mood::Relaxed), ("surprised", Mood::Surprised)]
+        .into_iter()
+        .filter_map(|(name, mood)| Some((mood, ClipIndex((0..clips.len()).filter(drawn).find(|&i| named(i, name))? as u32))))
+        .collect();
+    let own = (presets..clips.len()).filter(drawn).filter(|&i| !PRESETS.iter().any(|name| named(i, name))).map(|i| ClipIndex(i as u32)).collect();
+    Faces { moods, own }
 }
 
 fn descriptor(doc: &mut Doc, humanoid: &Humanoid, clips: &[Clip]) -> Result<Descriptor, Error> {
@@ -679,33 +725,19 @@ fn descriptor(doc: &mut Doc, humanoid: &Humanoid, clips: &[Clip]) -> Result<Desc
     };
     let view_position = doc.world[eye_node.0 as usize].point(offset).to_array();
 
-    const VOWELS: [&str; 5] = ["aa", "ee", "ih", "oh", "ou"];
-    let vowels: Vec<Option<(NodeIndex, String)>> = VOWELS.iter().map(|v| single_shape(clips, v)).collect();
-    let any_vowel = VOWELS.iter().any(|v| clips.iter().any(|c| c.name == *v && !c.curves.is_empty()));
-    let viseme_nodes = vowels.iter().flatten().map(|(n, _)| *n).collect::<std::collections::BTreeSet<_>>();
-    let lip_sync = if vowels.iter().all(Option::is_some) && viseme_nodes.len() == 1 {
-        let shape = |i: usize| vowels[i].as_ref().unwrap().1.clone();
-        let e = String::new;
-        LipSync::VisemeBlendShape {
-            mesh: *viseme_nodes.first().unwrap(),
-            visemes: Visemes { sil: e(), pp: e(), ff: e(), th: e(), dd: e(), kk: e(), ch: e(), ss: e(), nn: e(), rr: e(), aa: shape(0), e: shape(1), ih: shape(2), oh: shape(3), ou: shape(4) },
-        }
-    } else if any_vowel {
-        doc.report.add("vrm vowel expressions that are not each one full blendshape on one mesh");
-        LipSync::VisemeParameterOnly {}
-    } else {
-        LipSync::Default {}
-    };
+    let shapes = |name: &str| clips.iter().position(|c| c.name == name && c.curves.iter().any(|c| matches!(c.binding, Binding::BlendShape { .. }))).map(|i| ClipIndex(i as u32));
+    let visemes = VISEMES.map(|mouth| shapes(mouth?));
+    let lip_sync = if visemes.iter().any(Option::is_some) { LipSync::Expressions { visemes } } else { LipSync::Default {} };
     let by_expression = match doc.version {
         Version::V1 => doc.vrm.pointer("/lookAt/type").and_then(Value::as_str) == Some("expression"),
         Version::V0 => doc.vrm.pointer("/firstPerson/lookAtTypeName").and_then(Value::as_str) == Some("BlendShape"),
     };
     let mut pose = |name: &str| {
-        let (i, clip) = clips.iter().enumerate().find(|(_, c)| c.name == name)?;
+        let clip = clips.iter().find(|c| c.name == name)?;
         if clip.curves.iter().any(|c| !matches!(c.binding, Binding::BlendShape { .. })) {
             doc.report.add("vrm eye expression material binding");
         }
-        clip.curves.iter().any(|c| matches!(c.binding, Binding::BlendShape { .. })).then_some(ClipIndex(i as u32))
+        shapes(name)
     };
     let blink = pose("blink");
     let [up, down, left, right] = if by_expression {
@@ -746,23 +778,24 @@ fn descriptor(doc: &mut Doc, humanoid: &Humanoid, clips: &[Clip]) -> Result<Desc
     })
 }
 
-/// A bone look-at as VRChat's eye rotations: each direction turns the eyes by the output of its range map, in the
-/// avatar's axes (+Z forward, +X its left).
+/// A bone look-at as VRChat's eye rotations: each direction's range map gives the eyes' turn, in the avatar's axes
+/// (+Z forward, +X its left), and the gaze that turns them so far.
 fn look(doc: &mut Doc, humanoid: &Humanoid) -> Option<EyeLook> {
-    let (bone, ranges) = match doc.version {
+    let (at, bone, maps, input, output) = match doc.version {
         Version::V1 => {
             let l = doc.vrm.get("lookAt");
-            let ty = l.and_then(|l| l.get("type")).and_then(Value::as_str);
-            let out = |k: &str| number(l.and_then(|l| l.get(k)).and_then(|m| m.get("outputScale")), if ty == Some("bone") { 10.0 } else { 1.0 });
-            (ty == Some("bone"), [out("rangeMapHorizontalInner"), out("rangeMapHorizontalOuter"), out("rangeMapVerticalDown"), out("rangeMapVerticalUp")])
+            let bone = l.and_then(|l| l.get("type")).and_then(Value::as_str) == Some("bone");
+            (l, bone, ["rangeMapHorizontalInner", "rangeMapHorizontalOuter", "rangeMapVerticalDown", "rangeMapVerticalUp"], "inputMaxValue", "outputScale")
         }
         Version::V0 => {
             let f = doc.vrm.get("firstPerson");
-            let ty = f.and_then(|f| f.get("lookAtTypeName")).and_then(Value::as_str);
-            let out = |k: &str| number(f.and_then(|f| f.get(k)).and_then(|m| m.get("yRange")), 10.0);
-            (ty == Some("Bone"), [out("lookAtHorizontalInner"), out("lookAtHorizontalOuter"), out("lookAtVerticalDown"), out("lookAtVerticalUp")])
+            let bone = f.and_then(|f| f.get("lookAtTypeName")).and_then(Value::as_str) == Some("Bone");
+            (f, bone, ["lookAtHorizontalInner", "lookAtHorizontalOuter", "lookAtVerticalDown", "lookAtVerticalUp"], "xRange", "yRange")
         }
     };
+    let of = |key: &str, default: f32| maps.map(|map| number(at.and_then(|l| l.get(map)).and_then(|m| m.get(key)), default));
+    // UniVRM divides by the range, so one that is not positive maps no gaze.
+    let [inward, outward, below, above] = of(input, 90.0).map(|range| if range > 0.0 { range } else { 90.0 });
     if !bone {
         return None;
     }
@@ -771,7 +804,7 @@ fn look(doc: &mut Doc, humanoid: &Humanoid) -> Option<EyeLook> {
     if left.is_none() && right.is_none() {
         return None;
     }
-    let [inner, outer, down, up] = ranges.map(f32::to_radians);
+    let [inner, outer, down, up] = of(output, 10.0).map(f32::to_radians);
     let local = |eye: Option<NodeIndex>, turn: Quat| -> [f32; 4] {
         let Some(e) = eye else { return [0.0, 0.0, 0.0, 1.0] };
         let i = e.0 as usize;
@@ -788,6 +821,7 @@ fn look(doc: &mut Doc, humanoid: &Humanoid) -> Option<EyeLook> {
         down: rotations(Quat::from_rotation_x(down), Quat::from_rotation_x(down)),
         left: rotations(toward_left(outer), toward_left(inner)),
         right: rotations(toward_left(-inner), toward_left(-outer)),
+        gaze: Some(GazeRange { outward, inward, up: above, down: below }),
     })
 }
 

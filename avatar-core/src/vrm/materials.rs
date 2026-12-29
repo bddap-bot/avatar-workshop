@@ -1,5 +1,5 @@
 //! VRM materials as the Unity materials UniVRM makes of them: VRM 1.0 MToon as `VRM10/MToon10` properties, VRM
-//! 0.x MToon as the `VRM/MToon` properties it saved, other glTF materials as `Standard` or UniVRM's unlit shader.
+//! 0.x MToon as the same with the `VRM/MToon` properties it saved, other glTF materials as `Standard` or UniVRM's unlit shader.
 //! Colours are as Unity stores them, sRGB-encoded, but for emission, which UniVRM keeps linear as HDR.
 
 use std::collections::BTreeMap;
@@ -287,8 +287,81 @@ fn mtoon0_declared() -> Properties {
     p
 }
 
-/// A VRM 0.x `materialProperties` entry: Unity's own saved values. A texture's offset and tiling are saved as a
-/// vector under its name, offset first.
+/// MToon 0.x's texture properties under the names MToon 1.0 gives them.
+const RENAMED: [(&str, &str); 5] = [
+    ("_ShadeTexture", "_ShadeTex"),
+    ("_SphereAdd", "_MatcapTex"),
+    ("_RimTexture", "_RimTex"),
+    ("_OutlineWidthTexture", "_OutlineWidthTex"),
+    ("_UvAnimMaskTexture", "_UvAnimMaskTex"),
+];
+
+/// MToon 0.x's properties, defaults filled, as the MToon 1.0 ones that draw the same, by three-vrm's v0 compatibility
+/// plugin (addons/avatar_workshop/LICENSE-three-vrm). A width in screen coordinates reaches `_OutlineScaledMaxDistance`
+/// metres, which 1.0 has no property for.
+fn mtoon0_as_10(p: &Properties) -> Properties {
+    let get = |k: &str| match p[k] {
+        MaterialProperty::Float(v) => v,
+        _ => 0.0,
+    };
+    let mut out = Properties::new();
+    for k in [
+        "_Color", "_MainTex", "_Cutoff", "_ShadeColor", "_BumpMap", "_BumpScale", "_EmissionMap", "_RimColor", "_RimFresnelPower", "_RimLift", "_RimLightingMix",
+        "_OutlineWidthMode", "_OutlineScaledMaxDistance", "_OutlineColor",
+    ] {
+        out.insert(k.into(), p[k].clone());
+    }
+    for (old, new) in RENAMED {
+        out.insert(new.into(), p[old].clone());
+    }
+    let matcap = matches!(p["_SphereAdd"], MaterialProperty::Texture(TextureProperty { texture: Some(_), .. })) as u8 as f32;
+    out.insert("_MatcapColor".into(), color([matcap, matcap, matcap, 1.0]));
+    if let MaterialProperty::Color(c) = p["_EmissionColor"] {
+        out.insert("_EmissionColor".into(), color(emission(c)));
+    }
+    let mode = get("_BlendMode");
+    let shift = get("_ShadeShift");
+    let toony = shift.mul_add(0.5, 0.5) * (1.0 - get("_ShadeToony")) + get("_ShadeToony");
+    let screen = get("_OutlineWidthMode") == 2.0;
+    for (k, v) in [
+        ("_AlphaMode", mode.min(2.0)),
+        ("_TransparentWithZWrite", (mode == 3.0) as u8 as f32),
+        ("_DoubleSided", (get("_CullMode") == 0.0) as u8 as f32),
+        ("_ShadingToonyFactor", toony),
+        ("_ShadingShiftFactor", -shift - (1.0 - toony)),
+        ("_ShadingShiftTexScale", 1.0),
+        ("_GiEqualization", 1.0 - get("_IndirectLightIntensity")),
+        // Centimetres, or hundredths of half the view's height, to metres or the view's height.
+        ("_OutlineWidth", get("_OutlineWidth") * if screen { 0.005 } else { 0.01 }),
+        ("_OutlineLightingMix", if get("_OutlineColorMode") == 1.0 { get("_OutlineLightingMix") } else { 0.0 }),
+        ("_UvAnimScrollXSpeed", get("_UvAnimScrollX")),
+        ("_UvAnimScrollYSpeed", get("_UvAnimScrollY")),
+        ("_UvAnimRotationSpeed", get("_UvAnimRotation")),
+    ] {
+        out.insert(k.into(), float(v));
+    }
+    out.insert("_ShadingShiftTex".into(), no_texture());
+    out
+}
+
+/// MToon 0.x's emission, sRGB-encoded, as the linear colour 1.0 holds.
+fn emission([r, g, b, a]: [f32; 4]) -> [f32; 4] {
+    let decode = crate::srgb::decode;
+    [decode(r), decode(g), decode(b), a]
+}
+
+/// A value a VRM 0.x expression gives an MToon material's `property`, as `mtoon0_as_10` holds it.
+pub(super) fn mtoon0_value(property: &str, value: Vec<f32>) -> (String, Vec<f32>) {
+    if let ("_EmissionColor", Ok(value)) = (property, <[f32; 4]>::try_from(value.as_slice())) {
+        return (property.to_owned(), emission(value).to_vec());
+    }
+    let (name, st) = property.strip_suffix("_ST").map_or((property, ""), |name| (name, "_ST"));
+    let name = RENAMED.iter().find(|(old, _)| *old == name).map_or(name, |(_, new)| new);
+    (format!("{name}{st}"), value)
+}
+
+/// A VRM 0.x `materialProperties` entry: Unity's own saved values, an MToon one declaring them as MToon 1.0 does. A
+/// texture's offset and tiling are saved as a vector under its name, offset first.
 fn v0_material(doc: &mut Doc, e: &Value) -> Result<Material, Error> {
     let shader = e.get("shader").and_then(Value::as_str).unwrap_or_default().to_owned();
     let mut p = Properties::new();
@@ -349,7 +422,7 @@ fn v0_material(doc: &mut Doc, e: &Value) -> Result<Material, Error> {
             let blended = mode >= 2;
             let blend = Blend { src_color: factor("_SrcBlend", 1.0), dst_color: factor("_DstBlend", 0.0), src_alpha: factor("_SrcBlend", 1.0), dst_alpha: factor("_DstBlend", 0.0), color_op: BlendOp::Add, alpha_op: BlendOp::Add };
             let default_queue = [2000, 2450, 3000, 2501][mode.clamp(0, 3) as usize];
-            (ShaderFamily::Mtoon, declared, State { queue: queue.unwrap_or(default_queue), blend: blended.then_some(blend), depth_write: get("_ZWrite", 1.0) != 0.0, cull })
+            (ShaderFamily::Mtoon, mtoon0_as_10(&declared), State { queue: queue.unwrap_or(default_queue), blend: blended.then_some(blend), depth_write: get("_ZWrite", 1.0) != 0.0, cull })
         }
         other => {
             doc.report.add(format!("vrm shader {other}"));

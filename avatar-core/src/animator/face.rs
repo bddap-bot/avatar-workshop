@@ -3,15 +3,15 @@
 
 use glam::Quat;
 
-use crate::model::{Descriptor, EyeRotations, Eyelids, LipSync, NodeIndex, Quat as ModelQuat};
+use crate::model::{ClipIndex, Descriptor, EyeRotations, Eyelids, LipSync, NodeIndex, Quat as ModelQuat};
 
 use super::motion::{Target, Targets};
 use crate::model::{Axis, Binding, Clip};
 
 enum Lips {
     None,
-    /// One shape per viseme in VRChat's order; several visemes may share a shape.
-    Visemes(Vec<Option<u32>>),
+    /// The shapes of each viseme in VRChat's order, with their weights; several visemes may share a shape.
+    Visemes(Vec<Vec<(u32, f32)>>),
     JawShape(u32),
     JawBone { rotation: [u32; 4], closed: Quat, open: Quat },
 }
@@ -51,15 +51,23 @@ fn write(out: &mut [f32], ids: [u32; 4], q: Quat) {
 
 impl Face {
     pub fn new(d: &Descriptor, clips: &[Clip], targets: &mut Targets) -> Face {
-        let mut shape = |mesh: NodeIndex, name: &str| targets.id(Target::BlendShape(mesh.0, name.to_string()));
+        let shape = |targets: &mut Targets, mesh: NodeIndex, name: &str| targets.id(Target::BlendShape(mesh.0, name.to_string()));
+        let pose = |targets: &mut Targets, index: &Option<ClipIndex>| {
+            index.and_then(|i| clips.get(i.0 as usize)).into_iter().flat_map(|c| &c.curves)
+                .filter_map(|c| {
+                    let Binding::BlendShape { node, name } = &c.binding else { return None };
+                    Some((shape(targets, *node, name), c.curve.evaluate(0.0)))
+                }).collect::<Vec<_>>()
+        };
         let lips = match &d.lip_sync {
             LipSync::VisemeBlendShape { mesh, visemes: v } => Lips::Visemes(
                 [&v.sil, &v.pp, &v.ff, &v.th, &v.dd, &v.kk, &v.ch, &v.ss, &v.nn, &v.rr, &v.aa, &v.e, &v.ih, &v.oh, &v.ou]
                     .into_iter()
-                    .map(|n| (!n.is_empty()).then(|| shape(*mesh, n)))
+                    .map(|n| if n.is_empty() { vec![] } else { vec![(shape(targets, *mesh, n), 100.0)] })
                     .collect(),
             ),
-            LipSync::JawFlapBlendShape { mesh, blend_shape } => Lips::JawShape(shape(*mesh, blend_shape)),
+            LipSync::Expressions { visemes } => Lips::Visemes(visemes.iter().map(|v| pose(targets, v)).collect()),
+            LipSync::JawFlapBlendShape { mesh, blend_shape } => Lips::JawShape(shape(targets, *mesh, blend_shape)),
             LipSync::JawFlapBone { bone, closed, open } => {
                 Lips::JawBone { rotation: rotation(targets, *bone), closed: quat(*closed), open: quat(*open) }
             }
@@ -69,17 +77,11 @@ impl Face {
             Eyelids::None {} => Lids::None,
             Eyelids::BlendShapes { mesh, blink, looking_up, looking_down } => {
                 let mut named = |n: &Option<String>| n.iter().filter(|n| !n.is_empty())
-                    .map(|n| (targets.id(Target::BlendShape(mesh.0, n.clone())), 100.0)).collect();
+                    .map(|n| (shape(targets, *mesh, n), 100.0)).collect();
                 Lids::Shapes([named(blink), named(looking_up), named(looking_down), vec![], vec![]])
             }
             Eyelids::Expressions { blink, up, down, left, right } => {
-                Lids::Shapes([blink, up, down, left, right].map(|index| {
-                    index.and_then(|i| clips.get(i.0 as usize)).into_iter().flat_map(|c| &c.curves)
-                        .filter_map(|c| {
-                            let Binding::BlendShape { node, name } = &c.binding else { return None };
-                            Some((targets.id(Target::BlendShape(node.0, name.clone())), c.curve.evaluate(0.0)))
-                        }).collect()
-                }))
+                Lids::Shapes([blink, up, down, left, right].map(|index| pose(targets, index)))
             }
             Eyelids::Bones { left_upper, right_upper, left_lower, right_lower, default, closed, looking_up, looking_down } => {
                 let side = |r: &EyeRotations, left: bool| quat(if left { r.left } else { r.right });
@@ -106,7 +108,7 @@ impl Face {
     /// The blend shapes lip sync and the eyelids write.
     pub fn shapes(&self) -> (Vec<u32>, Vec<u32>) {
         let mouth = match &self.lips {
-            Lips::Visemes(ids) => ids.iter().flatten().copied().collect(),
+            Lips::Visemes(poses) => poses.iter().flatten().map(|&(id, _)| id).collect(),
             Lips::JawShape(t) => vec![*t],
             Lips::None | Lips::JawBone { .. } => vec![],
         };
@@ -121,12 +123,12 @@ impl Face {
     pub fn speak(&self, viseme: usize, out: &mut [f32]) {
         match &self.lips {
             Lips::None => {}
-            Lips::Visemes(ids) => {
-                for &t in ids.iter().flatten() {
-                    out[t as usize] = 0.0;
+            Lips::Visemes(poses) => {
+                for &(id, _) in poses.iter().flatten() {
+                    out[id as usize] = 0.0;
                 }
-                if let Some(Some(t)) = ids.get(viseme) {
-                    out[*t as usize] = 100.0;
+                for &(id, value) in poses.get(viseme).into_iter().flatten() {
+                    out[id as usize] += value;
                 }
             }
             Lips::JawShape(t) => out[*t as usize] = if viseme == 0 { 0.0 } else { 100.0 },

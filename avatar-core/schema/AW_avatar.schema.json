@@ -145,6 +145,10 @@
         "$ref": "#/$defs/Clip"
       }
     },
+    "faces": {
+      "description": "Empty for an avatar whose faces its controllers draw.",
+      "$ref": "#/$defs/Faces"
+    },
     "unsupported": {
       "type": "array",
       "items": {
@@ -1058,6 +1062,36 @@
           "required": [
             "mode"
           ]
+        },
+        {
+          "description": "Blend shape weights at time zero of each viseme's pose clip, in VRChat's viseme order; none where no shape draws\nit. A host eases from one mouth to the next.",
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "const": "expressions"
+            },
+            "visemes": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ClipIndex"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "minItems": 15,
+              "maxItems": 15
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "visemes"
+          ]
         }
       ]
     },
@@ -1130,6 +1164,11 @@
         "ou"
       ]
     },
+    "ClipIndex": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
     "Eyes": {
       "type": "object",
       "properties": {
@@ -1193,6 +1232,17 @@
         },
         "right": {
           "$ref": "#/$defs/EyeRotations"
+        },
+        "gaze": {
+          "description": "Absent, an eye follows its target up to its turn.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GazeRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -1234,6 +1284,35 @@
         "linked",
         "left",
         "right"
+      ]
+    },
+    "GazeRange": {
+      "description": "How far off straight ahead a target is, in degrees, when it turns an eye the whole way toward the eye's own side,\ntoward the nose, up and down; a nearer one turns it in proportion.",
+      "type": "object",
+      "properties": {
+        "outward": {
+          "type": "number",
+          "format": "float"
+        },
+        "inward": {
+          "type": "number",
+          "format": "float"
+        },
+        "up": {
+          "type": "number",
+          "format": "float"
+        },
+        "down": {
+          "type": "number",
+          "format": "float"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "outward",
+        "inward",
+        "up",
+        "down"
       ]
     },
     "Eyelids": {
@@ -1420,11 +1499,6 @@
           ]
         }
       ]
-    },
-    "ClipIndex": {
-      "type": "integer",
-      "format": "uint32",
-      "minimum": 0
     },
     "EyelidRotations": {
       "type": "object",
@@ -2067,7 +2141,7 @@
           }
         },
         "declared": {
-          "description": "Each property the shader declares, at the value the material resolves for it: the saved value, else\nwhat Unity supplies. A locked shader declares fewer than the material saved.",
+          "description": "Each property the shader declares, at the value the material resolves for it: the saved value, else\nwhat Unity supplies. A locked shader declares fewer than the material saved. An MToon 0.x material from a VRM file\ndeclares the MToon 1.0 properties that draw the same.",
           "type": "object",
           "additionalProperties": {
             "$ref": "#/$defs/MaterialProperty"
@@ -5846,6 +5920,45 @@
       "required": [
         "time",
         "material"
+      ]
+    },
+    "Faces": {
+      "description": "Whole faces, each a clip whose value at time zero a host mixes in by weight.",
+      "type": "object",
+      "properties": {
+        "moods": {
+          "type": "object",
+          "properties": {
+            "angry": {
+              "$ref": "#/$defs/ClipIndex"
+            },
+            "happy": {
+              "$ref": "#/$defs/ClipIndex"
+            },
+            "relaxed": {
+              "$ref": "#/$defs/ClipIndex"
+            },
+            "sad": {
+              "$ref": "#/$defs/ClipIndex"
+            },
+            "surprised": {
+              "$ref": "#/$defs/ClipIndex"
+            }
+          },
+          "additionalProperties": false
+        },
+        "own": {
+          "description": "The avatar's own, which draw no mood.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ClipIndex"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "moods",
+        "own"
       ]
     },
     "Unsupported": {

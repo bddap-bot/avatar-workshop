@@ -108,7 +108,35 @@ pub struct AwAvatar {
     pub layers: BTreeMap<PlayableLayerType, PlayableLayer>,
     pub behaviours: Vec<Behaviour>,
     pub clips: Vec<Clip>,
+    /// Empty for an avatar whose faces its controllers draw.
+    #[serde(default, skip_serializing_if = "Faces::is_empty")]
+    pub faces: Faces,
     pub unsupported: Vec<Unsupported>,
+}
+
+/// Whole faces, each a clip whose value at time zero a host mixes in by weight.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Faces {
+    pub moods: BTreeMap<Mood, ClipIndex>,
+    /// The avatar's own, which draw no mood.
+    pub own: Vec<ClipIndex>,
+}
+
+impl Faces {
+    fn is_empty(&self) -> bool {
+        *self == Faces::default()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Mood {
+    Happy,
+    Angry,
+    Sad,
+    Relaxed,
+    Surprised,
 }
 
 #[derive(
@@ -393,6 +421,9 @@ pub enum LipSync {
         visemes: Visemes,
     },
     VisemeParameterOnly {},
+    /// Blend shape weights at time zero of each viseme's pose clip, in VRChat's viseme order; none where no shape draws
+    /// it. A host eases from one mouth to the next.
+    Expressions { visemes: [Option<ClipIndex>; 15] },
 }
 
 /// Blendshape names, in VRChat's viseme order.
@@ -452,6 +483,20 @@ pub struct EyeLook {
     pub down: EyeRotations,
     pub left: EyeRotations,
     pub right: EyeRotations,
+    /// Absent, an eye follows its target up to its turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gaze: Option<GazeRange>,
+}
+
+/// How far off straight ahead a target is, in degrees, when it turns an eye the whole way toward the eye's own side,
+/// toward the nose, up and down; a nearer one turns it in proportion.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GazeRange {
+    pub outward: f32,
+    pub inward: f32,
+    pub up: f32,
+    pub down: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -813,7 +858,8 @@ pub struct Material {
     pub version: Option<String>,
     pub properties: BTreeMap<String, MaterialProperty>,
     /// Each property the shader declares, at the value the material resolves for it: the saved value, else
-    /// what Unity supplies. A locked shader declares fewer than the material saved.
+    /// what Unity supplies. A locked shader declares fewer than the material saved. An MToon 0.x material from a VRM file
+    /// declares the MToon 1.0 properties that draw the same.
     pub declared: BTreeMap<String, MaterialProperty>,
     /// The declared properties a locked shader still reads from the material, and the `_ST` of each texture whose tiling
     /// and offset it reads. Its code holds every other as a constant: a clip moves the value and nothing drawn. Absent

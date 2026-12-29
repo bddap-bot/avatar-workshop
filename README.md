@@ -355,30 +355,31 @@ missing from `unsupported`.
 
 ## VRM importer
 
-`avatar_core::vrm::import(bytes)` reads a VRM 0.x or 1.0 file into the model. Its accessors, skins, mesh
-targets and binary chunk stay as they were, so meshes, skins and blendshapes arrive unchanged; a mesh's morph
-target names move to its `extras.targetNames`, and the VRM extensions are removed. A VRM 0.x avatar, which faces
--Z, has its scene's root nodes turned half a turn about Y, a skinned mesh's own node left as it is, and its thumbs, expression presets, collider offsets
-and MToon properties are read as VRM 0.x holds them; nothing outside the importer sees VRM 0.x.
+`avatar_core::vrm::import(bytes)` reads a VRM 0.x or 1.0 file into the model. Its accessors, skins, mesh targets and
+binary chunk stay as they were, so meshes, skins and blendshapes arrive unchanged; a mesh's morph target names move to
+its `extras.targetNames`, and the VRM extensions are removed. A VRM 0.x avatar, which faces -Z, has its scene's root
+nodes turned half a turn about Y, a skinned mesh's own node left as it is, and its thumbs, expression presets,
+collider offsets and MToon properties are read as VRM 0.x holds them.
 
 - Humanoid bones become Unity's HumanBodyBones (VRM 1.0's thumb metacarpal is Unity's thumb proximal), with every
   node's rest pose as given and VRM 0.x's muscle limits on bones whose `useDefaultValues` is false.
-- Spring bones become version 1.0 PhysBones with advanced integration, one per VRM 1.0 spring or VRM 0.x root,
-  whose pull, spring and gravity make the PhysBone step equal VRM's spring step before collision (derived in
-  `avatar-core/src/vrm/springs.rs`); VRM's per-joint values ride on curves over the chain. A spring with a
-  center is fully immobile against that node, so its bone ends keep their velocity in the node's space. Colliders
-  keep their shapes. VRM gives radii in world units; a collider's is divided by its node's world scale and a
-  joint's by that of the spring root's parent, the scales the core multiplies them by.
-- MToon becomes an `mtoon` material record holding every MToon property: VRM 1.0's as the `VRM10/MToon10`
-  properties UniVRM gives it, VRM 0.x's as the `VRM/MToon` properties the file stores. Other materials become `standard`
-  records, or `unknown` ones for unlit shaders.
-- Each expression becomes a clip at full weight unless a preset takes its name, in which case the importer reports and skips the custom expression. The vowels become visemes when each
-  is one full blendshape on the same mesh. Blink and expression gaze drive each bound shape at its authored
-  weight. In `set_eyes`, the first argument runs from open (0) to shut (1) and the X and Y inputs from -1 to 1 on each
-  axis (+X avatar left, +Y up). Bone gaze supplies eye rotations. The head offset sets the view position.
-- What the model cannot hold is in `unsupported`: node constraints, expression overrides and binary
-  expressions, gravity not vertical, a texture transform's
-  rotation, among others; each entry names its kind and a count.
+- Spring bones become version 1.0 PhysBones with advanced integration, one per VRM 1.0 spring or VRM 0.x root, whose
+  pull, spring and gravity make the PhysBone step equal VRM's spring step before collision (derived in
+  `avatar-core/src/vrm/springs.rs`); VRM's per-joint values ride on curves over the chain. A spring with a center is
+  fully immobile against that node, so its bone ends keep their velocity in the node's space. Colliders keep their
+  shapes. VRM gives radii in world units; a collider's is divided by its node's world scale and a joint's by that of
+  the spring root's parent, the scales the core multiplies them by.
+- MToon becomes an `mtoon` material record that declares the `VRM10/MToon10` properties UniVRM gives a VRM 1.0
+  material. A VRM 0.x material's are converted to them, and its record's `properties` holds the `VRM/MToon` ones the
+  file saved. Other materials become `standard` records, or `unknown` ones for unlit shaders.
+- Each expression becomes a clip at full weight unless a preset takes its name, in which case the importer reports and
+  skips the custom expression. Each of VRChat's visemes takes the vowel that draws it. `faces` names the clips of the
+  moods and of the file's own expressions. Blink and expression gaze drive each bound shape at its authored weight. In
+  `set_eyes`, the first argument runs from open (0) to shut (1) and the X and Y inputs from -1 to 1 on each axis (+X
+  avatar left, +Y up). Bone gaze supplies eye rotations and the gaze angles they are reached at. The head offset sets
+  the view position.
+- What the model cannot hold is in `unsupported`: node constraints, expression overrides and binary expressions,
+  gravity not vertical, a texture transform's rotation, among others; each entry names its kind and a count.
 
 `cargo test --test vrm` imports the files in [`avatar-core/fixtures/vrm/`](avatar-core/fixtures/vrm) (their
 sources and licences are listed there) and checks that each round-trips through the writer and keeps its
@@ -399,21 +400,27 @@ patches three-vrm so that each joint measures its length to its child's position
 bone keeps its length as the VRM spring bone does; unpatched, three-vrm measures to the child's position from
 before the joint's parent moved that step.
 
+`python3 vrm-pack/pack.py AVATAR.vrm...`, run under `nix-shell -p python3 imagemagick libwebp oxipng`, makes VRM files
+smaller in place: textures become lossless WebP, the metadata thumbnail shrinks to 256 pixels and morph targets
+become sparse. It refuses a file whose arms do not rest in a T-pose, which humanoid motion assumes, or whose skin
+lists a joint twice, which glTF forbids.
+`python3 vrm-pack/test.py`, run in the same shell, tests it.
+
 ## MToon
 
-`AvatarScene.instance` draws each `mtoon` material record with `mtoon.gd`: `material(record, textures, priority, plug)`
-gives a record its `ShaderMaterial` (`materials(records, textures)` each record's), the outline its next pass, from MToon 1.0's `VRM10/MToon10` properties or MToon 0.x's
-saved `VRM/MToon` properties, which take MToon 1.0's form as three-vrm's v0 compatibility plugin converts them, and
-asks the renderer nothing back, so a worker can call it while the main thread waits. Blended materials draw in their
-render queues' order, each outline right after its own material. `mtoon.gdshaderinc` lights it with the scene's own
-lights: lit and shade colours and textures, shading shift and toony ramp, shading-shift texture, tangent-space
-normal maps, emission, parametric rim, matcap and rim texture, UV animation as UniVRM runs it in Unity's UV space,
-opaque, cut-out and blended alpha with transparent depth writes and render queue order, one- or two-sided culling,
-and world- or screen-width outlines with their width texture, colour and lighting mix; a screen outline is offset in
-clip space as UniVRM's is, MToon 0.x's held to its scaled maximum distance and MToon 1.0's to the view's. Materials
-with the same features share one shader. Global illumination equalization and MToon 0.x's light colour attenuation,
-shadow receiving and shading grade texture are not applied; scene ambient light reaches the lit colour. Malformed
-values fall back to MToon's defaults. [`vrm-reference/mtoon`](vrm-reference/mtoon) measures it against UniVRM.
+`AvatarScene.instance` draws each `mtoon` material record with `mtoon.gd`: `material(record, textures, priority,
+plug)` gives a record its `ShaderMaterial` (`materials(records, textures)` each record's), the outline its next pass,
+from the `VRM10/MToon10` properties the record declares, and asks the renderer nothing back, so a worker can call it
+while the main thread waits. Blended materials draw in their render queues' order, each outline right after its own
+material. `mtoon.gdshaderinc` lights it with the scene's own lights: lit and shade colours and textures, shading shift
+and toony ramp, shading-shift texture, tangent-space normal maps, emission, parametric rim, matcap and rim texture, UV
+animation as UniVRM runs it in Unity's UV space, opaque, cut-out and blended alpha with transparent depth writes and
+render queue order, one- or two-sided culling, and world- or screen-width outlines with their width texture, colour
+and lighting mix; a screen outline is offset in clip space as UniVRM's is, MToon 0.x's held to its scaled maximum
+distance and MToon 1.0's to the view's. Materials with the same features share one shader. Global illumination
+equalization and MToon 0.x's light colour attenuation, shadow receiving and shading grade texture are not applied;
+scene ambient light reaches the lit colour. Malformed values fall back to MToon's defaults.
+[`vrm-reference/mtoon`](vrm-reference/mtoon) measures it against UniVRM.
 
 ## lilToon and Poiyomi
 

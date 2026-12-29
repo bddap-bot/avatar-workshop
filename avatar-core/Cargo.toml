@@ -13,7 +13,7 @@ libm = "0.2"
 png = "0.18"
 schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip", "raw_value"] }
 
 [[example]]
 name = "census"

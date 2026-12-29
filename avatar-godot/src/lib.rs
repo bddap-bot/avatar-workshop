@@ -72,13 +72,9 @@ impl AvatarModel {
     #[func]
     fn read(bytes: PackedByteArray) -> Variant {
         let file = Arc::new(FileBytes(bytes));
-        let read = match avatar_core::read_file(file.clone()) {
-            Err(avatar_core::Error::MissingExtension) => avatar_core::vrm::import_file(file.clone()).map_err(|e| e.to_string()),
-            read => read.map_err(|e| e.to_string()),
-        };
-        match read {
+        match avatar_core::open(file.clone()) {
             Ok(avatar) => Gd::from_object(AvatarModel { avatar, file }).to_variant(),
-            Err(e) => GString::from(e.as_str()).to_variant(),
+            Err(e) => GString::from(e.to_string().as_str()).to_variant(),
         }
     }
 

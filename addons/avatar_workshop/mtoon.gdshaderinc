@@ -24,7 +24,6 @@ uniform sampler2D matcap_texture : source_color, hint_default_black, FILTER_matc
 uniform vec3 outline_color = vec3(0.0);
 uniform float outline_width = 0.0;
 uniform float outline_lighting_mix = 1.0;
-uniform float outline_screen_scale = 2.0;
 uniform float outline_screen_max_distance = 0.0;
 uniform float outline_screen_fade = 2.0;
 uniform sampler2D outline_width_texture : hint_default_white, FILTER_outline_width_texture, repeat_enable;
@@ -66,7 +65,7 @@ void vertex() {
 	vec2 across = normalize((PROJECTION_MATRIX * vec4(n, 0.0)).xy);
 	across.x *= abs(PROJECTION_MATRIX[0][0] / PROJECTION_MATRIX[1][1]);
 	float reach = outline_screen_max_distance > 0.0 ? outline_screen_max_distance : abs(PROJECTION_MATRIX[1][1]);
-	clip.xy += across * outline_screen_scale * width * min(clip.w, reach) * clamp(1.0 - pow(abs(n.z), outline_screen_fade), 0.0, 1.0);
+	clip.xy += across * 2.0 * width * min(clip.w, reach) * clamp(1.0 - pow(abs(n.z), outline_screen_fade), 0.0, 1.0);
 	POSITION = clip;
 #else
 	// A world width keeps its length however the model is scaled.

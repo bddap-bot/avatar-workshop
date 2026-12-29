@@ -28,7 +28,6 @@ def features(m):
     if m.get("shader") != "mtoon":
         return set()
     p = m.get("declared", {})
-    v1 = m.get("version") != "0.x"
     def f(k, d=0.0):
         v = p.get(k); return v.get("float", d) if isinstance(v, dict) else d
     def c(k):
@@ -39,13 +38,13 @@ def features(m):
     if t("_BumpMap"): out.add("normal map")
     if max(c("_EmissionColor")[:3]) > 0: out.add("emission")
     if m.get("blend") is not None: out.add("alpha blend")
-    elif f("_AlphaMode" if v1 else "_BlendMode") == 1: out.add("alpha cutout")
+    elif f("_AlphaMode") == 1: out.add("alpha cutout")
     if m.get("cull") == "off": out.add("cull off")
     if f("_OutlineWidthMode") > 0 and f("_OutlineWidth") > 0: out.add("outline world" if f("_OutlineWidthMode") == 1 else "outline screen")
     if max(c("_RimColor")[:3]) > 0: out.add("parametric rim")
-    if t("_MatcapTex" if v1 else "_SphereAdd") and (not v1 or max(c("_MatcapColor")[:3]) > 0): out.add("matcap")
-    if t("_ShadeTex" if v1 else "_ShadeTexture"): out.add("shade texture")
-    if any(abs(f(k)) > 0 for k in (["_UvAnimScrollXSpeed", "_UvAnimScrollYSpeed", "_UvAnimRotationSpeed"] if v1 else ["_UvAnimScrollX", "_UvAnimScrollY", "_UvAnimRotation"])): out.add("uv animation")
+    if t("_MatcapTex") and max(c("_MatcapColor")[:3]) > 0: out.add("matcap")
+    if t("_ShadeTex"): out.add("shade texture")
+    if any(abs(f(k)) > 0 for k in ("_UvAnimScrollXSpeed", "_UvAnimScrollYSpeed", "_UvAnimRotationSpeed")): out.add("uv animation")
     return out
 
 PASS = 5.0

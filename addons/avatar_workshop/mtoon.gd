@@ -1,8 +1,7 @@
 extends RefCounted
 
-## MToon materials for Godot from the model's `mtoon` material records: VRM 1.0's as the `VRM10/MToon10` properties
-## UniVRM gives it, VRM 0.x's as the `VRM/MToon` properties it saved, which take MToon 1.0's form as three-vrm's v0
-## compatibility plugin converts them (LICENSE-three-vrm).
+## MToon materials for Godot from the `VRM10/MToon10` properties the model's `mtoon` material records declare. A 0.x
+## record's textures keep 0.x's channels, and its screen outline 0.x's reach and fade.
 
 const Sps := preload("res://addons/avatar_workshop/sps.gd")
 const RenderState = preload("res://addons/avatar_workshop/render_state.gd")
@@ -28,7 +27,7 @@ static func mtoon(r: Variant) -> bool:
 static func material(record: Dictionary, textures: Array, priority: int, plug: bool) -> ShaderMaterial:
 	var p := RenderState.declared(record)
 	var v0 := str(record.get("version", "")) == "0.x"
-	var state := RenderState.base_state(record, textures, _float(p, "_Cutoff", 0.5) if _float(p, "_BlendMode" if v0 else "_AlphaMode", 0.0) == 1.0 else -1.0)
+	var state := RenderState.base_state(record, textures, _float(p, "_Cutoff", 0.5) if _float(p, "_AlphaMode", 0.0) == 1.0 else -1.0)
 	var u: Dictionary = state.uniforms
 	u.merge(_uniforms(p, v0))
 	var defines: Array[String] = state.defines
@@ -42,24 +41,22 @@ static func material(record: Dictionary, textures: Array, priority: int, plug: b
 		var i: Variant = t.texture.get("texture") if t is Dictionary and t.get("texture") is Dictionary else null
 		return textures[int(i)] if (i is float or i is int) and i >= 0 and i < textures.size() and textures[int(i)] is Texture2D else null
 	var slots := {
-		"shade_texture": ["_ShadeTexture", "_ShadeTex", ""],
-		"shift_texture": ["", "_ShadingShiftTex", "SHIFT_TEXTURE"],
-		"normal_texture": ["_BumpMap", "_BumpMap", "NORMAL_TEXTURE"],
-		"emissive_texture": ["_EmissionMap", "_EmissionMap", ""],
-		"rim_texture": ["_RimTexture", "_RimTex", "RIM_TEXTURE"],
-		"matcap_texture": ["_SphereAdd", "_MatcapTex", "MATCAP"],
-		"uv_animation_mask": ["_UvAnimMaskTexture", "_UvAnimMaskTex", ""],
+		"shade_texture": ["_ShadeTex", ""],
+		"shift_texture": ["_ShadingShiftTex", "SHIFT_TEXTURE"],
+		"normal_texture": ["_BumpMap", "NORMAL_TEXTURE"],
+		"emissive_texture": ["_EmissionMap", ""],
+		"rim_texture": ["_RimTex", "RIM_TEXTURE"],
+		"matcap_texture": ["_MatcapTex", "MATCAP"],
+		"uv_animation_mask": ["_UvAnimMaskTex", ""],
 	}
 	for uniform: String in slots:
 		var slot: Array = slots[uniform]
-		var tex: Texture2D = texture.call(slot[0] if v0 else slot[1])
+		var tex: Texture2D = texture.call(slot[0])
 		if tex == null:
 			continue
 		u[uniform] = tex
-		if slot[2] != "":
-			defines.append(slot[2])
-	if v0 and u.has("matcap_texture"):
-		u.matcap_color = Vector3.ONE
+		if slot[1] != "":
+			defines.append(slot[1])
 	if u.uv_animation_speed != Vector3.ZERO:
 		defines.append("UV_ANIMATION")
 	var out := RenderState.state_material(INCLUDES, state, priority)
@@ -69,7 +66,7 @@ static func material(record: Dictionary, textures: Array, priority: int, plug: b
 		outline.append("OUTLINE")
 		if mode == 2:
 			outline.append("OUTLINE_SCREEN")
-		var tex: Texture2D = texture.call("_OutlineWidthTexture" if v0 else "_OutlineWidthTex")
+		var tex: Texture2D = texture.call("_OutlineWidthTex")
 		if tex != null:
 			u.outline_width_texture = tex
 			outline.append("OUTLINE_TEXTURE")
@@ -78,8 +75,8 @@ static func material(record: Dictionary, textures: Array, priority: int, plug: b
 	return out
 
 
-## The shader's uniforms but its textures, linear, from MToon 1.0's properties or MToon 0.x's in their 1.0 form. UVs
-## stay in Unity's space, its origin bottom left, as MToon animates them.
+## The shader's uniforms but its textures, linear. UVs stay in Unity's space, its origin bottom left, as MToon animates
+## them.
 static func _uniforms(p: Dictionary, v0: bool) -> Dictionary:
 	var u := {}
 	u.shade_color = _rgb(p, "_ShadeColor")
@@ -89,33 +86,17 @@ static func _uniforms(p: Dictionary, v0: bool) -> Dictionary:
 	u.rim_fresnel_power = _float(p, "_RimFresnelPower", 5.0)
 	u.rim_lift = _float(p, "_RimLift", 0.0)
 	u.outline_color = _rgb(p, "_OutlineColor")
-	if v0:
-		var shift := _float(p, "_ShadeShift", 0.0)
-		var toony := lerpf(_float(p, "_ShadeToony", 0.9), 1.0, 0.5 + 0.5 * shift)
-		u.shading_toony = toony
-		u.shading_shift = -shift - (1.0 - toony)
-		u.shift_texture_scale = 1.0
-		u.emissive = _rgb(p, "_EmissionColor")
-		u.matcap_color = Vector3.ZERO
-		u.outline_width = 0.01 * _float(p, "_OutlineWidth", 0.0)
-		u.outline_lighting_mix = _float(p, "_OutlineLightingMix", 1.0) if _float(p, "_OutlineColorMode", 0.0) == 1.0 else 0.0
-		u.outline_screen_scale = 1.0
-		u.outline_screen_max_distance = _float(p, "_OutlineScaledMaxDistance", 1.0)
-		u.outline_screen_fade = 1.0
-		u.uv_animation_speed = Vector3(_float(p, "_UvAnimScrollX", 0.0), _float(p, "_UvAnimScrollY", 0.0), _float(p, "_UvAnimRotation", 0.0))
-	else:
-		u.shading_toony = _float(p, "_ShadingToonyFactor", 0.9)
-		u.shading_shift = _float(p, "_ShadingShiftFactor", 0.0)
-		u.shift_texture_scale = _float(p, "_ShadingShiftTexScale", 1.0)
-		var e := _vector(p, "_EmissionColor")
-		u.emissive = Vector3(e[0], e[1], e[2])
-		u.matcap_color = _rgb(p, "_MatcapColor")
-		u.outline_width = _float(p, "_OutlineWidth", 0.0)
-		u.outline_lighting_mix = _float(p, "_OutlineLightingMix", 1.0)
-		u.outline_screen_scale = 2.0
-		u.outline_screen_max_distance = 0.0
-		u.outline_screen_fade = 2.0
-		u.uv_animation_speed = Vector3(_float(p, "_UvAnimScrollXSpeed", 0.0), _float(p, "_UvAnimScrollYSpeed", 0.0), _float(p, "_UvAnimRotationSpeed", 0.0))
+	u.shading_toony = _float(p, "_ShadingToonyFactor", 0.9)
+	u.shading_shift = _float(p, "_ShadingShiftFactor", 0.0)
+	u.shift_texture_scale = _float(p, "_ShadingShiftTexScale", 1.0)
+	var e := _vector(p, "_EmissionColor")
+	u.emissive = Vector3(e[0], e[1], e[2])
+	u.matcap_color = _rgb(p, "_MatcapColor")
+	u.outline_width = _float(p, "_OutlineWidth", 0.0)
+	u.outline_lighting_mix = _float(p, "_OutlineLightingMix", 1.0)
+	u.outline_screen_max_distance = _float(p, "_OutlineScaledMaxDistance", 0.0)
+	u.outline_screen_fade = 1.0 if v0 else 2.0
+	u.uv_animation_speed = Vector3(_float(p, "_UvAnimScrollXSpeed", 0.0), _float(p, "_UvAnimScrollYSpeed", 0.0), _float(p, "_UvAnimRotationSpeed", 0.0))
 	return u
 
 

@@ -37,32 +37,29 @@ func _init() -> void:
 	var textures := [white, null]
 	var blend := {"srcColor": "srcAlpha", "dstColor": "oneMinusSrcAlpha", "srcAlpha": "one", "dstAlpha": "oneMinusSrcAlpha", "colorOp": "add", "alphaOp": "add"}
 	var v0 := record("0.x", {
-		"_ShadeShift": f(-0.2), "_ShadeToony": f(0.8), "_OutlineWidthMode": f(1), "_OutlineWidth": f(0.5), "_OutlineColorMode": f(1),
-		"_OutlineLightingMix": f(0.5), "_BumpScale": f(2.0), "_BlendMode": f(3), "_UvAnimScrollY": f(0.25),
-		"_Color": c(0.5, 0.5, 0.5, 0.25), "_ShadeColor": c(0.5, 1, 0), "_MainTex": t(0, [2, 1], [0, 0.25]), "_BumpMap": t(0), "_SphereAdd": t(0),
+		"_OutlineWidthMode": f(1), "_OutlineWidth": f(0.005), "_OutlineLightingMix": f(0.5), "_OutlineScaledMaxDistance": f(3), "_BumpScale": f(2.0),
+		"_AlphaMode": f(2), "_UvAnimScrollYSpeed": f(0.25),
+		"_Color": c(0.5, 0.5, 0.5, 0.25), "_ShadeColor": c(0.5, 1, 0), "_MainTex": t(0, [2, 1], [0, 0.25]), "_BumpMap": t(0), "_MatcapTex": t(0), "_MatcapColor": c(1, 1, 1),
 	}, {"renderQueue": 2502, "cull": "off", "blend": blend, "depthWrite": true})
 	var later := record("1.0", {"_AlphaMode": f(2)}, {"renderQueue": 3001, "blend": blend, "depthWrite": false})
 	var both := MToon.materials([later, v0, {"shader": "standard"}], textures)
 	var m: ShaderMaterial = both[1]
 	var half := Color(0.5, 0.5, 0.5).srgb_to_linear().r
 	check(m.get_shader_parameter("base_color").is_equal_approx(Vector4(half, half, half, 0.25)), "colours are decoded from sRGB, alpha kept linear, and reach the shader as vectors")
-	var toony := lerpf(0.8, 1.0, 0.4)
-	check(is_equal_approx(m.get_shader_parameter("shading_toony"), toony) and is_equal_approx(m.get_shader_parameter("shading_shift"), 0.2 - (1.0 - toony)), "0.x shading shift and toony as three-vrm converts them")
-	check(is_equal_approx(m.next_pass.get_shader_parameter("outline_width"), 0.005) and m.next_pass.get_shader_parameter("outline_lighting_mix") == 0.5, "0.x outline width in centimetres becomes metres")
+	check(m.next_pass.get_shader_parameter("outline_screen_max_distance") == 3.0 and m.next_pass.get_shader_parameter("outline_screen_fade") == 1.0, "a 0.x screen outline keeps its reach and fade")
 	check(m.get_shader_parameter("uv_transform") == Vector4(2, 1, 0, 0.25) and m.get_shader_parameter("uv_animation_speed") == Vector3(0, 0.25, 0) and m.shader.code.contains("#define UV_ANIMATION"), "tiling, offset and UV animation stay in Unity's UV space")
 	check(m.shader.code.contains("#define V0") and not both[0].shader.code.contains("#define V0"), "0.x reads its width and mask textures' own channels")
 	check(both[2] == null, "a record that is not MToon has no MToon material")
-	check(m.get_shader_parameter("matcap_color") == Vector3.ONE, "a 0.x sphere texture adds at full strength")
 	check(m.shader.code.contains("cull_disabled") and m.shader.code.contains("depth_draw_always") and m.shader.code.contains("#define BLEND"), "render modes follow the record's blending, depth writes and culling")
 	check(m.shader.code.contains("#define NORMAL_TEXTURE") and m.shader.code.contains("#define MATCAP"), "optional textures turn their features on")
 	check(not both[0].shader.code.contains("depth_draw_always") and both[0].shader.code.contains("#define BLEND"), "a blend that writes no depth leaves the default depth draw")
 	check(m.get_shader_parameter("normal_scale") == 2.0, "the normal scale reaches the shader")
-	var cut: ShaderMaterial = MToon.materials([record("0.x", {"_BlendMode": f(1), "_OutlineWidthMode": f(1), "_OutlineWidth": f(1), "_OutlineColorMode": f(0), "_OutlineLightingMix": f(0.5)}, {"renderQueue": 2450})], textures)[0]
-	check(cut.shader.code.contains("#define CUTOUT") and cut.next_pass.get_shader_parameter("outline_lighting_mix") == 0.0, "0.x cut-out by its blend mode; a fixed outline colour mixes in no light")
+	var cut: ShaderMaterial = MToon.materials([record("0.x", {"_AlphaMode": f(1)}, {"renderQueue": 2450})], textures)[0]
+	check(cut.shader.code.contains("#define CUTOUT"), "0.x cut-out by its alpha mode")
 	check(not m.shader.code.contains("SQUARE_ROOT_BLEND") and not m.shader.code.contains("blend_premul_alpha"), "blended materials mix in linear light by default")
 	var setting: Variant = ProjectSettings.get_setting(RenderState.SQUARE_ROOT_SCENE_BUFFER, false)
 	ProjectSettings.set_setting(RenderState.SQUARE_ROOT_SCENE_BUFFER, true)
-	var root_mixed: Array = MToon.materials([v0, record("0.x", {"_BlendMode": f(1)}, {"renderQueue": 2450})], textures)
+	var root_mixed: Array = MToon.materials([v0, record("0.x", {"_AlphaMode": f(1)}, {"renderQueue": 2450})], textures)
 	ProjectSettings.set_setting(RenderState.SQUARE_ROOT_SCENE_BUFFER, setting)
 	check(root_mixed[0].shader.code.contains("blend_premul_alpha") and root_mixed[0].shader.code.contains("#define SQUARE_ROOT_BLEND") and root_mixed[0].next_pass.shader.code.contains("blend_premul_alpha") and root_mixed[0].next_pass.shader.code.contains("#define SQUARE_ROOT_BLEND") and not root_mixed[1].shader.code.contains("SQUARE_ROOT_BLEND"), "over a square-root scene buffer, blended materials and their outlines fit linear mixing; cut-outs do not blend")
 	check(m.render_priority < both[0].render_priority and m.next_pass.render_priority == m.render_priority + 1 and both[0].render_priority <= 0, "blended materials draw in their queues' order, each outline right after its own material")

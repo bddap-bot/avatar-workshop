@@ -19,6 +19,15 @@ pub mod vrm;
 pub use glb::{read, read_file, write, Avatar, CubeTexture, Error, Sampling, MAX_JSON_BYTES};
 pub use model::AwAvatar;
 
+/// An avatar file's model: what its `AW_avatar` holds or, where it has none, what the VRM importer makes of it. The
+/// avatar's binary chunk stays in `file`.
+pub fn open(file: glb::File) -> Result<Avatar, vrm::Error> {
+    match read_file(file.clone()) {
+        Err(Error::MissingExtension) => vrm::import_file(file),
+        read => read.map_err(vrm::Error::Glb),
+    }
+}
+
 pub(crate) fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
