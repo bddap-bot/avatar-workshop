@@ -370,7 +370,6 @@ fn instance(look: &Look, d: &avatar_core::particles::Drawn, out: &mut [f32]) {
             let m = glam::Mat3::from_quat(d.rotation) * size;
             (m, d.position - m * look.pivot)
         }
-        RenderMode::HorizontalBillboard => (glam::Mat3::from_rotation_x(-std::f32::consts::FRAC_PI_2) * glam::Mat3::from_rotation_z(d.roll) * size, d.position),
         RenderMode::VerticalBillboard => (size, d.position),
         _ if faced => (size, d.position),
         _ => (glam::Mat3::from_quat(d.rotation) * size, d.position),

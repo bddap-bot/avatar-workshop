@@ -95,7 +95,7 @@ row says otherwise.
 | Trails module | **unsupported** | No trails; the particles are still drawn | — | **Not reported** |
 | Texture sheet animation | **unsupported** | **Each particle shows the whole sheet** | — | **Not reported** |
 | Custom data | **unsupported** | Ignored | — | **Not reported** |
-| Billboards: camera-facing, horizontal, vertical | **approximate** | Drawn; pivot ignored | `core.gd` `particle_billboards`; `tests/render.sh particle_billboard.gd` | **Not reported** (pivot) |
+| Billboards: camera-facing, horizontal, vertical | **approximate** | Drawn; pivot ignored | `particles: a_quad_turns_by_its_angles_as_unity_bakes_it`, `a_velocity_aligned_quad_keeps_the_simulation_spaces_forward_up`, `a_horizontal_or_vertical_billboards_size_is_its_diagonal`; `core.gd` `particle_billboards`; `tests/render.sh particle_billboard.gd` | **Not reported** (pivot) |
 | Stretched billboards | **approximate** | Drawn as plain camera-facing ones | — | **Not reported** |
 | Mesh particles | **approximate** | Alignment and pivot kept; only the first of several meshes; no mesh, nothing drawn | `particles: a_mesh_pivot_is_scaled_by_the_mesh_bounds`, `a_velocity_aligned_particle_turns_as_look_rotation_then_its_own` | **Not reported** (further or missing meshes) |
 | Minimum and maximum screen size, sort mode, flip, stop action | **unsupported** | Ignored, but a renderer in the Billboard render mode whose maximum is zero is not drawn | — | **Not reported** |

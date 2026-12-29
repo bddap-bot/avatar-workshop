@@ -2,10 +2,12 @@
 //! systems") lists what each module contributes and what is not simulated.
 
 use std::collections::{BTreeMap, HashMap};
+use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
 use std::sync::Arc;
 
 use glam::{EulerRot, Quat, Vec3, Vec4};
 
+use crate::constraints::look_rotation;
 use crate::model::{AnimationCurve, Gradient, GradientMode, ParticleSystem, Serialized, SerializedPath};
 use crate::physbones::Transform;
 use crate::{lerp, srgb, Avatar};
@@ -17,8 +19,9 @@ const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Drawn {
     pub position: Vec3,
-    /// The particle's rotation, its renderer's World, Local or Velocity alignment included; under View and Facing
-    /// alignment, the particle's own rotation, which a billboard replaces by facing the camera and turning by `roll`.
+    /// The particle's rotation, its renderer's World, Local or Velocity alignment included, or a horizontal billboard's;
+    /// under View and Facing alignment, the particle's own rotation, which a billboard replaces by facing the camera and
+    /// turning by `roll`. A quad takes it from facing +Z, its texture upright.
     pub rotation: Quat,
     /// The rotation about the axis a billboard faces along, in radians.
     pub roll: f32,
@@ -40,7 +43,7 @@ pub struct Look {
     /// A stretched billboard's length: this many times its size, and this many metres for each metre a second.
     pub length_scale: f32,
     pub speed_scale: f32,
-    /// The share of the view's height a billboard may span.
+    /// The share of the view's height a billboard's side may span.
     pub max_size: f32,
 }
 
@@ -52,6 +55,17 @@ pub enum RenderMode {
     VerticalBillboard,
     Mesh,
     None,
+}
+
+impl RenderMode {
+    /// The side of the quad, or a mesh's scale, a particle of size 1 draws at: in the meshes Unity bakes, a horizontal or
+    /// vertical billboard's size is its diagonal.
+    fn side(self) -> f32 {
+        match self {
+            RenderMode::HorizontalBillboard | RenderMode::VerticalBillboard => FRAC_1_SQRT_2,
+            _ => 1.0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -529,18 +543,32 @@ impl Particles {
                 if let Some((c, range)) = &spec.color_by {
                     color *= c.at(within(speed, *range), r);
                 }
-                let own = Quat::from_euler(EulerRot::YXZ, p.rotation.y, p.rotation.x, p.rotation.z);
-                let aligned = match spec.look.alignment {
-                    Alignment::World => own,
+                // The space the particle moves in, turned as its node where that is its own.
+                let space = if spec.space == Space::Local { world.rotation } else { Quat::IDENTITY };
+                let turned = |r: Vec3| Quat::from_euler(EulerRot::YXZ, r.y, r.x, r.z);
+                let aligned = |own: Quat, travel: Quat| match spec.look.alignment {
+                    Alignment::World | Alignment::View | Alignment::Facing => own,
                     Alignment::Local => world.rotation * own,
-                    Alignment::Velocity => look_rotation(velocity) * own,
-                    Alignment::View | Alignment::Facing => own,
+                    Alignment::Velocity => travel * own,
+                };
+                let rotation = match spec.look.mode {
+                    RenderMode::Mesh => mirror_rotation(to_root * aligned(turned(p.rotation), along(velocity, Vec3::Y))),
+                    mode => {
+                        let quad = if mode == RenderMode::HorizontalBillboard {
+                            Quat::from_rotation_x(FRAC_PI_2) * Quat::from_rotation_z(-p.rotation.z)
+                        } else {
+                            // Unity turns a quad by its particle's angles the other way from a mesh.
+                            aligned(turned(-p.rotation), space * along(p.moving, Vec3::Z))
+                        };
+                        // Mirroring X leaves a quad's texture running the other way along it, as half a turn about Y does.
+                        mirror_rotation(to_root * quad) * Quat::from_rotation_y(PI)
+                    }
                 };
                 Drawn {
                     position: mirror(to_root * (position - self.root.translation)),
-                    rotation: mirror_rotation(to_root * aligned),
+                    rotation,
                     roll: -p.rotation.z,
-                    size,
+                    size: size * spec.look.mode.side(),
                     color: Vec4::new(srgb::decode(color.x), srgb::decode(color.y), srgb::decode(color.z), color.w),
                     velocity: mirror(to_root * velocity),
                 }
@@ -1069,7 +1097,7 @@ impl Spec {
             mesh,
             length_scale: float(r.get("m_LengthScale")).unwrap_or(2.0),
             speed_scale: float(r.get("m_VelocityScale")).unwrap_or(0.0),
-            max_size,
+            max_size: max_size * mode.side(),
         };
         Spec {
             node: p.node.0 as usize,
@@ -1175,15 +1203,13 @@ fn in_space(v: Vec3, given: Space, sim: Space, world: &Transform) -> Vec3 {
     }
 }
 
-/// Unity's `Quaternion.LookRotation(forward, Vector3.up)` in Unity's axes: Z along `forward`, X level, Y up; for a
-/// vertical or zero `forward`, the shortest turn from Z.
-fn look_rotation(forward: Vec3) -> Quat {
-    let z = forward.normalize_or(Vec3::Z);
-    let x = Vec3::Y.cross(z).normalize_or_zero();
-    if x == Vec3::ZERO {
-        return Quat::from_rotation_arc(Vec3::Z, z);
-    }
-    Quat::from_mat3(&glam::Mat3::from_cols(x, z.cross(x), z))
+/// The turn that takes a particle along its travel, `up` as near up as it can be; along `up` or standing still, the
+/// shortest turn from Z, about X where that is a half turn.
+fn along(travel: Vec3, up: Vec3) -> Quat {
+    look_rotation(travel, up).unwrap_or_else(|| match travel.normalize_or(Vec3::Z) {
+        way if way.z < 1e-6 - 1.0 => Quat::from_rotation_x(PI),
+        way => Quat::from_rotation_arc(Vec3::Z, way),
+    })
 }
 
 fn unit_random(seed: u32) -> f32 {

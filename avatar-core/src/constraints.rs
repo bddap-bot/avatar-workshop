@@ -60,8 +60,8 @@ fn to_euler(q: Quat) -> Vec3 {
     Vec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees())
 }
 
-/// Unity's `Quaternion.LookRotation` in the model's mirrored axes.
-fn look_rotation(forward: Vec3, up: Vec3) -> Option<Quat> {
+/// Unity's `Quaternion.LookRotation`, in its axes or the model's mirrored ones; none for a `forward` that is zero or along `up`.
+pub(crate) fn look_rotation(forward: Vec3, up: Vec3) -> Option<Quat> {
     let z = forward.try_normalize()?;
     let x = z.cross(up).try_normalize()?;
     let y = x.cross(z);

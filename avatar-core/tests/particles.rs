@@ -376,6 +376,104 @@ fn a_velocity_aligned_particle_turns_as_look_rotation_then_its_own() {
     assert!((rolled.rotation * Vec3::Z).distance(travel) < 1e-4, "the own roll turns about the travel: {rolled:?}");
 }
 
+/// The corners a quad of one particle draws at its size: its texture's top left and top right, relative to the particle.
+fn corners(p: ParticleSystem, root: Transform) -> ([Vec3; 2], Vec3) {
+    let mut avatar = fixture();
+    avatar.model.particle_systems = vec![p];
+    let mut ev = Evaluator::new(&avatar).unwrap();
+    ev.evaluate(&input(1.0 / 60.0, root));
+    let d = ev.particles().drawn(0)[0];
+    ([-0.5, 0.5].map(|x| d.rotation * (Vec3::new(x, 0.5, 0.0) * d.size)), d.velocity)
+}
+
+/// A system of one particle of size 1 turned by `angles` in degrees, leaving along +Z turned by `aim` in the simulation
+/// space (`local` or the world's), its quads in `mode` under `alignment`.
+fn quad(mode: i64, alignment: i64, angles: [f32; 3], aim: [f32; 3], local: bool) -> ParticleSystem {
+    let mut p = system(0, 1.0, 5.0, &[]);
+    p.system.insert("moveWithTransform".to_string(), Serialized::Int(if local { 0 } else { 1 }));
+    set(&mut p, "InitialModule", vec![
+        ("startSize", constant(1.0)),
+        ("rotation3D", Serialized::Bool(true)),
+        ("startRotationX", constant(angles[0].to_radians())),
+        ("startRotationY", constant(angles[1].to_radians())),
+        ("startRotation", constant(angles[2].to_radians())),
+    ]);
+    set(&mut p, "ShapeModule", vec![
+        ("type", Serialized::Int(4)),
+        ("angle", Serialized::Float(0.0)),
+        ("radius", fields(vec![("value", Serialized::Float(0.0))])),
+        ("m_Rotation", Serialized::Vector3(aim)),
+    ]);
+    p.renderer = [("m_RenderMode", Serialized::Int(mode)), ("m_RenderAlignment", Serialized::Int(alignment))].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+    p
+}
+
+fn near(drawn: [Vec3; 2], unity: [[f32; 3]; 2], why: &str) {
+    for (drawn, unity) in drawn.iter().zip(unity) {
+        let unity = Vec3::new(-unity[0], unity[1], unity[2]);
+        assert!(drawn.distance(unity) < 1e-3, "{why}: drawn at {drawn}, Unity's at {unity}");
+    }
+}
+
+/// The corners Unity 2022 baked of the same quads, in its axes.
+#[test]
+fn a_quad_turns_by_its_angles_as_unity_bakes_it() {
+    for (mode, alignment, angles, unity) in [
+        (0, 1, [0.0; 3], [[-0.5, 0.5, 0.0], [0.5, 0.5, 0.0]]),
+        (0, 1, [0.0, 0.0, 30.0], [[-0.1830, 0.6830, 0.0], [0.6830, 0.1830, 0.0]]),
+        (0, 1, [20.0, 30.0, 40.0], [[0.0671, 0.6619, -0.2395], [0.6206, 0.0579, 0.3340]]),
+        (0, 4, [0.0, 90.0, 90.0], [[0.0, 0.5, 0.5], [0.0, -0.5, 0.5]]),
+        (2, 0, [0.0; 3], [[-0.3536, 0.0, 0.3536], [0.3536, 0.0, 0.3536]]),
+        (2, 0, [20.0, 30.0, 40.0], [[-0.0436, 0.0, 0.4981], [0.4981, 0.0, 0.0436]]),
+    ] {
+        let (drawn, _) = corners(quad(mode, alignment, angles, [0.0; 3], false), Transform::IDENTITY);
+        near(drawn, unity, &format!("render mode {mode}, alignment {alignment}, angles {angles:?}"));
+    }
+    let turned = Transform { rotation: Quat::from_rotation_y(1.0), ..Transform::IDENTITY };
+    near(corners(quad(0, 2, [0.0; 3], [0.0; 3], false), turned).0, [[-0.5, 0.5, 0.0], [0.5, 0.5, 0.0]], "aligned to its node under a turned root");
+    // Import mirrors a mesh along X, so these two are Unity's top right, then its top left.
+    near(corners(quad(4, 1, [20.0, 30.0, 40.0], [0.0; 3], false), Transform::IDENTITY).0, [[0.1738, 0.6619, 0.1779], [-0.5995, 0.0579, 0.3705]], "a mesh");
+    let tilted = Quat::from_rotation_z(0.5);
+    let (drawn, _) = corners(quad(2, 0, [0.0; 3], [0.0; 3], true), Transform { rotation: tilted, ..Transform::IDENTITY });
+    near(drawn.map(|corner| tilted * corner), [[-0.3536, 0.0, 0.3536], [0.3536, 0.0, 0.3536]], "level under a tilted root");
+}
+
+#[test]
+fn a_velocity_aligned_quad_keeps_the_simulation_spaces_forward_up() {
+    let travels = |aim: [f32; 3]| corners(quad(0, 4, [0.0; 3], aim, false), Transform::IDENTITY);
+    near(travels([0.0; 3]).0, [[-0.5, 0.5, 0.0], [0.5, 0.5, 0.0]], "straight forward");
+    near(travels([-90.0, 0.0, 0.0]).0, [[0.5, 0.0, 0.5], [-0.5, 0.0, 0.5]], "straight up");
+    near(travels([0.0, 90.0, 0.0]).0, [[0.0, -0.5, 0.5], [0.0, 0.5, 0.5]], "sideways");
+    // A travel of 1.7 normalizes to a hair short of 1.
+    for speed in [-1.0, -1.7] {
+        let mut back = quad(0, 4, [0.0; 3], [0.0; 3], false);
+        set(&mut back, "InitialModule", vec![("startSpeed", constant(speed))]);
+        near(corners(back, Transform::IDENTITY).0, [[-0.5, -0.5, 0.0], [0.5, -0.5, 0.0]], "straight back");
+    }
+    let aim = [-(2.0f32 / 14f32.sqrt()).asin().to_degrees(), (1.0f32 / 3.0).atan().to_degrees(), 0.0];
+    let (drawn, velocity) = travels(aim);
+    assert!(velocity.normalize().distance(Vec3::new(-1.0, 2.0, 3.0).normalize()) < 1e-3, "{velocity}");
+    near(drawn, [[0.2680, -0.5820, 0.2988], [-0.6264, -0.1348, 0.2988]], "along 1, 2, 3");
+    let turned = Transform { rotation: Quat::from_rotation_y(1.0), ..Transform::IDENTITY };
+    let (local, _) = corners(quad(0, 4, [0.0; 3], aim, true), turned);
+    near(local, [[0.2680, -0.5820, 0.2988], [-0.6264, -0.1348, 0.2988]], "in its node's space, under a turned root");
+}
+
+/// Unity bakes a horizontal or vertical billboard of size 1 with a diagonal of 1, limited or not by its share of the view.
+#[test]
+fn a_horizontal_or_vertical_billboards_size_is_its_diagonal() {
+    for (mode, side) in [(0, 1.0), (2, 0.7071), (3, 0.7071), (4, 1.0)] {
+        let mut avatar = fixture();
+        let mut p = quad(mode, 0, [0.0; 3], [0.0; 3], false);
+        p.renderer.insert("m_MaxParticleSize".to_string(), Serialized::Float(0.05));
+        avatar.model.particle_systems = vec![p];
+        let mut ev = Evaluator::new(&avatar).unwrap();
+        ev.evaluate(&input(1.0 / 60.0, Transform::IDENTITY));
+        assert!((ev.particles().drawn(0)[0].size.x - side).abs() < 1e-4, "render mode {mode}");
+        assert!((ev.particles().look(0).max_size - 0.05 * side).abs() < 1e-5, "render mode {mode}");
+    }
+}
+
 /// A looping world-space system on node 1 birthing still particles at 30 a second, `module` set on it as given.
 fn still(module: Option<(&str, Vec<(&str, Serialized)>)>) -> ParticleSystem {
     let mut p = system(1, 0.0, 5.0, &[]);

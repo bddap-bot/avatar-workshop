@@ -167,10 +167,11 @@ size, rotation and colour over lifetime; size and colour by speed, over the rang
 mirror included: hierarchy scaling takes the node's world scale, the root's with it, local scaling the node's own
 scale, shape scaling none; a mirrored root reflects where each emitter sits and, under hierarchy or shape scaling, its
 shape, not the directions particles leave and travel in nor a mesh particle's rotation. A renderer draws each live particle relative to the root's position and rotation as its
-render mode says: billboards facing the camera (stretched ones unstretched, plain ones not drawn where their maximum screen size is zero), horizontal and vertical billboards, and
-meshes turned as their World, Local or Velocity alignment says (a View- or Facing-aligned mesh as World; Velocity as
-`Quaternion.LookRotation` of the travel, its X level) and offset by the pivot times the particle's size and the mesh's
-bounds' size;
+render mode says: billboards facing the camera (stretched ones unstretched, plain ones not drawn where their maximum screen size is zero), horizontal and vertical billboards, whose
+size is their diagonal, and quads and meshes turned as their World, Local or Velocity alignment says (a View- or Facing-aligned
+mesh as World; Velocity as `Quaternion.LookRotation` of the travel, a mesh's up the world's Y, a quad's the simulation
+space's Z), a quad by its particle's angles the other way from a mesh; a mesh offset by the pivot times the particle's
+size and the mesh's bounds' size;
 only Unity's particle shaders take a particle's colour. Not simulated: prewarm, mesh, skinned-mesh and sprite emission
 shapes (they emit from the shape's centre), noise's quality, remapping and rotation and size amounts, rotation by speed, collision, trigger,
 external forces, lights, trails, texture sheet animation, custom data, sub-emitters on collision, trigger or manual
