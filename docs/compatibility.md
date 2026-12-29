@@ -98,7 +98,7 @@ row says otherwise.
 | Billboards: camera-facing, horizontal, vertical | **approximate** | Drawn; pivot ignored | `core.gd` `particle_billboards`; `tests/render.sh particle_billboard.gd` | **Not reported** (pivot) |
 | Stretched billboards | **approximate** | Drawn as plain camera-facing ones | — | **Not reported** |
 | Mesh particles | **approximate** | Alignment and pivot kept; only the first of several meshes; no mesh, nothing drawn | `particles: a_mesh_pivot_is_scaled_by_the_mesh_bounds`, `a_velocity_aligned_particle_turns_as_look_rotation_then_its_own` | **Not reported** (further or missing meshes) |
-| Minimum and maximum screen size, sort mode, flip, stop action | **unsupported** | Ignored | — | **Not reported** |
+| Minimum and maximum screen size, sort mode, flip, stop action | **unsupported** | Ignored, but a renderer in the Billboard render mode whose maximum is zero is not drawn | — | **Not reported** |
 | Cast Shadows, Receive Shadows, probes, sorting | **unsupported** | Godot's default: casting is on for every system, whatever it was set to | — | **Not reported** |
 | Clip-driven properties | **approximate** | The system is read again with the new value; one listed above as ignored stays ignored | `particles: a_clip_setting_a_start_colour_colours_new_particles` | **Not reported** (ignored ones) |
 | References out of the avatar or to other assets | **unsupported** | Left out | — | file: "particle system reference …", "particle system serialized …" |

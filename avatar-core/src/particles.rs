@@ -1040,12 +1040,15 @@ impl Spec {
             Some(Serialized::Mesh(m)) => Some(m.0),
             _ => None,
         };
+        let max_size = float(r.get("m_MaxParticleSize")).unwrap_or(0.5);
         let mode = match int(r.get("m_RenderMode")) {
             Some(1) => RenderMode::Stretch,
             Some(2) => RenderMode::HorizontalBillboard,
             Some(3) => RenderMode::VerticalBillboard,
             Some(4) => RenderMode::Mesh,
             Some(5) => RenderMode::None,
+            // A billboard draws no larger than this share of the view.
+            _ if max_size <= 0.0 => RenderMode::None,
             _ => RenderMode::Billboard,
         };
         let bounds = if mode == RenderMode::Mesh { bounds } else { Vec3::ONE };
@@ -1066,7 +1069,7 @@ impl Spec {
             mesh,
             length_scale: float(r.get("m_LengthScale")).unwrap_or(2.0),
             speed_scale: float(r.get("m_VelocityScale")).unwrap_or(0.0),
-            max_size: float(r.get("m_MaxParticleSize")).unwrap_or(0.5),
+            max_size,
         };
         Spec {
             node: p.node.0 as usize,

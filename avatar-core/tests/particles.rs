@@ -714,3 +714,15 @@ fn a_renderer_says_how_long_and_large_its_billboards_draw() {
     let look = Evaluator::new(&avatar).unwrap().particles().look(0);
     assert_eq!((look.mode, look.length_scale, look.speed_scale, look.max_size), (RenderMode::Stretch, 3.0, 0.25, 0.125));
 }
+
+#[test]
+fn a_billboard_limited_to_no_share_of_the_view_draws_nothing() {
+    for (mode, share, drawn) in [(0, 0.0, RenderMode::None), (0, 0.5, RenderMode::Billboard), (4, 0.0, RenderMode::Mesh)] {
+        let mut avatar = fixture();
+        let mut p = system(1, 1.0, 5.0, &[]);
+        p.renderer.insert("m_RenderMode".to_string(), Serialized::Int(mode));
+        p.renderer.insert("m_MaxParticleSize".to_string(), Serialized::Float(share));
+        avatar.model.particle_systems = vec![p];
+        assert_eq!(Evaluator::new(&avatar).unwrap().particles().look(0).mode, drawn);
+    }
+}

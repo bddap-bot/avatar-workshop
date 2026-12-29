@@ -166,7 +166,7 @@ size, rotation and colour over lifetime; size and colour by speed, over the rang
 mirror included: hierarchy scaling takes the node's world scale, the root's with it, local scaling the node's own
 scale, shape scaling none; a mirrored root reflects where each emitter sits and, under hierarchy or shape scaling, its
 shape, not the directions particles leave and travel in nor a mesh particle's rotation. A renderer draws each live particle relative to the root's position and rotation as its
-render mode says: billboards facing the camera (stretched ones unstretched), horizontal and vertical billboards, and
+render mode says: billboards facing the camera (stretched ones unstretched, plain ones not drawn where their maximum screen size is zero), horizontal and vertical billboards, and
 meshes turned as their World, Local or Velocity alignment says (a View- or Facing-aligned mesh as World; Velocity as
 `Quaternion.LookRotation` of the travel, its X level) and offset by the pivot times the particle's size and the mesh's
 bounds' size;
