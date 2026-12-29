@@ -8,14 +8,14 @@ pub mod run;
 mod names;
 pub use names::{args, names};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read};
 use std::ops::Range;
 use std::path::Path;
 
 use avatar_core::contacts::Sender;
 use avatar_core::evaluate::{Animated, Evaluator, Field, Input, Output};
-use avatar_core::physbones::{Frame, HandCollider, Nodes, Toucher, Transform};
+use avatar_core::physbones::{Frame, HandCollider, Motion, Nodes, PhysBones, Toucher, Transform};
 use avatar_core::replay::Tip;
 use avatar_core::Avatar;
 use glam::{Quat, Vec3};
@@ -203,7 +203,7 @@ impl Replay {
             stack.extend(nodes.children[n].iter().map(|&c| (c, space[n])));
         }
         let mut locals = nodes.rest.clone();
-        let mut posed = std::collections::BTreeSet::from([root]);
+        let mut posed = BTreeSet::from([root]);
         let mut active = vec![true; count];
         let mut enabled = vec![true; avatar.model.physbones.len()];
         let physbones: BTreeMap<String, usize> = avatar
@@ -234,6 +234,16 @@ impl Replay {
             .collect();
         let start = changes.keys().next().copied().unwrap_or(0).min(frames.start);
         let end = roots.keys().next_back().map_or(start, |f| f + 1);
+        // The recording's first frame writes every bone, one no animation sets where the SDK's load frame left it. A bone
+        // of a chain that loads switched on is animated if the next frame writes it again.
+        let logged = changes.keys().next().copied().unwrap_or(0);
+        let again: BTreeSet<usize> =
+            changes.get(&(logged + 1)).into_iter().flatten().filter(|r| r[1] == "local").filter_map(|r| index.get(canonical(&r[2]).as_str()).copied()).collect();
+        let mut loader = PhysBones::new(&avatar).unwrap();
+        let file = Frame { root: Transform::IDENTITY, nodes: space.clone(), locals: locals.clone(), active: (0..count).map(|n| avatar.model.nodes.get(n).is_none_or(|x| x.active)).collect(), enabled: avatar.model.physbones.iter().map(|p| p.enabled).collect(), hands: vec![] };
+        loader.advance(0.0, file);
+        let carried: BTreeSet<usize> =
+            (0..enabled.len()).filter(|&i| loader.motion(i) == Motion::Running).flat_map(|i| loader.bones(i)).filter(|n| !again.contains(n)).collect();
         let (mut first, mut first_frame, mut steps, mut moves) = (None, None, vec![], Moves::default());
         for f in start..end {
             for r in changes.get(&f).into_iter().flatten() {
@@ -245,7 +255,7 @@ impl Replay {
                                 space[n] = t;
                                 posed.insert(n);
                                 moves.nodes.push((n, t));
-                            } else {
+                            } else if f > logged || !carried.contains(&n) {
                                 locals[n] = t;
                                 moves.locals.push((n, t));
                             }
@@ -362,7 +372,7 @@ impl Replay {
         let mut frames = self.frames();
         let mut this = frames.next().unwrap();
         let mut next = frames.next().unwrap_or_else(|| this.clone());
-        let mut i = 0;
+        let (mut i, mut written_to) = (0, 0);
         let mut blended;
         for k in 0.. {
             let t = k as f64 / rate;
@@ -432,7 +442,11 @@ impl Replay {
                 hands: &hands,
                 sockets: &[],
             };
-            ev.evaluate_animated(&input, &Animated { locals: &frame.locals, active: &frame.active, physbones: &frame.enabled, fields: &fields });
+            let now = if whole { (at - self.first).min(last) } else { written_to };
+            let mut written = vec![false; frame.locals.len()];
+            self.steps[written_to..now].iter().flat_map(|s| &s.moves.locals).for_each(|m| written[m.0] = true);
+            written_to = now;
+            ev.evaluate_animated(&input, &Animated { locals: &frame.locals, active: &frame.active, physbones: &frame.enabled, fields: &fields, written: &written });
             each(self.first as f64 + x, &ev);
         }
     }

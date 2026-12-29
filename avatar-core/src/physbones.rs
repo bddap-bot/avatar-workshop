@@ -181,9 +181,10 @@ enum LimitAt {
 struct Bone {
     /// None for a chain end placed at the endpoint position.
     node: Option<usize>,
-    /// The rest pose of a chain that is not animated: the file's, or the one the bone was held in when the chain last
-    /// started again.
+    /// Its local pose when its chain last came on (the file's until then): its rest unless `follows`.
     rest_local: Transform,
+    /// Whether it rests where animation has it each step.
+    follows: bool,
     parent: Option<usize>,
     children: Vec<usize>,
     params: Params,
@@ -201,10 +202,11 @@ struct Bone {
 impl Bone {
     /// The bone `share` of the way from `self` to `to`, a later step of it; what a step does not move is `to`'s.
     fn lerp(&self, to: &Bone, share: f32) -> Bone {
-        let Bone { node, rest_local, parent, children, params, position, previous, shown, strain, resting } = to.clone();
+        let Bone { node, rest_local, follows, parent, children, params, position, previous, shown, strain, resting } = to.clone();
         Bone {
             node,
             rest_local,
+            follows,
             parent,
             children,
             params,
@@ -225,6 +227,8 @@ struct Chain {
     /// one has none.
     shadowed: bool,
     motion: Motion,
+    /// Whether it has been on since load: a chain the file has off stands still the first frame it is on.
+    awake: bool,
     reset_when_disabled: bool,
     version: PhysBoneVersion,
     integration: IntegrationType,
@@ -485,6 +489,7 @@ fn chain(pb: &model::PhysBone, roots: &[usize], nodes: &Nodes) -> Chain {
     let fresh = |node: Option<usize>, parent: Option<usize>| Bone {
         node,
         rest_local: node.map_or(Transform { translation: endpoint, ..Transform::IDENTITY }, |n| nodes.rest[n]),
+        follows: pb.is_animated,
         parent,
         children: vec![],
         params: params(pb, 0.0),
@@ -525,6 +530,7 @@ fn chain(pb: &model::PhysBone, roots: &[usize], nodes: &Nodes) -> Chain {
         node: pb.node.0 as usize,
         shadowed: false,
         motion: Motion::Off,
+        awake: false,
         reset_when_disabled: pb.reset_when_disabled,
         version: pb.version,
         integration: pb.integration_type,
@@ -680,6 +686,23 @@ impl PhysBones {
         self.animated.get(n).copied().unwrap_or(false)
     }
 
+    /// Gives each frozen chain's bones that the host's animation set this frame (`written`) their pose in `locals`.
+    pub(crate) fn hold_written(&mut self, written: &[bool], locals: &[Transform]) {
+        for (i, c) in self.chains.iter().enumerate().filter(|(_, c)| c.motion == Motion::Frozen) {
+            for (k, n) in c.bones.iter().filter_map(|b| b.node).enumerate().filter(|(_, n)| written.get(*n) == Some(&true)) {
+                self.before[i][k] = locals[n];
+                self.after[i][k] = locals[n];
+            }
+        }
+    }
+
+    /// Has the bones of animated chains rest again on the pose of each node something other than PhysBones sets.
+    pub(crate) fn follow(&mut self, set: impl Fn(usize) -> bool) {
+        for b in self.chains.iter_mut().filter(|c| c.animated).flat_map(|c| &mut c.bones) {
+            b.follows |= b.node.is_some_and(&set);
+        }
+    }
+
     /// Whether an earlier component has `physbone`'s root, so `physbone` poses nothing and reports nothing.
     pub fn shadowed(&self, physbone: usize) -> bool {
         self.chains[physbone].shadowed
@@ -695,8 +718,12 @@ impl PhysBones {
     /// jitter is not magnified.
     pub fn advance(&mut self, dt: f32, frame: Frame) {
         for (i, c) in self.chains.iter_mut().enumerate() {
-            if c.motion == Motion::Frozen && c.on(&frame, i, &self.parent) {
-                c.rest_where_held(&frame);
+            if self.last.is_some() && c.motion != Motion::Running && c.on(&frame, i, &self.parent) {
+                c.rest_where_held(&frame, &self.animated);
+                for (k, n) in c.bones.iter().filter_map(|b| b.node).enumerate() {
+                    self.before[i][k] = frame.locals[n];
+                    self.after[i][k] = frame.locals[n];
+                }
             }
         }
         let Some((t0, last)) = self.last.take() else {
@@ -707,6 +734,7 @@ impl PhysBones {
                     continue;
                 }
                 c.reset(&frame);
+                c.awake |= on;
                 c.motion = if on { Motion::Running } else { Motion::Off };
                 self.after[i] = c.locals(&frame);
             }
@@ -747,19 +775,22 @@ impl PhysBones {
             let c = &mut self.chains[i];
             let on = c.on(input, i, &self.parent);
             c.motion = match (on, c.motion) {
+                (true, _) if !c.awake => {
+                    c.awake = true;
+                    continue;
+                }
                 (true, was) => {
-                    if was != Motion::Running {
+                    let returns = was != Motion::Running;
+                    if returns {
                         c.reset(input);
                     }
-                    let was = carry.map(|share| (share, c.clone()));
-                    c.step(input, &self.colliders, &self.parent, hands);
-                    // A chain drawn behind its step takes the load step whole: drawn into it, that is where the SDK draws it.
-                    if let Some((share, was)) = was.filter(|_| !c.drawn_behind) {
-                        for (b, from) in c.bones.iter_mut().zip(&was.bones) {
-                            *b = from.lerp(b, share);
-                        }
-                        for (w, from) in c.world.iter_mut().zip(&was.world) {
-                            *w = from.lerp(w, share);
+                    match carry {
+                        Some(share) => c.step_share(input, &self.colliders, &self.parent, hands, share),
+                        None => {
+                            c.step(input, &self.colliders, &self.parent, hands);
+                            if returns {
+                                c.step_share(input, &self.colliders, &self.parent, hands, FIRST_FRAME_CARRY);
+                            }
                         }
                     }
                     Motion::Running
@@ -802,12 +833,12 @@ impl PhysBones {
         }
     }
 
-    /// Carries every running chain [`LOAD_CARRY`] of a step further at `frame`, the file's pose, and a whole step more for
+    /// Carries every running chain [`FIRST_FRAME_CARRY`] of a step further at `frame`, the file's pose, and a whole step more for
     /// each of the `standing` frames the avatar stood loaded before its first evaluated one, and keeps the clock where it
     /// is: the step a fifth longer than the rest that Unity's first frame after load takes, and the SDK's step on each
     /// frame after it.
     pub(crate) fn carry_load(&mut self, frame: &Frame, standing: u32) {
-        self.step_chains(&mut frame.clone(), &[], Some(LOAD_CARRY));
+        self.step_chains(&mut frame.clone(), &[], Some(FIRST_FRAME_CARRY));
         for _ in 0..standing {
             self.step_chains(&mut frame.clone(), &[], None);
         }
@@ -1000,7 +1031,7 @@ impl Chain {
     fn local(&self, frame: &Frame, bone: usize) -> Transform {
         let bone = &self.bones[bone];
         match bone.node {
-            Some(n) if self.animated => frame.locals.get(n).copied().unwrap_or(bone.rest_local),
+            Some(n) if bone.follows => frame.locals.get(n).copied().unwrap_or(bone.rest_local),
             _ => bone.rest_local,
         }
     }
@@ -1013,12 +1044,18 @@ impl Chain {
         }
     }
 
-    /// Makes the pose the bones hold in `frame` their rest pose, as the SDK does when it starts a stopped chain again.
-    fn rest_where_held(&mut self, frame: &Frame) {
+    /// Makes the pose the bones hold in `frame` their rest, as the SDK does when a chain comes on. A stopped chain's bone
+    /// that `animated` does not mark keeps that rest from then on, even in an animated chain.
+    fn rest_where_held(&mut self, frame: &Frame, animated: &[bool]) {
+        let frozen = self.motion == Motion::Frozen;
+        // A posed chain hangs where its pose holds it, measured from the rest it was posed at.
+        if frozen && self.posed.is_some() {
+            return;
+        }
         for b in &mut self.bones {
-            if let Some(held) = b.node.and_then(|n| frame.locals.get(n)) {
-                b.rest_local = *held;
-            }
+            let Some(n) = b.node else { continue };
+            b.rest_local = frame.locals.get(n).copied().unwrap_or(b.rest_local);
+            b.follows = self.animated && !(frozen && !animated.get(n).copied().unwrap_or(false));
         }
     }
 
@@ -1049,6 +1086,21 @@ impl Chain {
         match self.bones[i].parent {
             None => self.rest[0],
             Some(p) => Transform { translation: self.bones[i].shown, ..self.world[p].mul(&local) },
+        }
+    }
+
+    /// Steps `share` of a step. A chain drawn behind its step takes a whole one, which draws it where the SDK does.
+    fn step_share(&mut self, frame: &Frame, colliders: &[ColliderAt], parent: &[Option<usize>], hands: &[Touch], share: f32) {
+        let was = self.clone();
+        self.step(frame, colliders, parent, hands);
+        if self.drawn_behind {
+            return;
+        }
+        for (b, from) in self.bones.iter_mut().zip(&was.bones) {
+            *b = from.lerp(b, share);
+        }
+        for (w, from) in self.world.iter_mut().zip(&was.world) {
+            *w = from.lerp(w, share);
         }
     }
 
@@ -1299,7 +1351,11 @@ impl Chain {
             }
             _ => Vec3::ZERO,
         };
-        let pose_carry = (carry - world_carry - parent_immobile_turn) * (1.0 - carried_by_immobile);
+        let own_carry = carry - world_carry - parent_immobile_turn;
+        let pose_change = moved.point(origin) - origin - world_carry - parent_immobile_turn;
+        let snapped = moved.rotation.angle_between(root_motion.rotation) > SNAP;
+        let posed = pose_change.lerp(own_carry, if snapped { 1.0 } else { SWING_AS_POSE });
+        let pose_carry = own_carry - posed * carried_by_immobile;
         let (carried, into_velocity) = match self.integration {
             IntegrationType::Simplified => (Vec3::ZERO, Vec3::ZERO),
             IntegrationType::Advanced => (
@@ -1560,8 +1616,19 @@ const UNTOUCHED_STEPS: u32 = 2;
 /// timestep, 0.02 s, 1.2 steps. On the probe scene's first recorded frame, a step after that, its gravity chains and its
 /// chains whose root starts inside a collider are where 2.2 steps take them: with the load frame 1.1, 1.15, 1.25 or 1.3
 /// steps long the gravity chains are 6, 4, 2 and 5 times as far off as at 1.2. A clock that stays 0.2 steps ahead after
-/// it misses the jump cases.
-const LOAD_CARRY: f32 = 0.2;
+/// it misses the jump cases. A chain switched on later takes as long a first step: on the switch probe each runs 0.2 steps
+/// ahead of one that takes a whole step.
+const FIRST_FRAME_CARRY: f32 = 0.2;
+
+/// The share of a parent's own swing (its movement beyond what the change of pose gave it) that all-motion immobile takes from what
+/// stiffness carries of it. With all of it taken, the switch probe's long stiff chains under a swinging parent are 5 to 8%
+/// off; the probe's chains miss least at 0.1, by 20% less than at 0.
+const SWING_AS_POSE: f32 = 0.1;
+
+/// The turn in one step, in radians (5°), past which all of a parent's movement counts as its change of pose, which a
+/// chain's limit or pull keeps it from following whole: the probe's limited chains whose parent turns 45° in one step are 1.3%
+/// off on the next frame without it. 2° measures the same.
+const SNAP: f32 = 0.0873;
 
 /// How fast advanced integration's carry nears all of the parent's movement as stiffness rises.
 const CARRY_EXPONENT: f32 = 1.6;

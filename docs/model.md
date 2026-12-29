@@ -123,8 +123,8 @@ natively, as a Godot extension, or compiled to WebAssembly. A runtime does not r
   from its parent: at the segment's point nearest the hand's
   point nearest the bone's end, but no nearer the parent than the bone's radius, and the bone's end moves by all of
   the push that frees that point. Under simplified integration 0.8 of that push stays out of the bone's next
-  velocity; under advanced integration none does. A chain's own collider pushes it only while the collider's object is
-  active in the hierarchy. Of two components on one root, the first in
+  velocity; under advanced integration none does. A chain's own collider pushes it only while the object that holds the
+  collider's component is active in the hierarchy, whatever the state of the transform that places it. Of two components on one root, the first in
   the model poses the bones and the second does nothing, as the SDK's simulation of corpus 2 shows.
 - Constraints and contacts: all six constraint kinds; contacts between the avatar, other avatars and hands, driving
   receiver parameters.

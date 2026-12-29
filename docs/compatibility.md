@@ -111,7 +111,7 @@ row says otherwise.
 | PhysBone parameters (`_IsGrabbed`, `_IsPosed`, `_Angle`, `_Stretch`, `_Squish`) | **approximate** | Written into the animator | `physbones: angle_stretch_and_squish_parameters`, `grabs_poses_and_their_filters` | — |
 | PhysBone grabbing and posing | **host** | Filters and motion are the core's; the host says who grabs where | `physbones: grabs_poses_and_their_filters`, `filters_decide_by_toucher` | — |
 | PhysBone static freeze axis | **unsupported** | Ignored | — | file: "physbone staticFreezeAxis" |
-| Clips that animate a PhysBone | **approximate** | Turning it on or off works; every other field keeps the authored value | `physbones: a_chain_started_again_rests_where_it_was_held` | **Not reported** |
+| Clips that animate a PhysBone | **approximate** | Turning it on or off works; every other field keeps the authored value | `physbones: a_chain_started_again_rests_where_it_was_held`, `chains_switched_off_and_on_again` | **Not reported** |
 | PhysBone colliders: sphere, capsule, plane, inside bounds, bones as spheres | **approximate** | Push within the stated bounds | `physbones: chains_starting_against_a_collider`, `sibling_chains_inside_a_sphere`, `a_collider_placed_on_another_object_pushes_while_its_own_is_active` | — |
 | PhysBone collider disabled in the editor | **unsupported** | **Pushes as if enabled** | — | **Not reported** |
 | PhysBone collider, global collision | **unsupported** | Pushes only the chains that list it | — | file: "physbone collider global collision" |

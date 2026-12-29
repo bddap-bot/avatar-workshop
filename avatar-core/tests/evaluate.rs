@@ -143,6 +143,131 @@ fn another_avatars_hands_push_what_allows_others() {
     assert!(run(false, &[]) == run(false, &hands), "a hand that the chain refuses moved its tip");
 }
 
+/// A pose a host's animation writes over a stopped chain's bones, beyond what the core's animator would, is the pose they
+/// stand in and, once the chain is on again, its rest.
+#[test]
+fn a_pose_written_over_a_stopped_chain_is_its_rest_when_it_returns() {
+    let mut avatar = fixture();
+    let c = 0;
+    avatar.model.physbones[c].gravity.value = 0.0;
+    avatar.model.physbones[c].reset_when_disabled = false;
+    let mut ev = Evaluator::new(&avatar).unwrap();
+    ev.evaluate(&input(0.0));
+    let mut locals = ev.output().locals.clone();
+    let active = vec![true; locals.len()];
+    let bone = ev.physbones().bones(c).nth(1).unwrap();
+    let turned = Transform { rotation: glam::Quat::from_rotation_x(0.3) * locals[bone].rotation, ..locals[bone] };
+    let mut frame = |on: bool, locals: &[Transform], written: &[usize]| {
+        let mut flags = vec![true; avatar.model.physbones.len()];
+        flags[c] = on;
+        let written: Vec<bool> = (0..locals.len()).map(|n| written.contains(&n)).collect();
+        ev.evaluate_animated(&input(1.0 / 60.0), &Animated { locals, active: &active, physbones: &flags, fields: &[], written: &written }).locals[bone].rotation
+    };
+    frame(true, &locals, &[]);
+    let stopped = frame(false, &locals, &[]);
+    locals[bone] = turned;
+    assert!(frame(false, &locals, &[]).angle_between(stopped) < 1e-5, "a pose nothing wrote reached the stopped chain");
+    assert!(frame(false, &locals, &[bone]).angle_between(turned.rotation) < 1e-5, "a written pose did not reach the stopped chain");
+    assert!(frame(false, &locals, &[]).angle_between(turned.rotation) < 1e-5, "the chain dropped the written pose a frame later");
+    let returned = (0..60).map(|_| frame(true, &locals, &[])).last().unwrap();
+    assert!(returned.angle_between(turned.rotation) < 1e-3, "the chain returned to rest {} rad from the written pose", returned.angle_between(turned.rotation));
+}
+
+/// An animated chain that hung while it was off still rests on the pose the host gives its bones once it is back on.
+#[test]
+fn an_animated_chain_back_on_follows_the_hosts_poses() {
+    let mut avatar = fixture();
+    let c = 0;
+    avatar.model.physbones[c].gravity.value = 0.0;
+    avatar.model.physbones[c].reset_when_disabled = false;
+    avatar.model.physbones[c].is_animated = true;
+    let mut ev = Evaluator::new(&avatar).unwrap();
+    ev.evaluate(&input(0.0));
+    let (locals, space) = (ev.output().locals.clone(), ev.output().space.clone());
+    let active = vec![true; locals.len()];
+    let bone = ev.physbones().bones(c).next().unwrap();
+    assert!(!ev.physbones().animates(bone), "the fixture's controller poses the chain's root");
+    let mut frame = |on: bool, turn: f32| {
+        let mut flags = vec![true; avatar.model.physbones.len()];
+        flags[c] = on;
+        let poses = [(bone, Transform { rotation: glam::Quat::from_rotation_x(turn) * space[bone].rotation, ..space[bone] })];
+        let animated = Animated { locals: &locals, active: &active, physbones: &flags, fields: &[], written: &vec![false; locals.len()] };
+        ev.evaluate_animated(&Input { poses: &poses, ..input(1.0 / 60.0) }, &animated).space[bone].rotation
+    };
+    for k in 0..30 {
+        frame(!(10..20).contains(&k), 0.0);
+    }
+    let turned = (0..120).map(|_| frame(true, 0.3)).last().unwrap();
+    let off = turned.angle_between(glam::Quat::from_rotation_x(0.3) * space[bone].rotation);
+    assert!(off < 1e-2, "the chain's root stands {off} rad from the pose the host turned it to");
+}
+
+/// A chain that returns between a 120 Hz host's steps is drawn from the pose animation then has it in, not the one it left.
+#[test]
+fn a_chain_back_on_between_steps_is_drawn_from_its_current_pose() {
+    let mut avatar = fixture();
+    let c = 0;
+    avatar.model.physbones[c].gravity.value = 0.0;
+    avatar.model.physbones[c].reset_when_disabled = true;
+    let mut ev = Evaluator::new(&avatar).unwrap();
+    ev.evaluate(&input(0.0));
+    let mut locals = ev.output().locals.clone();
+    let active = vec![true; locals.len()];
+    let bone = ev.physbones().bones(c).nth(1).unwrap();
+    let mut frame = |on: bool, locals: &[Transform]| {
+        let mut flags = vec![true; avatar.model.physbones.len()];
+        flags[c] = on;
+        ev.evaluate_animated(&input(1.0 / 120.0), &Animated { locals, active: &active, physbones: &flags, fields: &[], written: &vec![false; locals.len()] }).locals[bone].rotation
+    };
+    (0..9).for_each(|_| drop(frame(true, &locals)));
+    (0..10).for_each(|_| drop(frame(false, &locals)));
+    locals[bone].rotation = glam::Quat::from_rotation_x(0.3) * locals[bone].rotation;
+    (0..10).for_each(|_| drop(frame(false, &locals)));
+    for k in 0..6 {
+        let off = frame(true, &locals).angle_between(locals[bone].rotation);
+        assert!(off < 1e-2, "{off} rad from its pose {k} frames after it came on");
+    }
+}
+
+/// A chain posed by a hand is where it was posed after it has been switched off and on again.
+#[test]
+fn a_posed_chain_returns_where_it_was_posed() {
+    let mut avatar = fixture();
+    let c = avatar.model.physbones.iter().position(|p| p.parameter.as_deref() == Some("Tail")).unwrap();
+    avatar.model.physbones[c].reset_when_disabled = false;
+    avatar.model.physbones[c].posing.allow_self = true;
+    for rate in [60.0, 120.0] {
+        let mut ev = Evaluator::new(&avatar).unwrap();
+        ev.evaluate(&input(0.0));
+        let rest = ev.output().locals.clone();
+        let active = vec![true; rest.len()];
+        let bones: Vec<usize> = ev.physbones().bones(c).collect();
+        let tip = *bones.last().unwrap();
+        let frame = |ev: &mut Evaluator, on: bool| {
+            let mut flags = vec![true; avatar.model.physbones.len()];
+            flags[c] = on;
+            ev.evaluate_animated(&input(1.0 / rate), &Animated { locals: &rest, active: &active, physbones: &flags, fields: &[], written: &vec![false; rest.len()] }).space.clone()
+        };
+        let at = frame(&mut ev, true)[tip].translation;
+        assert!(ev.grab(c, tip, at, Toucher::Wearer));
+        ev.hold(c, at + glam::Vec3::new(0.1, 0.1, 0.0));
+        (0..60).for_each(|_| drop(frame(&mut ev, true)));
+        ev.release(c, true, Toucher::Wearer);
+        let posed = (0..60).map(|_| frame(&mut ev, true)).last().unwrap();
+        assert!(ev.physbones().parameters(c).is_posed && posed[tip].translation.distance(at) > 0.03, "the chain was not posed");
+        for _ in 0..2 {
+            (0..3).for_each(|_| drop(frame(&mut ev, false)));
+            for k in 0..60 {
+                let back = frame(&mut ev, true);
+                for &n in &bones {
+                    let off = back[n].translation.distance(posed[n].translation);
+                    assert!(off < 1e-3, "at {rate} Hz node {n} is {off} m from where it was posed {k} frames after it came on");
+                }
+            }
+        }
+    }
+}
+
 /// A PhysBone disabled mid-swing leaves the bones it posed where its last step put them, as Unity leaves a transform
 /// nothing writes, and goes back to its animated pose only when it resets on disable.
 #[test]
@@ -160,7 +285,7 @@ fn a_disabled_chain_holds_its_last_pose() {
         let active = vec![true; rest.len()];
         let root = |k: usize| Transform { translation: glam::Vec3::new(0.0, 0.0, k.min(20) as f32 * 0.05), ..Transform::IDENTITY };
         let frame = |ev: &mut Evaluator, k: usize, flags: &[bool]| {
-            let animated = Animated { locals: &rest, active: &active, physbones: flags, fields: &[] };
+            let animated = Animated { locals: &rest, active: &active, physbones: flags, fields: &[], written: &vec![false; rest.len()] };
             ev.evaluate_animated(&Input { root: root(k), ..input(1.0 / 60.0) }, &animated).locals.clone()
         };
         let mut last = vec![];

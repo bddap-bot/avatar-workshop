@@ -47,6 +47,8 @@ pub struct Animated<'a> {
     pub physbones: &'a [bool],
     /// The constraint and contact fields animation sets.
     pub fields: &'a [(Field, f32)],
+    /// Whether animation set each node's local pose this frame.
+    pub written: &'a [bool],
 }
 
 /// One frame's result. Blendshapes, material properties and slots are those the animator binds.
@@ -434,8 +436,8 @@ impl Evaluator {
         for (i, f) in &self.fields {
             set_field(&mut self.constraints, &mut self.contacts, f, values[*i]);
         }
-        self.start(input, &active, &physbones);
-        self.dynamics(input, locals, active, &physbones);
+        self.start(input);
+        self.dynamics(input, locals, active, &physbones, &[]);
         let values = self.animator.values();
         for (i, r) in &self.renderer_enabled {
             self.output.renderers[*r] = values[*i] != 0.0;
@@ -446,17 +448,18 @@ impl Evaluator {
     }
 
     /// Evaluates a frame from what the host's animation left instead of the core's animator, which does not run:
-    /// the renderers and the animator-bound output stay as authored. A frozen chain keeps its pose on what the core's
-    /// own controller does not write, so the host's animation is taken to write what that controller does.
+    /// the renderers and the animator-bound output stay as authored. The host's animation is taken to write what the
+    /// core's own controller does and `written`; a frozen chain keeps its other bones' pose.
     pub fn evaluate_animated(&mut self, input: &Input, animated: &Animated) -> &Output {
         let count = self.nodes.parent.len();
         assert!(animated.locals.len() == count && animated.active.len() == count, "animation leaves {} locals and {} active flags for {count} nodes", animated.locals.len(), animated.active.len());
+        assert_eq!(animated.written.len(), count, "a written flag for each node");
         assert_eq!(animated.physbones.len(), self.authored_enabled.len(), "a PhysBone flag for each PhysBone");
         for (f, v) in animated.fields {
             set_field(&mut self.constraints, &mut self.contacts, f, *v);
         }
-        self.start(input, animated.active, animated.physbones);
-        self.dynamics(input, animated.locals.to_vec(), animated.active.to_vec(), animated.physbones);
+        self.start(input);
+        self.dynamics(input, animated.locals.to_vec(), animated.active.to_vec(), animated.physbones, animated.written);
         self.bend(input);
         &self.output
     }
@@ -469,10 +472,12 @@ impl Evaluator {
         self.output.plugs.clone_from_slice(self.sps.frames());
     }
 
-    fn start(&mut self, input: &Input, active: &[bool], enabled: &[bool]) {
+    /// Loads the avatar at the file's pose with what the file has switched on: the SDK's chains take their first step
+    /// before animation first writes.
+    fn start(&mut self, input: &Input) {
         if !self.physbones.started() {
             let o = &self.output;
-            let file = Frame { root: input.root, nodes: o.space.clone(), locals: o.locals.clone(), active: active.to_vec(), enabled: enabled.to_vec(), hands: vec![] };
+            let file = Frame { root: input.root, nodes: o.space.clone(), locals: o.locals.clone(), active: self.authored_active.clone(), enabled: self.authored_enabled.clone(), hands: vec![] };
             self.physbones.advance(0.0, file.clone());
             self.physbones.advance(STEP, file.clone());
             self.physbones.carry_load(&file, self.standing);
@@ -490,8 +495,10 @@ impl Evaluator {
         }
     }
 
-    fn dynamics(&mut self, input: &Input, mut locals: Vec<Transform>, active: Vec<bool>, enabled: &[bool]) {
+    fn dynamics(&mut self, input: &Input, mut locals: Vec<Transform>, active: Vec<bool>, enabled: &[bool], written: &[bool]) {
         let none = vec![false; self.physbone_parameters.len()];
+        let animated: Vec<Transform> = if written.is_empty() { vec![] } else { locals.clone() };
+        self.physbones.hold_written(written, &animated);
         self.freeze_stopped(&mut locals, &none);
         // Poses and constraints write over a frozen bone as over any transform; only a chain frozen by this advance has
         // not yet stood under them.
@@ -507,6 +514,8 @@ impl Evaluator {
         let frame = Frame { root: input.root, nodes, locals: locals.clone(), active: active.clone(), enabled: enabled.to_vec(), hands: input.hands.to_vec() };
         self.root = input.root;
         self.physbones.advance(input.dt, frame);
+        self.physbones.hold_written(written, &animated);
+        self.physbones.follow(|n| moved[n] || posed[n].is_some() || written.get(n) == Some(&true));
         self.freeze_stopped(&mut locals, &frozen);
         for c in (0..self.physbone_parameters.len()).filter(|&c| self.physbones.motion(c) == Motion::Running) {
             for (n, l) in self.physbones.bones(c).zip(self.physbones.local(c)) {

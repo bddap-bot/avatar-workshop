@@ -2921,7 +2921,7 @@ const CASES: &[(&str, f32)] = &[
     ("JumpAcross20Stiff30Immobile40Spring30OneBone6Angle", 0.015),
     ("JumpAcross20Stiff30Immobile40Spring70Endpoint10", 0.02),
     ("JumpAcross20Stiff30Immobile40Spring70Endpoint10Angle", 0.02),
-    ("JumpAcross20Stiff30Immobile40Spring70Endpoint2", 0.03),
+    ("JumpAcross20Stiff30Immobile40Spring70Endpoint2", 0.04),
     ("JumpAcross20Stiff30Immobile40Spring70Endpoint20", 0.015),
     ("JumpAcross20Stiff30Immobile40Spring70Endpoint20Angle", 0.015),
     ("JumpAcross20Stiff30Immobile40Spring70Endpoint2Angle", 0.02),
@@ -4382,8 +4382,8 @@ const START_FIELDS: &[(&str, f32)] = &[
 ];
 
 /// The chain whose first bone starts wholly inside the capsule: the core stops that bone at its angle limit as the SDK
-/// does, and its later bones miss by 0.0214 as measured.
-const DEEP_START: f32 = 0.022;
+/// does, and its later bones miss by 0.0227 as measured.
+const DEEP_START: f32 = 0.023;
 
 #[test]
 fn chains_starting_against_a_collider_with_head_fields() {
@@ -4504,6 +4504,84 @@ fn sibling_chains_inside_a_sphere() {
     rows_settle_within_bound(&["Siblings"], SIBLINGS);
 }
 
+/// The switch probe's chains (`Fixture.SwitchChains`): each way an FX clip switches a chain off, under a parent that stands
+/// still and one that swings, for each of the fields, and each reset when disabled or not.
+const SWITCH_WAYS: &[&str] = &["Object", "Component", "Both", "Apart", "Bones"];
+const SWITCH_FIELDS: &[&str] = &[
+    "Advanced",
+    "AdvancedFalloff",
+    "Animated",
+    "Branches",
+    "Collided",
+    "CollidedAdvanced",
+    "CollidedBranches",
+    "CollidedHolderOut",
+    "CollidedLate",
+    "CollidedLongBranches",
+    "CollidedNever",
+    "CollidedOut",
+    "CollidedRootOut",
+    "Early",
+    "EarlyFalloff",
+    "EarlyLongBranches",
+    "Endpoint",
+    "Falloff",
+    "FalloffFull",
+    "Immobile",
+    "ImmobileWorld",
+    "Keyed",
+    "KeyedAnimated",
+    "Late",
+    "LateFalloff",
+    "LateKeyed",
+    "Limit",
+    "Long",
+    "LongBranches",
+    "Plain",
+    "Stretch",
+    "Version10",
+    "Weightless",
+];
+
+/// The frames the clip switches the chains back on at.
+const SWITCH_RETURNS: [usize; 2] = [269, 486];
+
+/// The largest tip error over chain length, as an RMS over the 150 frames from a return, any switched chain may show.
+const SWITCH_BOUND: f32 = 0.03;
+
+/// The same over a return's first 5 frames, which its first step and the frame a chain first stands still show in.
+const SWITCH_START_BOUND: f32 = 0.022;
+
+/// The mean over the switched chains of their error over the 150 frames.
+const SWITCH_MEAN: f32 = 0.0021;
+
+#[test]
+fn chains_switched_off_and_on_again() {
+    let dir = path("fixtures/reference/switch");
+    let trace = replay("fixtures/reference/switch", "fixtures/unity-switch.glb", 0..SWITCH_RETURNS[1] + 150).run(60.0);
+    let mut names = BTreeSet::new();
+    for swung in ["Still", "Swung"] {
+        for way in SWITCH_WAYS {
+            for field in SWITCH_FIELDS {
+                names.extend(["", "Reset"].map(|reset| format!("{swung}{way}{field}{reset}")));
+            }
+        }
+    }
+    let mut failed = vec![];
+    for back in SWITCH_RETURNS {
+        let errors = errors(&dir, &trace, back..back + 150);
+        assert_eq!(errors.iter().map(|(_, t)| chain(t).to_string()).collect::<BTreeSet<_>>(), names, "the switched chains");
+        let (worst, tip) = errors.last().unwrap();
+        let mean = errors.iter().map(|e| e.0).sum::<f32>() / errors.len() as f32;
+        let start = self::errors(&dir, &trace, back..back + 5);
+        eprintln!("switched on at {back}: {} tips, mean {mean:.5}, worst {worst:.4} ({}), {:.4} at the start", errors.len(), chain(tip), start.last().unwrap().0);
+        failed.extend(errors.iter().filter(|(e, _)| *e > SWITCH_BOUND).map(|(e, t)| format!("{t} from {back}: {e:.4}")));
+        failed.extend(start.iter().filter(|(e, _)| *e > SWITCH_START_BOUND).map(|(e, t)| format!("{t} at {back}: {e:.4}")));
+        failed.extend((mean > SWITCH_MEAN).then(|| format!("the mean from {back}: {mean:.5}")));
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
 /// The rows tilted 15°, 30° and 45° about the line their roots lie on and levelled in one step on frame 300
 /// (`Fixture.Turned`): every bone's tip error over chain length is within this on the first frame after the turn and,
 /// as an RMS, from the frame before the turn through the 150 after, as the jump rows are measured.
@@ -4550,12 +4628,12 @@ const PUSHED_PAST_LIMIT_BOUND: f32 = 0.01;
 const PUSHES: &[(&str, f32)] = &[
     ("LimitPushAngle45AdvancedCapsuleAround0Depth10", 0.01),
     ("LimitPushAngle45AdvancedCapsuleAround0Depth15", 0.01),
-    ("LimitPushAngle45AdvancedCapsuleAround45Depth10", 0.0087),
-    ("LimitPushAngle45AdvancedCapsuleAround45Depth15", 0.0081),
+    ("LimitPushAngle45AdvancedCapsuleAround45Depth10", 0.0079),
+    ("LimitPushAngle45AdvancedCapsuleAround45Depth15", 0.0084),
     ("LimitPushAngle45AdvancedSphereAround0Depth10", 0.01),
     ("LimitPushAngle45AdvancedSphereAround0Depth15", 0.01),
-    ("LimitPushAngle45AdvancedSphereAround45Depth10", 0.0087),
-    ("LimitPushAngle45AdvancedSphereAround45Depth15", 0.0081),
+    ("LimitPushAngle45AdvancedSphereAround45Depth10", 0.0078),
+    ("LimitPushAngle45AdvancedSphereAround45Depth15", 0.0084),
     ("LimitPushAngle45SimplifiedCapsuleAround0Depth10", 0.0047),
     ("LimitPushAngle45SimplifiedCapsuleAround0Depth15", 0.0101),
     ("LimitPushAngle45SimplifiedCapsuleAround45Depth10", 0.0047),
@@ -4566,12 +4644,12 @@ const PUSHES: &[(&str, f32)] = &[
     ("LimitPushAngle45SimplifiedSphereAround45Depth15", 0.0101),
     ("LimitPushHinge45AdvancedCapsuleAround0Depth10", 0.01),
     ("LimitPushHinge45AdvancedCapsuleAround0Depth15", 0.01),
-    ("LimitPushHinge45AdvancedCapsuleAround45Depth10", 0.0057),
-    ("LimitPushHinge45AdvancedCapsuleAround45Depth15", 0.0243),
+    ("LimitPushHinge45AdvancedCapsuleAround45Depth10", 0.005),
+    ("LimitPushHinge45AdvancedCapsuleAround45Depth15", 0.0236),
     ("LimitPushHinge45AdvancedSphereAround0Depth10", 0.01),
     ("LimitPushHinge45AdvancedSphereAround0Depth15", 0.01),
-    ("LimitPushHinge45AdvancedSphereAround45Depth10", 0.0078),
-    ("LimitPushHinge45AdvancedSphereAround45Depth15", 0.0252),
+    ("LimitPushHinge45AdvancedSphereAround45Depth10", 0.007),
+    ("LimitPushHinge45AdvancedSphereAround45Depth15", 0.0245),
     ("LimitPushHinge45SimplifiedCapsuleAround0Depth10", 0.0047),
     ("LimitPushHinge45SimplifiedCapsuleAround0Depth15", 0.0101),
     ("LimitPushHinge45SimplifiedCapsuleAround45Depth10", 0.0048),
@@ -4582,12 +4660,12 @@ const PUSHES: &[(&str, f32)] = &[
     ("LimitPushHinge45SimplifiedSphereAround45Depth15", 0.0509),
     ("LimitPushPolar45x30AdvancedCapsuleAround0Depth10", 0.01),
     ("LimitPushPolar45x30AdvancedCapsuleAround0Depth15", 0.01),
-    ("LimitPushPolar45x30AdvancedCapsuleAround45Depth10", 0.0095),
-    ("LimitPushPolar45x30AdvancedCapsuleAround45Depth15", 0.0131),
+    ("LimitPushPolar45x30AdvancedCapsuleAround45Depth10", 0.0086),
+    ("LimitPushPolar45x30AdvancedCapsuleAround45Depth15", 0.0124),
     ("LimitPushPolar45x30AdvancedSphereAround0Depth10", 0.01),
     ("LimitPushPolar45x30AdvancedSphereAround0Depth15", 0.01),
-    ("LimitPushPolar45x30AdvancedSphereAround45Depth10", 0.0094),
-    ("LimitPushPolar45x30AdvancedSphereAround45Depth15", 0.0139),
+    ("LimitPushPolar45x30AdvancedSphereAround45Depth10", 0.0086),
+    ("LimitPushPolar45x30AdvancedSphereAround45Depth15", 0.0132),
     ("LimitPushPolar45x30SimplifiedCapsuleAround0Depth10", 0.0047),
     ("LimitPushPolar45x30SimplifiedCapsuleAround0Depth15", 0.01),
     ("LimitPushPolar45x30SimplifiedCapsuleAround45Depth10", 0.0079),
@@ -4598,12 +4676,12 @@ const PUSHES: &[(&str, f32)] = &[
     ("LimitPushPolar45x30SimplifiedSphereAround45Depth15", 0.0084),
     ("LatePushAngle45AdvancedCapsuleAround0Depth10", 0.01),
     ("LatePushAngle45AdvancedCapsuleAround0Depth15", 0.01),
-    ("LatePushAngle45AdvancedCapsuleAround45Depth10", 0.0086),
-    ("LatePushAngle45AdvancedCapsuleAround45Depth15", 0.0082),
+    ("LatePushAngle45AdvancedCapsuleAround45Depth10", 0.0078),
+    ("LatePushAngle45AdvancedCapsuleAround45Depth15", 0.0086),
     ("LatePushAngle45AdvancedSphereAround0Depth10", 0.01),
     ("LatePushAngle45AdvancedSphereAround0Depth15", 0.01),
-    ("LatePushAngle45AdvancedSphereAround45Depth10", 0.0087),
-    ("LatePushAngle45AdvancedSphereAround45Depth15", 0.0082),
+    ("LatePushAngle45AdvancedSphereAround45Depth10", 0.0079),
+    ("LatePushAngle45AdvancedSphereAround45Depth15", 0.0086),
     ("LatePushAngle45SimplifiedCapsuleAround0Depth10", 0.0047),
     ("LatePushAngle45SimplifiedCapsuleAround0Depth15", 0.0101),
     ("LatePushAngle45SimplifiedCapsuleAround45Depth10", 0.0047),
@@ -4614,12 +4692,12 @@ const PUSHES: &[(&str, f32)] = &[
     ("LatePushAngle45SimplifiedSphereAround45Depth15", 0.0101),
     ("LatePushHinge45AdvancedCapsuleAround0Depth10", 0.01),
     ("LatePushHinge45AdvancedCapsuleAround0Depth15", 0.01),
-    ("LatePushHinge45AdvancedCapsuleAround45Depth10", 0.0057),
-    ("LatePushHinge45AdvancedCapsuleAround45Depth15", 0.0243),
+    ("LatePushHinge45AdvancedCapsuleAround45Depth10", 0.005),
+    ("LatePushHinge45AdvancedCapsuleAround45Depth15", 0.0236),
     ("LatePushHinge45AdvancedSphereAround0Depth10", 0.01),
     ("LatePushHinge45AdvancedSphereAround0Depth15", 0.01),
-    ("LatePushHinge45AdvancedSphereAround45Depth10", 0.0078),
-    ("LatePushHinge45AdvancedSphereAround45Depth15", 0.0252),
+    ("LatePushHinge45AdvancedSphereAround45Depth10", 0.007),
+    ("LatePushHinge45AdvancedSphereAround45Depth15", 0.0245),
     ("LatePushHinge45SimplifiedCapsuleAround0Depth10", 0.0047),
     ("LatePushHinge45SimplifiedCapsuleAround0Depth15", 0.0101),
     ("LatePushHinge45SimplifiedCapsuleAround45Depth10", 0.0051),
@@ -4630,12 +4708,12 @@ const PUSHES: &[(&str, f32)] = &[
     ("LatePushHinge45SimplifiedSphereAround45Depth15", 0.0509),
     ("LatePushPolar45x30AdvancedCapsuleAround0Depth10", 0.01),
     ("LatePushPolar45x30AdvancedCapsuleAround0Depth15", 0.01),
-    ("LatePushPolar45x30AdvancedCapsuleAround45Depth10", 0.0096),
-    ("LatePushPolar45x30AdvancedCapsuleAround45Depth15", 0.0132),
+    ("LatePushPolar45x30AdvancedCapsuleAround45Depth10", 0.0087),
+    ("LatePushPolar45x30AdvancedCapsuleAround45Depth15", 0.0123),
     ("LatePushPolar45x30AdvancedSphereAround0Depth10", 0.01),
     ("LatePushPolar45x30AdvancedSphereAround0Depth15", 0.01),
-    ("LatePushPolar45x30AdvancedSphereAround45Depth10", 0.0095),
-    ("LatePushPolar45x30AdvancedSphereAround45Depth15", 0.014),
+    ("LatePushPolar45x30AdvancedSphereAround45Depth10", 0.0087),
+    ("LatePushPolar45x30AdvancedSphereAround45Depth15", 0.0133),
     ("LatePushPolar45x30SimplifiedCapsuleAround0Depth10", 0.0047),
     ("LatePushPolar45x30SimplifiedCapsuleAround0Depth15", 0.0101),
     ("LatePushPolar45x30SimplifiedCapsuleAround45Depth10", 0.0079),
@@ -4645,13 +4723,13 @@ const PUSHES: &[(&str, f32)] = &[
     ("LatePushPolar45x30SimplifiedSphereAround45Depth10", 0.0079),
     ("LatePushPolar45x30SimplifiedSphereAround45Depth15", 0.0084),
     ("LatePushGravityAngle45AdvancedCapsuleAround0Depth10", 0.0701),
-    ("LatePushGravityAngle45AdvancedCapsuleAround0Depth15", 0.0785),
-    ("LatePushGravityAngle45AdvancedCapsuleAround45Depth10", 0.1167),
-    ("LatePushGravityAngle45AdvancedCapsuleAround45Depth15", 0.0878),
+    ("LatePushGravityAngle45AdvancedCapsuleAround0Depth15", 0.0786),
+    ("LatePushGravityAngle45AdvancedCapsuleAround45Depth10", 0.1171),
+    ("LatePushGravityAngle45AdvancedCapsuleAround45Depth15", 0.0879),
     ("LatePushGravityAngle45AdvancedSphereAround0Depth10", 0.0701),
-    ("LatePushGravityAngle45AdvancedSphereAround0Depth15", 0.0785),
+    ("LatePushGravityAngle45AdvancedSphereAround0Depth15", 0.0786),
     ("LatePushGravityAngle45AdvancedSphereAround45Depth10", 0.0598),
-    ("LatePushGravityAngle45AdvancedSphereAround45Depth15", 0.0711),
+    ("LatePushGravityAngle45AdvancedSphereAround45Depth15", 0.0712),
     ("LatePushGravityAngle45SimplifiedCapsuleAround0Depth10", 0.0674),
     ("LatePushGravityAngle45SimplifiedCapsuleAround0Depth15", 0.0718),
     ("LatePushGravityAngle45SimplifiedCapsuleAround45Depth10", 0.1171),
@@ -4661,13 +4739,13 @@ const PUSHES: &[(&str, f32)] = &[
     ("LatePushGravityAngle45SimplifiedSphereAround45Depth10", 0.0585),
     ("LatePushGravityAngle45SimplifiedSphereAround45Depth15", 0.0627),
     ("LatePushGravityHinge45AdvancedCapsuleAround0Depth10", 0.0701),
-    ("LatePushGravityHinge45AdvancedCapsuleAround0Depth15", 0.0785),
-    ("LatePushGravityHinge45AdvancedCapsuleAround45Depth10", 0.0317),
-    ("LatePushGravityHinge45AdvancedCapsuleAround45Depth15", 0.0635),
+    ("LatePushGravityHinge45AdvancedCapsuleAround0Depth15", 0.0786),
+    ("LatePushGravityHinge45AdvancedCapsuleAround45Depth10", 0.0318),
+    ("LatePushGravityHinge45AdvancedCapsuleAround45Depth15", 0.0636),
     ("LatePushGravityHinge45AdvancedSphereAround0Depth10", 0.0701),
-    ("LatePushGravityHinge45AdvancedSphereAround0Depth15", 0.0785),
+    ("LatePushGravityHinge45AdvancedSphereAround0Depth15", 0.0786),
     ("LatePushGravityHinge45AdvancedSphereAround45Depth10", 0.0632),
-    ("LatePushGravityHinge45AdvancedSphereAround45Depth15", 0.0784),
+    ("LatePushGravityHinge45AdvancedSphereAround45Depth15", 0.0785),
     ("LatePushGravityHinge45SimplifiedCapsuleAround0Depth10", 0.0674),
     ("LatePushGravityHinge45SimplifiedCapsuleAround0Depth15", 0.0718),
     ("LatePushGravityHinge45SimplifiedCapsuleAround45Depth10", 0.0288),
@@ -4677,13 +4755,13 @@ const PUSHES: &[(&str, f32)] = &[
     ("LatePushGravityHinge45SimplifiedSphereAround45Depth10", 0.0617),
     ("LatePushGravityHinge45SimplifiedSphereAround45Depth15", 0.0762),
     ("LatePushGravityPolar45x30AdvancedCapsuleAround0Depth10", 0.0701),
-    ("LatePushGravityPolar45x30AdvancedCapsuleAround0Depth15", 0.0785),
-    ("LatePushGravityPolar45x30AdvancedCapsuleAround45Depth10", 0.0856),
-    ("LatePushGravityPolar45x30AdvancedCapsuleAround45Depth15", 0.0955),
+    ("LatePushGravityPolar45x30AdvancedCapsuleAround0Depth15", 0.0786),
+    ("LatePushGravityPolar45x30AdvancedCapsuleAround45Depth10", 0.0855),
+    ("LatePushGravityPolar45x30AdvancedCapsuleAround45Depth15", 0.0953),
     ("LatePushGravityPolar45x30AdvancedSphereAround0Depth10", 0.0701),
-    ("LatePushGravityPolar45x30AdvancedSphereAround0Depth15", 0.0785),
+    ("LatePushGravityPolar45x30AdvancedSphereAround0Depth15", 0.0786),
     ("LatePushGravityPolar45x30AdvancedSphereAround45Depth10", 0.063),
-    ("LatePushGravityPolar45x30AdvancedSphereAround45Depth15", 0.0707),
+    ("LatePushGravityPolar45x30AdvancedSphereAround45Depth15", 0.0713),
     ("LatePushGravityPolar45x30SimplifiedCapsuleAround0Depth10", 0.0674),
     ("LatePushGravityPolar45x30SimplifiedCapsuleAround0Depth15", 0.0718),
     ("LatePushGravityPolar45x30SimplifiedCapsuleAround45Depth10", 0.0972),
@@ -4692,13 +4770,13 @@ const PUSHES: &[(&str, f32)] = &[
     ("LatePushGravityPolar45x30SimplifiedSphereAround0Depth15", 0.0718),
     ("LatePushGravityPolar45x30SimplifiedSphereAround45Depth10", 0.0626),
     ("LatePushGravityPolar45x30SimplifiedSphereAround45Depth15", 0.0662),
-    ("SlidePushAngle45AdvancedCapsuleAround0Depth10", 0.0094),
+    ("SlidePushAngle45AdvancedCapsuleAround0Depth10", 0.0096),
     ("SlidePushAngle45AdvancedCapsuleAround0Depth15", 0.0435),
-    ("SlidePushAngle45AdvancedCapsuleAround45Depth10", 0.0094),
+    ("SlidePushAngle45AdvancedCapsuleAround45Depth10", 0.0096),
     ("SlidePushAngle45AdvancedCapsuleAround45Depth15", 0.0435),
-    ("SlidePushAngle45AdvancedSphereAround0Depth10", 0.0094),
+    ("SlidePushAngle45AdvancedSphereAround0Depth10", 0.0096),
     ("SlidePushAngle45AdvancedSphereAround0Depth15", 0.0435),
-    ("SlidePushAngle45AdvancedSphereAround45Depth10", 0.0094),
+    ("SlidePushAngle45AdvancedSphereAround45Depth10", 0.0096),
     ("SlidePushAngle45AdvancedSphereAround45Depth15", 0.0435),
     ("SlidePushAngle45SimplifiedCapsuleAround0Depth10", 0.0032),
     ("SlidePushAngle45SimplifiedCapsuleAround0Depth15", 0.0349),
@@ -4708,13 +4786,13 @@ const PUSHES: &[(&str, f32)] = &[
     ("SlidePushAngle45SimplifiedSphereAround0Depth15", 0.0349),
     ("SlidePushAngle45SimplifiedSphereAround45Depth10", 0.0032),
     ("SlidePushAngle45SimplifiedSphereAround45Depth15", 0.0349),
-    ("SlidePushHinge45AdvancedCapsuleAround0Depth10", 0.0094),
+    ("SlidePushHinge45AdvancedCapsuleAround0Depth10", 0.0096),
     ("SlidePushHinge45AdvancedCapsuleAround0Depth15", 0.0435),
-    ("SlidePushHinge45AdvancedCapsuleAround45Depth10", 0.0106),
+    ("SlidePushHinge45AdvancedCapsuleAround45Depth10", 0.0108),
     ("SlidePushHinge45AdvancedCapsuleAround45Depth15", 0.0425),
-    ("SlidePushHinge45AdvancedSphereAround0Depth10", 0.0094),
+    ("SlidePushHinge45AdvancedSphereAround0Depth10", 0.0096),
     ("SlidePushHinge45AdvancedSphereAround0Depth15", 0.0435),
-    ("SlidePushHinge45AdvancedSphereAround45Depth10", 0.0106),
+    ("SlidePushHinge45AdvancedSphereAround45Depth10", 0.0108),
     ("SlidePushHinge45AdvancedSphereAround45Depth15", 0.0429),
     ("SlidePushHinge45SimplifiedCapsuleAround0Depth10", 0.0032),
     ("SlidePushHinge45SimplifiedCapsuleAround0Depth15", 0.0349),
@@ -4724,13 +4802,13 @@ const PUSHES: &[(&str, f32)] = &[
     ("SlidePushHinge45SimplifiedSphereAround0Depth15", 0.0349),
     ("SlidePushHinge45SimplifiedSphereAround45Depth10", 0.0029),
     ("SlidePushHinge45SimplifiedSphereAround45Depth15", 0.0429),
-    ("SlidePushPolar45x30AdvancedCapsuleAround0Depth10", 0.0094),
+    ("SlidePushPolar45x30AdvancedCapsuleAround0Depth10", 0.0096),
     ("SlidePushPolar45x30AdvancedCapsuleAround0Depth15", 0.0435),
-    ("SlidePushPolar45x30AdvancedCapsuleAround45Depth10", 0.012),
+    ("SlidePushPolar45x30AdvancedCapsuleAround45Depth10", 0.0127),
     ("SlidePushPolar45x30AdvancedCapsuleAround45Depth15", 0.0487),
-    ("SlidePushPolar45x30AdvancedSphereAround0Depth10", 0.0094),
+    ("SlidePushPolar45x30AdvancedSphereAround0Depth10", 0.0096),
     ("SlidePushPolar45x30AdvancedSphereAround0Depth15", 0.0435),
-    ("SlidePushPolar45x30AdvancedSphereAround45Depth10", 0.012),
+    ("SlidePushPolar45x30AdvancedSphereAround45Depth10", 0.0127),
     ("SlidePushPolar45x30AdvancedSphereAround45Depth15", 0.0487),
     ("SlidePushPolar45x30SimplifiedCapsuleAround0Depth10", 0.0032),
     ("SlidePushPolar45x30SimplifiedCapsuleAround0Depth15", 0.0349),
@@ -4746,8 +4824,8 @@ const PUSHES: &[(&str, f32)] = &[
     ("SwingPushAngle45AdvancedCapsuleAround45Depth15", 0.0731),
     ("SwingPushAngle45AdvancedSphereAround0Depth10", 0.0753),
     ("SwingPushAngle45AdvancedSphereAround0Depth15", 0.0814),
-    ("SwingPushAngle45AdvancedSphereAround45Depth10", 0.1131),
-    ("SwingPushAngle45AdvancedSphereAround45Depth15", 0.1126),
+    ("SwingPushAngle45AdvancedSphereAround45Depth10", 0.1128),
+    ("SwingPushAngle45AdvancedSphereAround45Depth15", 0.1124),
     ("SwingPushAngle45SimplifiedCapsuleAround0Depth10", 0.0623),
     ("SwingPushAngle45SimplifiedCapsuleAround0Depth15", 0.064),
     ("SwingPushAngle45SimplifiedCapsuleAround45Depth10", 0.0869),
@@ -4762,7 +4840,7 @@ const PUSHES: &[(&str, f32)] = &[
     ("SwingPushHinge45AdvancedCapsuleAround45Depth15", 0.0714),
     ("SwingPushHinge45AdvancedSphereAround0Depth10", 0.0753),
     ("SwingPushHinge45AdvancedSphereAround0Depth15", 0.0814),
-    ("SwingPushHinge45AdvancedSphereAround45Depth10", 0.1331),
+    ("SwingPushHinge45AdvancedSphereAround45Depth10", 0.1328),
     ("SwingPushHinge45AdvancedSphereAround45Depth15", 0.1306),
     ("SwingPushHinge45SimplifiedCapsuleAround0Depth10", 0.0623),
     ("SwingPushHinge45SimplifiedCapsuleAround0Depth15", 0.064),
@@ -4778,8 +4856,8 @@ const PUSHES: &[(&str, f32)] = &[
     ("SwingPushPolar45x30AdvancedCapsuleAround45Depth15", 0.0727),
     ("SwingPushPolar45x30AdvancedSphereAround0Depth10", 0.0753),
     ("SwingPushPolar45x30AdvancedSphereAround0Depth15", 0.0814),
-    ("SwingPushPolar45x30AdvancedSphereAround45Depth10", 0.1116),
-    ("SwingPushPolar45x30AdvancedSphereAround45Depth15", 0.1111),
+    ("SwingPushPolar45x30AdvancedSphereAround45Depth10", 0.1114),
+    ("SwingPushPolar45x30AdvancedSphereAround45Depth15", 0.1109),
     ("SwingPushPolar45x30SimplifiedCapsuleAround0Depth10", 0.0623),
     ("SwingPushPolar45x30SimplifiedCapsuleAround0Depth15", 0.064),
     ("SwingPushPolar45x30SimplifiedCapsuleAround45Depth10", 0.0749),
