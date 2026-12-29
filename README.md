@@ -342,6 +342,11 @@ A locked shader's material record lists as `live` the properties its code still 
 written the others in as constants while leaving them declared. `avatar-core/fixtures/unity-locked.glb` is the fixture
 exported with a material of each kind, and `cargo test --test contract` holds the list against whether Unity draws the
 material otherwise once each property is changed (`reference/Editor/LockedShader.cs` writes both, run as `MipLevels` is).
+A shader that Unity draws by its `Fallback`'s passes, having no subshader of its own that Unity can draw, is recorded with
+those passes' render state. A state bound to a property the shader does not declare is read from the global of that name.
+`avatar-core/fixtures/unity-panel.glb` is the fixture exported with a panel of `UI/Unlit/Transparent`, which needs both
+rules, and `cargo test --test contract` holds its record against what Unity draws of that shader
+(`reference/Editor/PanelShader.cs` writes both, run as `MipLevels` is).
 `avatar-core/fixtures/unity-synthetic.glb` is the `avatar.glb` of a [reference harness](#reference-harness)
 recording of the fixture, and `cargo test` reads it. `cargo run --example read -- <file.glb>...`, run in `avatar-core/`, reads exports and prints
 their sections and their `unsupported` report. Like every tool here that reads an avatar or its recording, it

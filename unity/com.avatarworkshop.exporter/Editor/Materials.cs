@@ -71,16 +71,16 @@ namespace AvatarWorkshop.Exporter
             Shaders.Add($"{shaderName} ({family})");
             if (family == "unknown") Drop("unknown shader " + shaderName);
             var saved = new SerializedObject(m).FindProperty("m_SavedProperties");
-            var found = new Dictionary<string, List<(ShaderPropertyType[] types, Obj value, float? number)>>();
-            void Add(string name, ShaderPropertyType[] types, Obj value, float? number = null)
+            var found = new Dictionary<string, List<(ShaderPropertyType[] types, Obj value)>>();
+            void Add(string name, ShaderPropertyType[] types, Obj value)
             {
-                if (!found.TryGetValue(name, out var list)) found[name] = list = new List<(ShaderPropertyType[], Obj, float?)>();
-                list.Add((types, value, number));
+                if (!found.TryGetValue(name, out var list)) found[name] = list = new List<(ShaderPropertyType[], Obj)>();
+                list.Add((types, value));
             }
             foreach (var (name, value) in Pairs(saved, "m_Floats"))
-                Add(name, new[] { ShaderPropertyType.Float, ShaderPropertyType.Range }, new Obj { { "float", value.floatValue } }, value.floatValue);
+                Add(name, new[] { ShaderPropertyType.Float, ShaderPropertyType.Range }, new Obj { { "float", value.floatValue } });
             foreach (var (name, value) in Pairs(saved, "m_Ints"))
-                Add(name, new[] { ShaderPropertyType.Int }, new Obj { { "int", value.intValue } }, value.intValue);
+                Add(name, new[] { ShaderPropertyType.Int }, new Obj { { "int", value.intValue } });
             foreach (var (name, value) in Pairs(saved, "m_Colors"))
             {
                 var c = value.colorValue;
@@ -99,7 +99,6 @@ namespace AvatarWorkshop.Exporter
                 Add(name, new[] { ShaderPropertyType.Texture }, new Obj { { "texture", tp } });
             }
             var props = new SortedDictionary<string, object>(StringComparer.Ordinal);
-            var floats = new Dictionary<string, float>();
             foreach (var kv in found)
             {
                 var kept = kv.Value[kv.Value.Count - 1];
@@ -110,12 +109,11 @@ namespace AvatarWorkshop.Exporter
                         foreach (var c in kv.Value) if (Array.IndexOf(c.types, shader.GetPropertyType(declared)) >= 0) kept = c;
                 }
                 props[kv.Key] = kept.value;
-                if (kept.number is float f) floats[kv.Key] = f;
             }
             var properties = new Obj();
             foreach (var kv in props) properties.Add(kv.Key, kv.Value);
 
-            var state = RenderState(shader, floats);
+            var state = RenderState(m);
             var record = new Obj { { "shader", family }, { "shaderName", shaderName } };
             if (ShaderVersion(shader, m) is string version) record.Add("version", version);
             record.Add("properties", properties);
@@ -252,14 +250,14 @@ namespace AvatarWorkshop.Exporter
         static readonly string[] Compare = { "always", "never", "less", "equal", "lessEqual", "greater", "notEqual", "greaterEqual", "always" };
 
         // The state of the pass that draws the material, as Unity parsed it from the shader (subshader-level
-        // state included), each value bound to a property read from the material's floats.
-        State RenderState(Shader shader, Dictionary<string, float> floats)
+        // state included), each value bound to a property read as the material holds it.
+        State RenderState(Material m)
         {
             var state = new State();
-            var pass = ParsedPass(shader);
+            var pass = ParsedPass(m.shader);
             if (pass == null)
             {
-                Drop("render state of shader " + (shader != null ? shader.name : "none") + " not readable");
+                Drop("render state of shader " + m.shader.name + " not readable");
                 return state;
             }
             int Value(string field, int unread)
@@ -268,8 +266,11 @@ namespace AvatarWorkshop.Exporter
                 var val = p?.FindPropertyRelative("val");
                 if (val == null) { Drop("render state field " + field + " not readable"); return unread; }
                 var name = p.FindPropertyRelative("name")?.stringValue;
-                if (!string.IsNullOrEmpty(name) && name != "<noninit>" && floats.TryGetValue(name, out float bound)) return (int)bound;
-                return (int)val.floatValue;
+                if (string.IsNullOrEmpty(name) || name == "<noninit>") return (int)val.floatValue;
+                int declared = m.shader.FindPropertyIndex(name);
+                // Unity takes what the shader does not declare from the global of that name, whatever the material saved.
+                if (declared < 0) return (int)Shader.GetGlobalFloat(name);
+                return m.shader.GetPropertyType(declared) == ShaderPropertyType.Int ? m.GetInteger(name) : (int)m.GetFloat(name);
             }
             int Ranged(string field, int unread, int max)
             {
@@ -311,7 +312,10 @@ namespace AvatarWorkshop.Exporter
             int sub = data != null ? data.ActiveSubshaderIndex : -1;
             var subshader = sub >= 0 ? data.ActiveSubshader : null;
             if (subshader == null || subshader.PassCount == 0) return null;
-            var parsed = new SerializedObject(shader).FindProperty($"m_ParsedForm.m_SubShaders.Array.data[{sub}].m_Passes");
+            var form = new SerializedObject(shader).FindProperty("m_ParsedForm");
+            // The subshaders past a shader's own are its fallback's.
+            if (sub >= data.SerializedSubshaderCount) return form?.FindPropertyRelative("m_FallbackName")?.stringValue is string fallback ? ParsedPass(Shader.Find(fallback)) : null;
+            var parsed = form?.FindPropertyRelative($"m_SubShaders.Array.data[{sub}].m_Passes");
             if (parsed == null || !parsed.isArray) return null;
             string Mode(int i) => subshader.GetPass(i).FindTagValue(new ShaderTagId("LightMode")).name;
             // A grab pass draws nothing; its state is unset, so taking it reads depth test always and no blend.

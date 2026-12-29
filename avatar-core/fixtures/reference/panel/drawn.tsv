@@ -1,0 +1,5 @@
+case	r	g	b
+facing the camera	0.5	0.25	0.5
+facing away	0.5	0.25	0.5
+another farther, drawn later	0.75	0.375	0.25
+an opaque black nearer	0	0	0

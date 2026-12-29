@@ -451,7 +451,7 @@ namespace AvatarWorkshop.Reference
             }
         }
 
-        static Texture2D GeneratedTexture(string path, int size, Func<int, int, UnityEngine.Color> pixel) => GeneratedTexture(path, size, size, pixel, null);
+        internal static Texture2D GeneratedTexture(string path, int size, Func<int, int, UnityEngine.Color> pixel) => GeneratedTexture(path, size, size, pixel, null);
 
         static Texture2D GeneratedTexture(string path, int width, int height, Func<int, int, UnityEngine.Color> pixel, Action<TextureImporter> import)
         {

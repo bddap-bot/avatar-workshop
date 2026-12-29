@@ -147,7 +147,7 @@ static func unported(record: Variant) -> bool:
 		return false
 	match record.get("shader"):
 		"unknown":
-			return true
+			return not record.get("shaderName") in RenderState.TRANSPARENT_UI
 		"vrchat-mobile":
 			return not ToonStandard.toon_standard(record) and not RenderState.particle_shader(record)
 	return false

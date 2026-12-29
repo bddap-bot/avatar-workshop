@@ -774,6 +774,30 @@ fn an_exported_locked_shader_reads_live_the_properties_that_move_what_unity_draw
     }
 }
 
+/// `fixtures/unity-panel.glb` exports the fixture with a panel of a shader Unity draws by its fallback's passes;
+/// `fixtures/reference/panel/drawn.tsv` is what Unity draws of that shader's half-clear orange over blue
+/// (`reference/Editor/PanelShader.cs`).
+#[test]
+fn an_exported_panel_of_transparent_ui_blends_as_unity_draws_it() {
+    use avatar_core::model::{Blend, BlendFactor, BlendOp, CompareFunction, Cull};
+    let avatar = read(&std::fs::read(path("fixtures/unity-panel.glb")).unwrap()).unwrap();
+    let panel = avatar.model.materials.iter().find(|m| m.shader_name == "UI/Unlit/Transparent").unwrap();
+    let (one, rest) = (BlendFactor::One, BlendFactor::OneMinusSrcAlpha);
+    assert_eq!(panel.blend, Some(Blend { src_color: one, dst_color: rest, src_alpha: one, dst_alpha: rest, color_op: BlendOp::Add, alpha_op: BlendOp::Add }));
+    assert_eq!((panel.depth_test, panel.render_queue), (CompareFunction::LessEqual, 3000));
+    let blue = [0.0, 0.0, 1.0];
+    // The shader scales its colour by its alpha itself.
+    let over = |under: [f32; 3]| [0.5 + 0.5 * under[0], 0.25 + 0.5 * under[1], 0.5 * under[2]];
+    let drawn = std::fs::read_to_string(path("fixtures/reference/panel/drawn.tsv")).unwrap();
+    let drawn: Vec<(&str, [f32; 3])> = drawn.lines().skip(1).map(|l| l.split_once('\t').unwrap()).map(|(case, c)| (case, c.split('\t').map(|v| v.parse().unwrap()).collect::<Vec<_>>().try_into().unwrap())).collect();
+    assert_eq!(drawn, [
+        ("facing the camera", over(blue)),
+        ("facing away", if panel.cull == Cull::Off { over(blue) } else { blue }),
+        ("another farther, drawn later", if panel.depth_write { over(blue) } else { over(over(blue)) }),
+        ("an opaque black nearer", [0.0; 3]),
+    ]);
+}
+
 /// Unity's `anisoLevel` under each Anisotropic Textures setting: forced lifts 1 to 9 to 9 and leaves 0 unfiltered; a
 /// Point texture takes none.
 #[test]

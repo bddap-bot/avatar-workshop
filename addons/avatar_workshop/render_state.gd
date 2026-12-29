@@ -103,6 +103,8 @@ static var _clock_set := false
 static var _built_on_time := false
 static var _terms := false
 
+## Unity's shader for transparent UI, which takes no light, and the one that draws by its passes.
+const TRANSPARENT_UI := ["UI/Default", "UI/Unlit/Transparent"]
 const _FACTORS := ["zero", "one", "dstColor", "srcColor", "oneMinusDstColor", "srcAlpha", "oneMinusSrcColor", "dstAlpha", "oneMinusDstAlpha", "srcAlphaSaturate", "oneMinusSrcAlpha"]
 
 
@@ -217,6 +219,10 @@ static func apply(record: Dictionary, source: BaseMaterial3D, priority: int) -> 
 	if out.no_depth_test:
 		out.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_ALWAYS if record.get("depthWrite") == true else BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY
 		out.render_priority = priority
+	if record.get("shaderName") in TRANSPARENT_UI:
+		out.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		# The shader scales its colour by its alpha before its pass adds it whole.
+		out.blend_mode = BaseMaterial3D.BLEND_MODE_MIX
 	return out
 
 

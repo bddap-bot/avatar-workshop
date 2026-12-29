@@ -37,6 +37,13 @@ func _init() -> void:
 	check(fade.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA and fade.blend_mode == BaseMaterial3D.BLEND_MODE_MIX and fade.depth_draw_mode == BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY and fade.render_priority == -4 and fade.cull_mode == BaseMaterial3D.CULL_FRONT, "a blended pass mixes in its queue's order without depth writes")
 	var premultiplied := RenderState.apply({"shader": "poiyomi", "blend": blend("one", "oneMinusSrcAlpha"), "depthWrite": true}, StandardMaterial3D.new(), 0)
 	check(premultiplied.blend_mode == BaseMaterial3D.BLEND_MODE_PREMULT_ALPHA and premultiplied.depth_draw_mode == BaseMaterial3D.DEPTH_DRAW_ALWAYS, "a premultiplied blend with depth writes")
+	var named := func(shader: String) -> BaseMaterial3D:
+		return RenderState.apply({"shader": "unknown", "shaderName": shader, "cull": "off", "blend": blend("one", "oneMinusSrcAlpha"), "depthWrite": false}, StandardMaterial3D.new(), 0)
+	for shader: String in ["UI/Default", "UI/Unlit/Transparent"]:
+		var panel: BaseMaterial3D = named.call(shader)
+		check(panel.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED and panel.blend_mode == BaseMaterial3D.BLEND_MODE_MIX and panel.cull_mode == BaseMaterial3D.CULL_DISABLED and panel.depth_draw_mode == BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY, "%s draws unlit from both sides, its colour scaled by its alpha" % shader)
+	var other: BaseMaterial3D = named.call("Test/Glass")
+	check(other.shading_mode == BaseMaterial3D.SHADING_MODE_PER_PIXEL and other.blend_mode == BaseMaterial3D.BLEND_MODE_PREMULT_ALPHA, "another unknown shader of the same blend is lit and added whole")
 	var additive := RenderState.apply({"shader": "particles", "renderQueue": 3000, "declared": {"_SrcBlend": f(5), "_DstBlend": f(1)}}, StandardMaterial3D.new(), 0)
 	check(additive.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA and additive.blend_mode == BaseMaterial3D.BLEND_MODE_ADD, "an unread pass blends as its saved _SrcBlend and _DstBlend say")
 	var standard := RenderState.apply({"shader": "standard", "declared": {"_Color": {"color": [1.5, 0.5, 0.25, 1.0]}, "_MainTex": {"texture": {"texture": 0, "tiling": [2, 3], "offset": [0.25, 0.5]}}}}, StandardMaterial3D.new(), 0)

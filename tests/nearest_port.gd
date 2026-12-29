@@ -60,6 +60,7 @@ func _init() -> void:
 	for r: Dictionary in report:
 		by[r.material] = r
 	check(report.size() == 11 and not by.has(9) and not by.has(11) and not by.has(12), "every record of an unported shader is reported, and none of a ported one")
+	check(not AvatarScene.unported(unknown("UI/Default", {})) and not AvatarScene.unported(unknown("UI/Unlit/Transparent", {})), "nor transparent UI, which the fallback draws as it is")
 	check(by.has(10) and by[10].port == "fallback" and by[10].undrawn == PackedStringArray(["_TestGloss"]) and mobile.shader == "vrchat-mobile", "a VRChat mobile shader no port of its own draws is reported, drawn by the fallback")
 	check([0, 1, 2, 3, 4, 5, 6, 7, 8].all(func(i: int) -> bool: return by[i].shader == records[i].shaderName), "each report names its record's shader")
 	check(["poiyomi", "poiyomi", "fallback", "liltoon", "particles", "particles", "fallback", "poiyomi", "fallback"] == [0, 1, 2, 3, 4, 5, 6, 7, 8].map(func(i: int) -> String: return by[i].port), "each report names the port chosen")
