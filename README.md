@@ -579,6 +579,8 @@ other mobile shader draws by the glTF fallback and is reported unported (above).
 
 On Godot's Mobile renderer without HDR 2D, a multiplying blend lands at half the product of the colours; particle
 shaders double their colour there (`RenderState.halved_multiply`). Other shaders' multiplying blends are not corrected.
+An engine that sets `SQUARE_ROOT_SCENE_BUFFER` is taken to draw the whole product, as it must leave a multiplying
+surface's colour undivided by its buffer's range.
 
 ## AudioLink
 

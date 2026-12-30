@@ -271,9 +271,10 @@ static func base_state(record: Dictionary, textures: Array, cut: float, tint := 
 ## Whether a multiplying blend draws half the product: Godot's Mobile renderer keeps its 3D buffer at half scale
 ## unless the project draws 2D in HDR, so the product of two stored values is half the product of the colours.
 ## Measured on lavapipe, which draws `dst * src / 2` there and `dst * src` with HDR 2D; a viewport that sets its own
-## HDR 2D apart from the project's is not seen.
+## HDR 2D apart from the project's is not seen. An engine that stores square roots (`SQUARE_ROOT_SCENE_BUFFER`) draws
+## the whole product.
 static func halved_multiply() -> bool:
-	return RenderingServer.get_current_rendering_method() == "mobile" and not ProjectSettings.get_setting("rendering/viewport/hdr_2d", false)
+	return not ProjectSettings.get_setting(SQUARE_ROOT_SCENE_BUFFER, false) and RenderingServer.get_current_rendering_method() == "mobile" and not ProjectSettings.get_setting("rendering/viewport/hdr_2d", false)
 
 
 ## A material drawing `state` (`base_state`) with `includes`, `sorted` ones at `priority`.

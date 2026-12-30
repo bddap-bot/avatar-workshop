@@ -455,7 +455,9 @@ func run() -> void:
 	check(close(centre(await draw(glitter.merged({"_GlitterHideInShadow": f(1), "_LightingType": f(1)}), false, [], null, behind, on, [], Basis(), 1.0, 0.0, {"declared": glitter.merged({"_GlitterHideInShadow": f(1), "_LightingType": f(2)})})), plus(Color.BLACK, lilac, 0.5)), "Poiyomi 7's does not hide")
 	var veiled_glitter := glitter.merged({"_GlitterHideInShadow": f(1), "_AlphaMask": texture(0)})
 	check(close(centre(await draw(veiled_glitter, true, half, null, behind, on)), centre(await draw(veiled, true, half, null, behind))), "it hides on a blended surface as it does on an opaque one")
+	var halved := RenderState.halved_multiply()
 	ProjectSettings.set_setting(RenderState.SQUARE_ROOT_SCENE_BUFFER, true)
+	check(halved and not RenderState.halved_multiply(), "an engine that stores square roots draws a multiplying blend whole, where Godot's own Mobile renderer draws half")
 	# The blend fits a line, which the grains the light then hides leave a little off.
 	var shaded := centre(await draw(veiled_glitter, true, half, null, behind, on))
 	var bare := centre(await draw(veiled, true, half, null, behind))
