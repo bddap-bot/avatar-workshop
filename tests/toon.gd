@@ -288,7 +288,8 @@ func _init() -> void:
 	var fitted := Toon.material({"shader": "poiyomi", "blend": mix()}, textures, null, 0, false)
 	var added := Toon.material({"shader": "poiyomi", "blend": {"srcColor": "one", "dstColor": "one"}}, textures, null, 0, false)
 	ProjectSettings.set_setting(RenderState.SQUARE_ROOT_SCENE_BUFFER, setting)
-	check(code(fitted).contains("#define SQUARE_ROOT_BLEND") and code(fitted).contains("blend_premul_alpha") and not code(added).contains("SQUARE_ROOT_BLEND") and code(added).contains("blend_add"), "over a square-root scene buffer, alpha mixing fits linear mixing; an additive blend adds")
+	check(code(fitted).contains("#define SQUARE_ROOT_BLEND") and code(fitted).contains("blend_premul_alpha") and not code(fitted).contains("BLEND_ADD\n"), "over a square-root scene buffer, alpha mixing fits linear mixing")
+	check(code(added).contains("#define SQUARE_ROOT_BLEND") and code(added).contains("#define BLEND_ADD\n") and code(added).contains("blend_add"), "and an additive blend fits what it adds")
 	check(code(Toon.material({"shader": "liltoon"}, textures, null, 0, true)).contains("#define SPS"), "a plug material bends")
 
 	var junk := Toon.material({"shader": "poiyomi", "declared": {"_Color": {"color": ["x", 1]}, "_MainTex": {"texture": {"texture": 99, "tiling": ["a"], "offset": null}}, "_LightingMode": {"float": INF}, "_ShadowStrength": "bad", "_Matcap": tex(-3), "_DecalPosition": {"vector": ["a", 0, 0, 0]}, "_ClearCoatFallback": {"texture": {"cubemap": 7}}}, "keywords": ["POI_MATCAP0", "GEOM_TYPE_BRANCH", "POI_CLEARCOAT"]}, textures, null, 0, false)

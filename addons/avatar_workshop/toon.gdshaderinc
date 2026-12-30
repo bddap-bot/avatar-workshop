@@ -1557,11 +1557,14 @@ void fragment() {
 #ifdef POST
 	EMISSION = emitted_alone + (EMISSION - emitted_alone) * post_scale + post_lift;
 #endif
-#if defined(BLEND_OVER) && (defined(SQUARE_ROOT_BLEND) || defined(POST))
+#if defined(SQUARE_ROOT_BLEND) || (defined(BLEND_OVER) && defined(POST))
 #ifdef POST
 	vec3 shown = ALBEDO * post_scale + EMISSION;
 #else
 	vec3 shown = ALBEDO + EMISSION;
+#endif
+#if defined(LILTOON) && defined(OUTLINE)
+	shown *= lil_outline_color;
 #endif
 #ifdef SURFACE
 #ifdef POST
@@ -1571,7 +1574,7 @@ void fragment() {
 #endif
 #endif
 #endif
-#if defined(BLEND_OVER) && (defined(SQUARE_ROOT_BLEND) || defined(POST))
+#if defined(SQUARE_ROOT_BLEND) || (defined(BLEND_OVER) && defined(POST))
 #ifdef SQUARE_ROOT_BLEND
 	vec4 fit = square_root_blend(shown, base.a);
 #else

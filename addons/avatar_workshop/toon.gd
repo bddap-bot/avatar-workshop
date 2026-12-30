@@ -174,7 +174,7 @@ static func _liltoon_outline(record: Dictionary, textures: Array, base: Dictiona
 	u.lil_outline_squared = "BLEND" in defines and _int(record, "_OutlineSrcBlend", 5) == 5
 	var d: Array[String] = ["OUTLINE"]
 	for x in defines:
-		if x in ["LILTOON", "BLEND", "BLEND_OVER", "SQUARE_ROOT_BLEND", "CUTOUT", "OPAQUE_SORTED", "ALPHA_MASK"] or x.begins_with("SPS") or x.begins_with("TILE_DISCARD"):
+		if x in ["LILTOON", "BLEND", "BLEND_OVER", "SQUARE_ROOT_BLEND", "BLEND_ADD", "CUTOUT", "OPAQUE_SORTED", "ALPHA_MASK"] or x.begins_with("SPS") or x.begins_with("TILE_DISCARD"):
 			d.append(x)
 	var cull := _int(record, "_OutlineCull", 1)
 	var m: Array[String] = ["cull_disabled" if cull == 0 else "cull_back" if cull == 2 else "cull_front"]

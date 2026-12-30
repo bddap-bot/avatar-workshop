@@ -302,8 +302,11 @@ static func base_state(record: Dictionary, textures: Array, cut: float, tint := 
 			defines.append("BLEND_ADDS_WHOLE")
 		if mode in ["blend_mix", "blend_premul_alpha"]:
 			defines.append("BLEND_OVER")
-			if ProjectSettings.get_setting(SQUARE_ROOT_SCENE_BUFFER, false):
-				defines.append("SQUARE_ROOT_BLEND")
+		elif mode == "blend_add":
+			defines.append("BLEND_ADD")
+		if mode != "blend_mul" and ProjectSettings.get_setting(SQUARE_ROOT_SCENE_BUFFER, false):
+			defines.append("SQUARE_ROOT_BLEND")
+			if mode != "blend_add":
 				mode = "blend_premul_alpha"
 		modes.append(mode)
 	elif cut >= 0.0:

@@ -558,8 +558,9 @@ layer over a light one (an outline is a blended material's second pass, drawn ov
 such an engine sets the project setting `avatar_workshop/rendering/square_root_scene_buffer`
 (`RenderState.SQUARE_ROOT_SCENE_BUFFER`) to `true` before building materials: each MToon, lilToon, Poiyomi and Unity
 particle shader material that mixes by alpha, with its outline, then
-blend premultiplied, with the alpha and per-channel colour scale of a least-squares line fitting the linear mix over
-stored values 0-1, exact for black layers. The fit takes the material's unlit colour, so it is closest where the
+blends premultiplied, with the alpha and per-channel colour scale of a line fitted to the linear result at the stored
+backgrounds 0.3 and 0.8, exact for black layers. One that adds has its strength fitted there, so a glow over near-black
+draws dimmer than Unity's and one over near-white brighter. The fit takes the material's unlit colour, so it is closest where the
 light leaves a colour about as bright as its albedo. A colour already multiplied by its alpha is fitted as it is. A Poiyomi
 layer that a negative brightness takes below zero darkens what is behind it. The Mobile renderer's scene buffer stores
 none below zero, so the layer lets through less by its unlit colour's luminance instead; Forward+ stores it, and darkens
@@ -637,6 +638,7 @@ and skin against each shader's arithmetic, with Vulkan
 `tests/render.sh depth_test_render.gd` draws, under each shader family's record and the glTF fallback, a quad
 recording depth test `always` over a nearer one and one recording `lessEqual` behind it, and requires the `always`
 one to write depth and sort in its render queue's order, and Poiyomi's outline to test depth by its own `_OutlineZTest`.
+`tests/render.sh square_root_blend_render.gd` holds that line against the linear result, for one layer and for stacks.
 `tests/render.sh stencil_render.gd` draws lilToon and Poiyomi quads that write the stencil behind nearer ones that test
 it, and requires the nearer to show, or the writer through it, as in Unity.
 `tests/mobile_render.sh` replays one frame of the Unity fixture's recording at its rest pose

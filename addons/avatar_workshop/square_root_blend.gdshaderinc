@@ -1,4 +1,4 @@
-#ifdef BLEND_OVER
+#if defined(BLEND_OVER) || defined(SQUARE_ROOT_BLEND)
 // What a blended colour s at alpha a adds to what it lets through. Unity adds a premultiplied one whole.
 vec3 blended_layer(vec3 s, float a) {
 #ifdef BLEND_ADDS_WHOLE
@@ -26,19 +26,37 @@ vec4 linear_blend(vec3 s, float a) {
 #endif
 #ifdef SQUARE_ROOT_BLEND
 // The scene buffer holds the square root of linear light, so the blend mixes square roots, where Unity mixes linear
-// light: a colour s at alpha a over d should store √(a·s + (1 - a)·d). Fitted by least squares as a line in the stored
-// value √d over 0-1, its slope is the share of the buffer kept, one for all channels (luminance-weighted) as blending
-// has one alpha, and each channel's intercept is what the colour, scaled by rgb, adds under premultiplied blending.
-// Exact for black layers. s is the unlit colour, as light() alone sees the lit one; the scale applies to the lit one.
+// light: a colour s at alpha a over d should store √(a·s + (1 - a)·d), or √(a·s + d) where it adds. The blend can draw a
+// line in the stored value √d: this one is fitted at the two stored backgrounds FIT_AT, so that its error falls with a
+// and a stack of faint layers stays near Unity's. Its slope, the share of the buffer kept, is one for all channels, as
+// blending has one alpha: the largest channel's, so that a colour takes nothing from a channel it lacks, and exact for
+// black layers. One that adds keeps all, since the light on it, which only light() sees, may be less than its colour.
+// Each channel's intercept is what the colour, scaled by rgb, adds. s is the unlit colour; the scale applies to all that
+// light() adds too, so a channel darker than FLOOR takes the scale of one that bright.
+const vec2 FIT_AT = vec2(0.3, 0.8);
+const float FLOOR = 0.05;
 vec4 square_root_blend(vec3 s, float a) {
 	vec3 layer = blended_layer(s, a);
-	vec3 c = max(layer, vec3(1e-6));
-	float k = max(1.0 - a - taken_away(layer), 1e-6);
-	vec3 mean = 0.5 * (sqrt(c + k) + c / sqrt(k) * asinh(sqrt(k / c)));
-	// ((c + k)^1.5 - c^1.5) / 3k without the difference, which an opaque texel's k near 0 would cancel away.
-	vec3 moment = (2.0 * c + k + sqrt(c * (c + k))) / (3.0 * (sqrt(c + k) + sqrt(c)));
-	float kept = clamp(dot(12.0 * moment - 6.0 * mean, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
-	vec3 intercept = max(mean - 0.5 * kept, vec3(0.0));
-	return vec4(min(intercept * intercept / max(s, vec3(1e-4)), vec3(1.0)), 1.0 - kept);
+#ifdef BLEND_ADD
+	float k = 1.0;
+	float kept = 1.0;
+#else
+	float k = max(1.0 - a - taken_away(layer), 0.0);
+	vec3 c = max(layer, vec3(0.0));
+	vec3 rise = sqrt(c + k * FIT_AT.y * FIT_AT.y) - sqrt(c + k * FIT_AT.x * FIT_AT.x);
+	float kept = max(rise.r, max(rise.g, rise.b)) / (FIT_AT.y - FIT_AT.x);
+#endif
+	vec3 lit = max(layer, vec3(max(a * FLOOR, 1e-6)));
+	vec3 fitted = sqrt(lit + k * FIT_AT.x * FIT_AT.x) + sqrt(lit + k * FIT_AT.y * FIT_AT.y);
+	vec3 intercept = 0.5 * (fitted - kept * (FIT_AT.x + FIT_AT.y));
+	vec3 scale = intercept * intercept / lit;
+#ifdef BLEND_ADD
+	// The blend multiplies the square root by this alpha, which fades what the scale does not reach, fog among it.
+	return vec4(scale, sqrt(a));
+#elif defined(BLEND_ADDS_WHOLE)
+	return vec4(scale, 1.0 - kept);
+#else
+	return vec4(a * scale, 1.0 - kept);
+#endif
 }
 #endif

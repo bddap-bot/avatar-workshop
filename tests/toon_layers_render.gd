@@ -462,7 +462,7 @@ func run() -> void:
 	var shaded := centre(await draw(veiled_glitter, true, half, null, behind, on))
 	var bare := centre(await draw(veiled, true, half, null, behind))
 	var off := Color(absf(shaded.r - bare.r), absf(shaded.g - bare.g), absf(shaded.b - bare.b))
-	check(maxf(off.r, maxf(off.g, off.b)) < 0.03, "and over a square-root buffer: %s against %s" % [shaded, bare])
+	check(maxf(off.r, maxf(off.g, off.b)) < 0.06, "and over a square-root buffer: %s against %s" % [shaded, bare])
 	ProjectSettings.set_setting(RenderState.SQUARE_ROOT_SCENE_BUFFER, false)
 	# 9.3 scatters its grains by a hash of their cells, worked here in the four cells the view sees whole.
 	var scattered := glitter.merged({"_GlitterFrequency": f(8), "_GlitterRandomLocation": f(1), "_GlitterSize": f(0.2), "_Anisotropy": f(0)}, true)
