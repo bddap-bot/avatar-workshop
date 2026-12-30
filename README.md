@@ -462,7 +462,12 @@ adjustment turns the base colour's hue (in OKLab, HSV or a mix; shifting or sele
 adjustment mask's red or offsetting by it, turning at its speed), then applies its gamma, saturation and brightness,
 each by its channel of that mask. Its UV tile discard, and lilToon's, hides each tile of its UV set whose value is above 0.001, whole triangles or by
 pixel as the record says, in the outline too; a record whose clips set a tile is built to look (a mesh without that UV
-set reads as tile row 1, where Unity reads row 0; a clip that changes a Poiyomi record's UV set or mode is not followed). A Poiyomi feature draws when its shader keyword is listed or its toggle is on, since
+set reads as tile row 1, where Unity reads row 0; a clip that changes a Poiyomi record's UV set or mode is not followed). Both
+shaders' stencil test, and its Replace operation where a fragment is drawn or fails the depth test, draw with the stencil
+reference value the record holds, an outline's with its own. A record that uses the stencil draws in the transparent pass in
+its render queue's order, so eyes can show through the hair in front of them; an opaque one still casts its shadow under
+the Mobile renderer, and none under Forward+. Other stencil operations, partial masks and separate front and back states
+are ignored. A Poiyomi feature draws when its shader keyword is listed or its toggle is on, since
 a locked shader drops the keywords it was locked with from the material's list. A record's property is read as its shader reads it
 (`Material::resolve`, whose renames `AvatarScene.pack` gives each record as `renamed`): as the shader declares it,
 unless a locked shader holds that as a constant, else as it declares the one property named it, `_` and more that the
@@ -632,6 +637,8 @@ and skin against each shader's arithmetic, with Vulkan
 `tests/render.sh depth_test_render.gd` draws, under each shader family's record and the glTF fallback, a quad
 recording depth test `always` over a nearer one and one recording `lessEqual` behind it, and requires the `always`
 one to write depth and sort in its render queue's order, and Poiyomi's outline to test depth by its own `_OutlineZTest`.
+`tests/render.sh stencil_render.gd` draws lilToon and Poiyomi quads that write the stencil behind nearer ones that test
+it, and requires the nearer to show, or the writer through it, as in Unity.
 `tests/mobile_render.sh` replays one frame of the Unity fixture's recording at its rest pose
 (`avatar-core/fixtures/reference/mobile`, the frames up to it kept) and requires its Toon Standard and
 Particles/Multiply records to cover 1,000 pixels or more each and to differ from Unity's render over their pixels by a

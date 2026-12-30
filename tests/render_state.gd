@@ -113,7 +113,26 @@ func _init() -> void:
 	check(RenderState.blend({"blend": blend("dstColor", "zero")}) == ["dstColor", "zero"] and RenderState.apply({"blend": blend("dstColor", "zero")}, StandardMaterial3D.new(), 0).blend_mode == BaseMaterial3D.BLEND_MODE_MUL, "a multiplying blend")
 	var records := [{"renderQueue": 3100, "blend": blend("srcAlpha", "oneMinusSrcAlpha")}, {"renderQueue": 2000}, {"renderQueue": 2460, "blend": blend("srcAlpha", "oneMinusSrcAlpha")}, {"renderQueue": 3100, "blend": blend("one", "one")}, "malformed"]
 	var p := RenderState.priorities(records)
-	check(p[2] < p[0] and p[0] == p[3] and p[1] == 0 and p[4] == 0 and p[0] <= 0 and p[0] - p[2] == 2, "blended materials draw in their queues' order, two steps apart; the rest keep 0")
+	check(p[2] < p[0] and p[0] == p[3] and p[1] == 0 and p[4] == 0 and p[0] == -2, "blended materials draw in their queues' order; the rest keep 0")
+	var later := RenderState.priorities(range(2501, 2531).map(func(q: int) -> Dictionary: return {"renderQueue": q, "blend": blend("srcAlpha", "oneMinusSrcAlpha")}))
+	check(later[1] - later[0] == 2 and p[2] < later[0], "two steps apart, and one of a queue up to 2500 before every later queue of another avatar")
+	# A record that uses no stencil keeps the code it had, whatever an outline it does not draw saved.
+	for shader: String in ["liltoon", "poiyomi"]:
+		var pass_op: String = "Pass" if shader == "liltoon" else "PassOp"
+		var function: String = "Comp" if shader == "liltoon" else "CompareFunction"
+		var state := func(values: Dictionary) -> String: return RenderState.stencil({"shader": shader, "declared": values})
+		check(not RenderState.sorted({"shader": shader, "shaderName": "Test", "declared": {"_OutlineStencil" + pass_op: f(2)}}), shader + ": an outline that does not draw brings no stencil")
+		check(RenderState.sorted({"shader": shader, "shaderName": "Test Outline", "declared": {"_EnableOutlines": f(1), "_OutlineStencil" + pass_op: f(2)}}), shader + ": one that draws does")
+		check(RenderState.sorted({"shader": shader, "shaderName": "Test Outline", "declared": {"_OutlineWidth": f(0), "_LineWidth": f(0), "_OutlineStencil" + pass_op: f(2)}, RenderState.CLIPPED: PackedStringArray(["_OutlineWidth", "_LineWidth"])}), shader + ": and so does one a clip gives a width")
+		var passes := ["", "read, compare_less, 255", "read, compare_less, 7", "read, compare_equal, 7", "read, compare_less_or_equal, 7", "read, compare_greater, 7", "read, compare_not_equal, 7", "read, compare_greater_or_equal, 7", ""]
+		for i in passes.size():
+			check(state.call({"_Stencil" + function: f(i), "_StencilRef": f(7)}) == passes[i], "%s: Unity's comparison %d" % [shader, i])
+		check(state.call({"_Stencil" + function: f(1), "_Stencil" + pass_op: f(2)}) == "read, compare_less, 255", shader + ": Never writes nothing")
+		check(state.call({"_Stencil" + pass_op: f(3), "_StencilZFail" + ("" if shader == "liltoon" else "Op"): f(3)}) == "", shader + ": other operations are ignored")
+		check(state.call({"_Stencil" + pass_op: f(2), "_StencilRef": f(300)}) == "write, 255", shader + ": the reference is held to a byte")
+		check(state.call({"_Stencil" + function: f(6), "_StencilZFail" + ("" if shader == "liltoon" else "Op"): f(2), "_StencilRef": f(7)}) == "read, compare_not_equal, write_depth_fail, 7", shader + ": a failed depth test writes")
+		check(state.call({"_Stencil" + pass_op: f(2), "_StencilWriteMask": f(0)}) == "", shader + ": a write mask of 0 writes nothing")
+		check(state.call({"_Stencil" + pass_op: f(2), "_StencilType": f(1)}) == "", shader + ": separate front and back states are ignored")
 	# A property is read under the name its record says the shader reads it under, else as saved.
 	var locked := {"declared": {"_Alpha_Locked": f(1), "_Beta": f(3)}, "properties": {"_Alpha": f(0), "_Beta": f(5), "_Gamma": f(2)}, RenderState.RENAMED: {"_Alpha": "_Alpha_Locked"}}
 	check(RenderState.number(locked, "_Alpha") == 1.0 and RenderState.number(locked, "_Gamma") == 2.0, "a property is read under its renamed name, one no longer declared as saved")

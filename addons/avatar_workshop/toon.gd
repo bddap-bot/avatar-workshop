@@ -104,7 +104,7 @@ static func _tile_discard(record: Dictionary, u: Dictionary, defines: Array[Stri
 ## Poiyomi's outline pass in its basic mode, or null (README.md, "lilToon and Poiyomi").
 static func _outline(record: Dictionary, textures: Array, base: Dictionary, defines: Array[String], modes: Array[String]) -> ShaderMaterial:
 	var width := RenderState.number_or(record, "_LineWidth", 1.0)
-	if RenderState.number_or(record, "_EnableOutlines", 0.0) != 1.0 or width <= 0.0 or RenderState.number_or(record, "_OutlineExpansionMode", 1.0) != 1.0:
+	if not RenderState.outlined(record):
 		return null
 	var u := base.duplicate()
 	var d: Array[String] = ["OUTLINE"]
@@ -138,19 +138,19 @@ static func _outline(record: Dictionary, textures: Array, base: Dictionary, defi
 	if always:
 		m.append("depth_test_disabled")
 	# An opaque outline stays in the opaque pass, depth written whatever it records, so it draws before transparents;
-	# one testing depth always draws in the transparent pass, as a blended one does.
-	if ("BLEND" in defines or always) and RenderState.number_or(record, "_OutlineZWrite", 1.0) == 1.0:
+	# one testing depth always, or of a record that uses the stencil, draws in the transparent pass, as a blended one does.
+	if ("BLEND" in defines or "OPAQUE_SORTED" in defines or always) and RenderState.number_or(record, "_OutlineZWrite", 1.0) == 1.0:
 		m.append("depth_draw_always")
 	if RenderState.number_or(record, "_OutlineLit", 1.0) != 1.0:
 		m.append("unshaded")
 		d.append("OUTLINE_UNLIT")
-	return RenderState.shader_material(INCLUDES, m, d, u)
+	return RenderState.shader_material(INCLUDES, m, d, u, RenderState.stencil(record, "_OutlineStencil"))
 
 
 ## lilToon's outline pass, which its shaders named Outline have, or null.
 static func _liltoon_outline(record: Dictionary, textures: Array, base: Dictionary, defines: Array[String], modes: Array[String]) -> ShaderMaterial:
 	var width := RenderState.number_or(record, "_OutlineWidth", 0.08)
-	if not str(record.get("shaderName", "")).contains("Outline") or width <= 0.0:
+	if not RenderState.outlined(record):
 		return null
 	var u := {}
 	for k: String in ["alpha_cutoff", "uv_transform", "light_floor", "light_cap", "monochrome", "unlit"]:
@@ -174,16 +174,16 @@ static func _liltoon_outline(record: Dictionary, textures: Array, base: Dictiona
 	u.lil_outline_squared = "BLEND" in defines and _int(record, "_OutlineSrcBlend", 5) == 5
 	var d: Array[String] = ["OUTLINE"]
 	for x in defines:
-		if x in ["LILTOON", "BLEND", "BLEND_OVER", "SQUARE_ROOT_BLEND", "CUTOUT", "ALPHA_MASK"] or x.begins_with("SPS") or x.begins_with("TILE_DISCARD"):
+		if x in ["LILTOON", "BLEND", "BLEND_OVER", "SQUARE_ROOT_BLEND", "CUTOUT", "OPAQUE_SORTED", "ALPHA_MASK"] or x.begins_with("SPS") or x.begins_with("TILE_DISCARD"):
 			d.append(x)
 	var cull := _int(record, "_OutlineCull", 1)
 	var m: Array[String] = ["cull_disabled" if cull == 0 else "cull_back" if cull == 2 else "cull_front"]
 	for x in modes.slice(1):
 		if x != "depth_draw_always" and x != "depth_test_disabled":
 			m.append(x)
-	if "BLEND" in defines and _on(record, "_OutlineZWrite", 1.0):
+	if ("BLEND" in defines or "OPAQUE_SORTED" in defines) and _on(record, "_OutlineZWrite", 1.0):
 		m.append("depth_draw_always")
-	return RenderState.shader_material(INCLUDES, m, d, u)
+	return RenderState.shader_material(INCLUDES, m, d, u, RenderState.stencil(record, "_OutlineStencil"))
 
 
 static func _liltoon(record: Dictionary, textures: Array, u: Dictionary, defines: Array[String]) -> void:

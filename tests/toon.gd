@@ -300,5 +300,12 @@ func _init() -> void:
 		for m in found:
 			var hints := m.get_string(2)
 			check(hints.contains("source_color") or hints.contains("hint_normal") or hints.begins_with("SRGB_%s " % m.get_string(1)), "%s's %s is read as its import encodes it" % [port, m.get_string(1)])
+	for shader: String in ["poiyomi", "liltoon"]:
+		var op: String = "PassOp" if shader == "poiyomi" else "Pass"
+		var writer := {"shader": shader, "shaderName": "Test/Outline", "declared": {"_EnableOutlines": f(1), "_Stencil" + op: f(2), "_StencilRef": f(5), "_OutlineStencil" + op: f(2), "_OutlineStencilRef": f(6)}}
+		var both := Toon.material(writer, textures, null, 0, false)
+		check(code(both).contains("stencil_mode write, 5;") and code(both.next_pass).contains("stencil_mode write, 6;"), shader + ": a body and its outline each write their own stencil value")
+		check(code(both.next_pass).contains("depth_draw_always"), shader + ": an outline sorted with its body still writes depth")
+		check(not code(Toon.material(writer.merged({"blend": mix()}), textures, null, 0, false)).contains("OPAQUE_SORTED"), shader + ": a blended writer keeps its blend")
 	print("toon: %s (%d checks)" % ["ok" if failures == 0 else "FAILED", count])
 	quit(0 if failures == 0 else 1)

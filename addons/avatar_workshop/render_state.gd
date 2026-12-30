@@ -105,6 +105,11 @@ static var _terms := false
 
 ## Unity's shader for transparent UI, which takes no light, and the one that draws by its passes.
 const TRANSPARENT_UI := ["UI/Default", "UI/Unlit/Transparent"]
+## The names of the compare function and the operations on a pass and on a failed depth test, after their prefix.
+const _STENCIL_SUFFIXES := {"poiyomi": ["CompareFunction", "PassOp", "ZFailOp"], "liltoon": ["Comp", "Pass", "ZFail"]}
+## Unity's `CompareFunction` values that test, as Godot names them, and its `StencilOp.Replace`.
+const _STENCIL_COMPARES := {2: "less", 3: "equal", 4: "less_or_equal", 5: "greater", 6: "not_equal", 7: "greater_or_equal"}
+const _STENCIL_REPLACE := 2.0
 const _FACTORS := ["zero", "one", "dstColor", "srcColor", "oneMinusDstColor", "srcAlpha", "oneMinusSrcColor", "dstAlpha", "oneMinusDstAlpha", "srcAlphaSaturate", "oneMinusSrcAlpha"]
 
 
@@ -121,9 +126,55 @@ static func blend(record: Dictionary) -> Array:
 
 
 ## Whether `record` draws in Godot's transparent pass, in render-queue order there: blended, or testing depth always,
-## which Godot draws in that pass whatever its blend.
+## which Godot draws in that pass whatever its blend, or using the stencil, whose writers and readers must keep that order.
 static func sorted(record: Variant) -> bool:
-	return record is Dictionary and (not blend(record).is_empty() or depth_always(record))
+	return record is Dictionary and (not blend(record).is_empty() or depth_always(record) or stenciled(record))
+
+
+## The stencil state lilToon and Poiyomi save under `prefix`, their outline passes' under `_OutlineStencil`, as the
+## arguments of Godot's `stencil_mode`, or "" for one that neither tests nor writes. Godot replaces the stencil or keeps
+## it, compares it whole, and draws a surface's two sides alike: other operations, partial masks and per-side states are
+## ignored.
+static func stencil(record: Dictionary, prefix := "_Stencil") -> String:
+	if not _STENCIL_SUFFIXES.has(record.get("shader")) or number_or(record, prefix + "Type", 0.0) == 1.0:
+		return ""
+	var names: Array = _STENCIL_SUFFIXES[record.shader]
+	var function := int(number_or(record, prefix + names[0], 8.0))
+	# Godot has no test that never passes, and no value of the stencil is above 255.
+	if function == 1:
+		return "read, compare_less, 255"
+	var modes: Array[String] = []
+	if _STENCIL_COMPARES.has(function):
+		modes.append_array(["read", "compare_" + _STENCIL_COMPARES[function]])
+	if number_or(record, prefix + "WriteMask", 255.0) != 0.0:
+		if number_or(record, prefix + names[1], 0.0) == _STENCIL_REPLACE:
+			modes.append("write")
+		if number_or(record, prefix + names[2], 0.0) == _STENCIL_REPLACE:
+			modes.append("write_depth_fail")
+	if modes.is_empty():
+		return ""
+	modes.append(str(clampi(int(number_or(record, prefix + "Ref", 0.0)), 0, 255)))
+	return ", ".join(modes)
+
+
+## Whether a pass of `record` tests or writes the stencil, one that a clip gives a width or turns on among them, since
+## its order (`priorities`) is set once.
+static func stenciled(record: Dictionary) -> bool:
+	if stencil(record) != "":
+		return true
+	var turned := ["_EnableOutlines", "_LineWidth", "_OutlineWidth"].any(func(k: String) -> bool: return clipped(record, k))
+	return stencil(record, "_OutlineStencil") != "" and (outlined(record) or turned)
+
+
+## Whether lilToon's or Poiyomi's outline pass draws: lilToon's shaders named Outline have one, and Poiyomi's is ported in
+## its basic mode.
+static func outlined(record: Dictionary) -> bool:
+	match str(record.get("shader", "")):
+		"poiyomi":
+			return number_or(record, "_EnableOutlines", 0.0) == 1.0 and number_or(record, "_LineWidth", 1.0) > 0.0 and number_or(record, "_OutlineExpansionMode", 1.0) == 1.0
+		"liltoon":
+			return str(record.get("shaderName", "")).contains("Outline") and number_or(record, "_OutlineWidth", 0.08) > 0.0
+	return false
 
 
 ## The alpha below which the shader discards a fragment, -1 where it discards none, or null for a shader whose modes
@@ -160,16 +211,18 @@ static func _cull(record: Dictionary) -> BaseMaterial3D.CullMode:
 
 
 ## Each record's Godot render priority: `sorted` materials in their render queues' order, two steps apart so each may
-## draw a pass right after itself; 0 for the rest.
+## draw a pass right after itself; 0 for the rest. Unity draws every queue up to 2500 before any later one, so those rank
+## below another avatar's later queues too.
 static func priorities(records: Array) -> Array[int]:
 	var queues := []
 	for r: Variant in records:
 		if sorted(r) and not queues.has(_queue(r)):
 			queues.append(_queue(r))
 	queues.sort()
+	var span := 2 * queues.size()
 	var out: Array[int] = []
 	for r: Variant in records:
-		out.append(maxi(2 * queues.find(_queue(r)) - 2 * queues.size(), -128) if sorted(r) else 0)
+		out.append(maxi(2 * queues.find(_queue(r)) - (maxi(span, 128) if _queue(r) <= 2500 else span), -128) if sorted(r) else 0)
 	return out
 
 
@@ -230,7 +283,7 @@ static func apply(record: Dictionary, source: BaseMaterial3D, priority: int) -> 
 ## depth test; its blend, mixing fitted to linear light over a square-root scene buffer (`SQUARE_ROOT_SCENE_BUFFER`),
 ## with its depth writes, or else its alpha cutout at `cut` where that is 0 or more; `tint` linear times `scale` as
 ## `base_color` (white where the record saved none), and `_MainTex` from `textures` by index as `base_texture` with its
-## Unity tiling and offset as `uv_transform`. {modes, defines, uniforms, sorted}.
+## Unity tiling and offset as `uv_transform`. {modes, defines, uniforms, sorted, stencil}.
 static func base_state(record: Dictionary, textures: Array, cut: float, tint := "_Color", scale := 1.0) -> Dictionary:
 	var cull := str(record.get("cull", "back"))
 	var modes: Array[String] = ["cull_disabled" if cull == "off" else "cull_front" if cull == "front" else "cull_back"]
@@ -256,6 +309,13 @@ static func base_state(record: Dictionary, textures: Array, cut: float, tint := 
 	elif cut >= 0.0:
 		defines.append("CUTOUT")
 		u.alpha_cutoff = cut
+	if pair.is_empty() and stenciled(record):
+		# An opaque colour under a blend, for the transparent pass.
+		modes.append("blend_premul_alpha")
+		# Keeps its shadow. Forward+ draws the depth such a mode writes before anything tests the stencil.
+		if RenderingServer.get_current_rendering_method() == "mobile":
+			modes.append("depth_prepass_alpha")
+		defines.append("OPAQUE_SORTED")
 	if sorted(record) and record.get("depthWrite") == true:
 		modes.append("depth_draw_always")
 	var c: Variant = color(record, tint)
@@ -265,7 +325,7 @@ static func base_state(record: Dictionary, textures: Array, cut: float, tint := 
 	var main: Variant = bound_texture(record, textures, "_MainTex")
 	if main != null:
 		u.base_texture = main
-	return {"modes": modes, "defines": defines, "uniforms": u, "sorted": sorted(record)}
+	return {"modes": modes, "defines": defines, "uniforms": u, "sorted": sorted(record), "stencil": stencil(record)}
 
 
 ## Whether a multiplying blend draws half the product: Godot's Mobile renderer keeps its 3D buffer at half scale
@@ -279,7 +339,7 @@ static func halved_multiply() -> bool:
 
 ## A material drawing `state` (`base_state`) with `includes`, `sorted` ones at `priority`.
 static func state_material(includes: Array[String], state: Dictionary, priority: int) -> ShaderMaterial:
-	var out := shader_material(includes, state.modes, state.defines, state.uniforms)
+	var out := shader_material(includes, state.modes, state.defines, state.uniforms, state.stencil)
 	if state.sorted:
 		out.render_priority = priority
 	return out
@@ -603,7 +663,7 @@ static func _write(v: Dictionary, channels: Dictionary, st: bool) -> void:
 ## uniforms set from `params` and listed in its `PARAMS` meta; materials with the same code share one shader. Safe on
 ## a worker: Godot 4.6 finishes an include that itself includes another only on a
 ## later main-thread frame, so no include here includes another and a shader names every one it needs.
-static func shader_material(includes: Array[String], modes: Array, defines: Array, params: Dictionary) -> ShaderMaterial:
+static func shader_material(includes: Array[String], modes: Array, defines: Array, params: Dictionary, stencil_mode := "") -> ShaderMaterial:
 	_lock.lock()
 	var globals := "global uniform float %s;\n#define CLOCK %s\n" % [CLOCK_UNIFORM, CLOCK_UNIFORM] if _clock_set else "#define CLOCK TIME\n"
 	_built_on_time = _built_on_time or not _clock_set
@@ -624,7 +684,7 @@ static func shader_material(includes: Array[String], modes: Array, defines: Arra
 		sampling += "#define FILTER_%s filter_%s_mipmap%s\n#define SAMPLING_%s vec2(%.1f, %.1f)\n#define SRGB_%s%s\n" % [u, "nearest" if how.x else "linear", "_anisotropic" if how.z > 1 else "", u, how.y, how.z, u, " source_color," if t is Texture2D and t.get_meta(SRGB, false) else ""]
 	if _terms:
 		globals += "global uniform int %s;\n#define TERM %s\n" % [TERM_UNIFORM, TERM_UNIFORM]
-	var code := "shader_type spatial;\nrender_mode %s;\n%s%s%s%s" % [", ".join(modes), globals, "".join(defines.map(func(d: String) -> String: return "#define %s\n" % d)), sampling, "".join(includes.map(func(i: String) -> String: return "#include \"%s\"\n" % i))]
+	var code := "shader_type spatial;\nrender_mode %s;\n%s%s%s%s%s" % [", ".join(modes), "stencil_mode %s;\n" % stencil_mode if stencil_mode != "" else "", globals, "".join(defines.map(func(d: String) -> String: return "#define %s\n" % d)), sampling, "".join(includes.map(func(i: String) -> String: return "#include \"%s\"\n" % i))]
 	var shader: Shader = _shaders.get(code)
 	_lock.unlock()
 	if shader == null:
