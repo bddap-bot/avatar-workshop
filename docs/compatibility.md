@@ -44,6 +44,9 @@ object it sat on stays.
 | Any other component (impostor, LODGroup, custom script) | **unsupported** | Every LOD level is drawn as its renderer is enabled | As above | file: type name |
 | Missing script | **unsupported** | The export fails and names the object | — | Export error |
 | EditorOnly objects, build-time tools | as uploaded | The SDK's build steps run first, so the file holds what an upload would | — | — |
+| A reference out of the avatar: a PhysBone's, collider's, contact's or constraint's root or target | **approximate** | The component's own object stands in | — | file: "… outside the avatar, taken as the component's own node" |
+| Avatar root turned in the scene | **approximate** | World-up vectors stay the scene's | — | file: "avatar root rotated in the scene …" |
+| A value that is not finite | **approximate** | Written as 0 or the largest finite value | — | file: "non-finite value in …" |
 
 ## Meshes and renderers
 
@@ -54,6 +57,14 @@ object it sat on stays.
 | Skin weights, bind poses | **faithful** in the file | All weight sets are written; drawing past eight per vertex is Godot's, **unmeasured** | census streams | file: bones missing, repeated or without a bind pose |
 | Blend shapes | **faithful** | Authored and animated weights | census "blendshapes"; `core.gd` `authored_weights`; `animator: each_semantic_follows_its_reference_trace` | — |
 | Blend shapes of several frames | **approximate** | Only the last frame, scaled linearly | — | file: "blendshape frames beyond the last" |
+| A blend shape whose last frame's weight is not positive | **approximate** | Taken as 100 | — | file: "blendshape whose last frame weight is not positive …" |
+| Skinned renderer without a mesh | **unsupported** | Nothing to draw | — | file: "skinned mesh renderer without a mesh" |
+| Slot with no material | **approximate** | Drawn by a plain opaque one | — | file: "empty material …" |
+| Material whose shader is missing | **unsupported** | The export fails | — | Export error |
+| Textures imported as linear | **approximate**, **unmeasured** | Marked in the file (`srgbImages`) and read as stored; named as lost all the same | — | file: "linear …" |
+| HDR textures; mipmaps that keep alpha coverage, or that fade over no range | **approximate** | HDR held in 8 bits; coverage and that fade left out | — | file: "HDR texture stored as 8-bit PNG", "mipmap coverage preservation", "mipmap fade-out ending where it starts" |
+| Cube texture with part of its mipmaps | **approximate** | Its first level alone | — | file: "cube texture with a partial mip chain …" |
+| Textures neither flat nor cube | **unsupported** | Left out | — | file: "*Type* material texture" |
 | Initial visibility | **faithful** | An object draws only while its renderer is enabled and every ancestor is active | census "initially inactive nodes"; `evaluate: a_renderer_draws_only_under_active_ancestors` | — |
 | Cast Shadows: On | **approximate**, **unmeasured** | Casts, by Godot's default and the material's shader | — | — |
 | Cast Shadows: Off, Two Sided | **unsupported** | Casts as On does | — | **Not reported** |
@@ -86,7 +97,7 @@ row says otherwise.
 | Inherit velocity | **approximate** | Initial and Current | `particles: particles_inherit_their_share_of_a_moving_emitter_velocity` | — |
 | Noise | **approximate** | Another noise field at the same mean speed and scale; remap, quality, rotation and size amounts ignored | `particles: noise_moves_particles_smoothly_bounded_and_deterministically` | **Not reported** |
 | Size, rotation, colour over lifetime | **approximate**, **unmeasured** | Simulated | — | — |
-| Size, colour by speed | **approximate**, **unmeasured** | Simulated | `particles: a_particle_takes_the_size_and_colour_of_its_speed` | — |
+| Size, colour by speed | **approximate** | Simulated | `particles: a_particle_takes_the_size_and_colour_of_its_speed` | — |
 | Rotation by speed | **unsupported** | Ignored | — | **Not reported** |
 | Sub-emitters: birth, death | **approximate** | Simulated; inherited properties ignored | `particles: a_burst_lives_its_lifetime_and_its_birth_sub_emitter_follows_each_particle` | **Not reported** (inherited properties) |
 | Sub-emitters: collision, trigger, manual | **unsupported** | Never emit | — | **Not reported** |
@@ -135,7 +146,7 @@ row says otherwise.
 | Feature | Status | What the runtime does | Held by | When lost |
 |---|---|---|---|---|
 | View position | **faithful** | In metres from the root | census "view position in metres from the root"; `dynamics: an_automatic_head_reads_the_view_position_in_metres` | — |
-| Lip sync: viseme blend shapes | **approximate** | The current viseme's shape at full weight, not scaled by loudness; the host supplies the viseme | `animator: lip_sync_handed_to_animation_leaves_its_last_shape` | — |
+| Lip sync: viseme blend shapes | **approximate** | The current viseme's shape at full weight, not scaled by loudness; the host supplies the viseme | `animator: lip_sync_handed_to_animation_leaves_its_last_shape` | file: "lip sync … without its mesh or bone" |
 | Lip sync: jaw flap bone, jaw flap blend shape | **approximate**, **unmeasured** | Open for any viseme but silence | — | file: "lip sync … without its mesh or bone" |
 | Lip sync: viseme parameter only | **faithful** | `Viseme` reaches the animator; `Voice` too, **unmeasured** | `animator: fixture_follows_the_reference` | — |
 | Eye look: bone rotations | **host** | **The core moves no eye bone for gaze**; clips still move them; the host reads `descriptor.eyes.look` and poses them | `vrm: faces_map_to_the_descriptor_and_clips` (present only) | **Not reported** |
@@ -180,6 +191,8 @@ The host sets each through `set_builtin`. One it never sets keeps the default, a
 | Avatar masks: humanoid parts, transforms | **faithful** | | `animator: each_semantic_follows_its_reference_trace` | file: "avatar mask path with no node" |
 | Humanoid muscle clips | **faithful** | On the bones the probes hold; model.md lists the unmeasured ones | `humanoid: bones_follow_unity_s_human_pose`; census "humanoid clips", "humanoid rest" | — |
 | Humanoid translation DoF | **unsupported** | Bones turn and do not move | — | **Not reported** |
+| Humanoid skeleton entry naming no object or several; a rest, collider pose or muscle frame Unity does not give | **approximate** | That entry or pose left out | — | file: "humanoid skeleton bone …", "humanoid rest pose …", "humanoid collider pose …", "humanoid muscle frames …" |
+| Controller or motion of another type; missing state behaviour | **unsupported** | An empty controller; no motion; left out | — | file: "animator controller of type …", "motion of type …", "missing state machine behaviour" |
 | Mirrored clips and states | **faithful** | Pose and foot goals while the clip plays | `animator: each_humanoid_composition_follows_its_reference_trace` | — |
 | Foot goals of a mirrored clip, blending back to rest | **approximate** | A foot goal can turn the other way round for some frames; 16 reset frames differ in the probe. Goals move no bone, so nothing visible changes | As above: exactly 64 differing samples | **Not reported** |
 | Foot and hand goals; IK Pass; Foot IK on a state | **unsupported** | Goals are evaluated and move no bone: planted feet may slide | Values: `animator: each_humanoid_rotation…`; effect: — | **Not reported** |
@@ -204,6 +217,7 @@ VRM 0.x and 1.0 unless the row says otherwise. *When lost* names the kind in the
 | Feature | Status | What the runtime does | Held by | When lost |
 |---|---|---|---|---|
 | Meshes, skins, morph targets | **faithful** | Unchanged | `vrm: skinning_and_blendshapes_survive` | — |
+| Morph targets without names; two expressions of one name; a primitive without a material | **approximate** | Named by number; the later left out; glTF's default material | — | "vrm mesh without morph target names …", "vrm expression whose name another already has …", "glTF primitive without a material …" |
 | Orientation | **faithful** | A 0.x scene is turned to face as 1.0 does | `vrm: a_0x_scene_turns_whole`, `every_fixture_faces_forward` | — |
 | Humanoid bones | **approximate** | Mapped to Unity's names; no muscle frames, so a muscle clip poses nothing. A file without hips or head is refused | `vrm: bones_slots_and_target_names_follow_the_file` | **Not reported** (muscle frames) |
 | Spring bones and colliders | **approximate** | PhysBones within 5 % of three-vrm | `vrm: springs_follow_three_vrm` | "vrm spring …", "vrm 0.x …" for each shape a PhysBone cannot hold |
