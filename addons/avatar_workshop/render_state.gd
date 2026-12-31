@@ -241,7 +241,10 @@ static func _queue(r: Dictionary) -> int:
 static func apply(record: Dictionary, source: BaseMaterial3D, priority: int) -> BaseMaterial3D:
 	var out := source.duplicate() as BaseMaterial3D
 	var c: Variant = saved_color(record, "_Color")
-	if c != null:
+	# The exporter marks the fallback of a shader that draws the scene behind it, whose tint and blend are of that scene.
+	var extras: Variant = source.get_meta("extras", null)
+	var clear: bool = extras is Dictionary and extras.get("clear") == true
+	if c != null and not clear:
 		out.albedo_color = c
 	if record.get("shaderName") == "Standard":
 		var alpha := out.albedo_color.a
@@ -258,10 +261,10 @@ static func apply(record: Dictionary, source: BaseMaterial3D, priority: int) -> 
 	out.cull_mode = _cull(record)
 	out.no_depth_test = depth_always(record)
 	var pair := blend(record)
-	var cut: Variant = cutoff(record)
+	var cut: Variant = null if clear else cutoff(record)
 	if not pair.is_empty():
 		out.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		out.blend_mode = godot_blend(pair)[0]
+		out.blend_mode = BaseMaterial3D.BLEND_MODE_MIX if clear else godot_blend(pair)[0]
 		out.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_ALWAYS if record.get("depthWrite") == true else BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY
 		out.render_priority = priority
 	elif cut is float and cut >= 0.0:

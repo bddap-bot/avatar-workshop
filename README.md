@@ -343,6 +343,12 @@ A locked shader's material record lists as `live` the properties its code still 
 written the others in as constants while leaving them declared. `avatar-core/fixtures/unity-locked.glb` is the fixture
 exported with a material of each kind, and `cargo test --test contract` holds the list against whether Unity draws the
 material otherwise once each property is changed (`reference/Editor/LockedShader.cs` writes both, run as `MipLevels` is).
+A texture whose import takes alpha as transparency is exported as Unity imported it: the import spreads the opaque pixels'
+colour under the transparent ones, where the source file may hold any colour, and filtering mixes that in at an edge.
+A shader with no port that grabs the screen (`GrabPass`), on a material with no texture but a normal map, gets a clear glTF
+fallback, marked `clear` in its `extras`, since what it draws is the scene behind it. `avatar-core/fixtures/unity-glass.glb` is the fixture exported with
+such a shader and such a texture, and `cargo test --test contract` checks both (`reference/Editor/Glass.cs` writes it, run
+as `MipLevels` is).
 A shader that Unity draws by its `Fallback`'s passes, having no subshader of its own that Unity can draw, is recorded with
 those passes' render state. A state bound to a property the shader does not declare is read from the global of that name.
 `avatar-core/fixtures/unity-panel.glb` is the fixture exported with a panel of `UI/Unlit/Transparent`, which needs both
@@ -477,7 +483,7 @@ colour first: each placed, scaled, side-offset, turned, tiled or clipped and mir
 set, limited to front or back faces, cut by its mask channel and global mask, blended by its blend type at its alpha
 and intensity, with its alpha override and emission, its colour first turned by its hue shift (in OKLab or HSV, set or
 shifted, plus its angle strength times the view's facing on the normal map's normal, and its speed over time); a decal without a texture draws its colour alone. Then its four
-matcaps, one implementation for all, mix in by replace, multiply, add, screen and mixed shares, colour, intensity,
+matcaps, one implementation for all, mix in by replace, multiply, add, screen and mixed shares, colour or theme colour, intensity,
 border, rotation, base colour share, mask, circle mask, global mask and alpha override, in the normal, top-pinch or
 reflected UV mode, turned toward the normal map's normal by their normal strength and blurred by smoothness through
 the texture's mip levels, by its share tinted by the sun (`RenderState.set_sun`); and then each of its two rim lights in Poiyomi's own style, by how far the view turns from the

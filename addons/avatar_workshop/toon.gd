@@ -563,7 +563,7 @@ static func _decals(record: Dictionary, textures: Array, u: Dictionary, defines:
 
 ## Poiyomi's four matcaps (README.md, "lilToon and Poiyomi"), each where `_compiled` compiles it in: MATCAP0 to MATCAP3.
 static func _matcaps(record: Dictionary, textures: Array, u: Dictionary, defines: Array[String]) -> void:
-	var floats := {"border": PackedFloat32Array(), "rotation": PackedFloat32Array(), "smoothness": PackedFloat32Array(), "base_mix": PackedFloat32Array(), "screen": PackedFloat32Array(), "emission": PackedFloat32Array(), "alpha_override": PackedFloat32Array(), "normal": PackedFloat32Array(), "intensity": PackedFloat32Array(), "light_mask": PackedFloat32Array()}
+	var floats := {"border": PackedFloat32Array(), "rotation": PackedFloat32Array(), "smoothness": PackedFloat32Array(), "base_mix": PackedFloat32Array(), "screen": PackedFloat32Array(), "emission": PackedFloat32Array(), "alpha_override": PackedFloat32Array(), "normal": PackedFloat32Array(), "intensity": PackedFloat32Array(), "light_mask": PackedFloat32Array(), "hue_speed": PackedFloat32Array()}
 	var light_mixes := PackedFloat32Array()
 	var ints := {"hued": PackedInt32Array(), "uv_mode": PackedInt32Array(), "mask_invert": PackedInt32Array(), "global": PackedInt32Array(), "global_blend": PackedInt32Array()}
 	var vectors := {"st": PackedVector4Array(), "color": PackedVector4Array(), "blend": PackedVector4Array(), "mask_channel": PackedVector4Array(), "mask_st": PackedVector4Array(), "hue": PackedVector4Array()}
@@ -584,8 +584,9 @@ static func _matcaps(record: Dictionary, textures: Array, u: Dictionary, defines
 		if RenderState.bind(record, textures, m, p + "Mask", "mask"):
 			u["matcap%d_mask" % i] = m.mask
 			vectors.mask_st[i] = m.mask_st
-		var c: Color = RenderState.color_or(record, p + "Color", Color.WHITE)
-		vectors.color.append(Vector4(c.r, c.g, c.b, c.a))
+		var c := _themed(record, p + "Color", p + "ColorThemeIndex")
+		vectors.color.append(Vector4(c.r, c.g, c.b, RenderState.color_or(record, p + "Color", Color.WHITE).a))
+		floats.hue_speed.append(_theme_speed(record, p + "ColorThemeIndex", defines) if on else 0.0)
 		floats.intensity.append(RenderState.number_or(record, p + "Intensity", 1.0))
 		vectors.blend.append(Vector4(RenderState.number_or(record, p + "Replace", 1.0 if i == 0 else 0.0), RenderState.number_or(record, p + "Multiply", 0.0), RenderState.number_or(record, p + "Add", 0.0), RenderState.number_or(record, p + "Mixed", 0.0)))
 		vectors.mask_channel.append(RenderState.channel(record, p + "MaskChannel"))

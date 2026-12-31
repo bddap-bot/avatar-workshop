@@ -123,6 +123,7 @@ uniform vec4 normal_map_st = vec4(1.0, 1.0, 0.0, 0.0);
 uniform float normal_scale = 1.0;
 uniform vec4 matcap_st[4];
 uniform vec4 matcap_color[4];
+uniform float matcap_hue_speed[4];
 uniform float matcap_border[4];
 uniform float matcap_rotation[4];
 uniform float matcap_smoothness[4];
@@ -807,8 +808,8 @@ void mix_matcap(int i, vec3 c, float share, float lit, float time, inout vec3 ba
 
 // Matcap `i`'s colour from its texture sample `colour` at `st`, with its share of the surface in alpha, and its
 // emission `lit`; the base alpha takes its override.
-vec4 matcap(int i, vec4 colour, vec4 masks, vec2 st, vec2 mesh_uv, inout float alpha, out float lit) {
-	vec4 c = colour * matcap_color[i];
+vec4 matcap(int i, vec4 colour, vec4 masks, vec2 st, vec2 mesh_uv, float time, inout float alpha, out float lit) {
+	vec4 c = colour * vec4(themed(matcap_color[i].rgb, matcap_hue_speed[i], time), matcap_color[i].a);
 	float intensity = matcap_intensity[i];
 	lit = matcap_emission[i];
 #ifdef AUDIO_LINK
@@ -848,7 +849,7 @@ vec4 matcap(int i, vec4 colour, vec4 masks, vec2 st, vec2 mesh_uv, inout float a
 	float lod = (1.0 - matcap_smoothness[I]) * floor(log2(float(max(size.x, size.y)))); \
 	lod = (TEX_SAMPLING).x > 0.0 ? floor(lod + 0.5) : lod; \
 	float lit; \
-	vec4 c = matcap(I, textureLod(TEX, vec2(st.x, 1.0 - st.y), lod), aw_sample(MASK, MASK_SAMPLING, unity_space(UV, matcap_mask_st[I])), st, UV, base.a, lit); \
+	vec4 c = matcap(I, textureLod(TEX, vec2(st.x, 1.0 - st.y), lod), aw_sample(MASK, MASK_SAMPLING, unity_space(UV, matcap_mask_st[I])), st, UV, CLOCK, base.a, lit); \
 	MIX_MATCAP(I, c, lit) \
 }
 #endif
@@ -1021,7 +1022,7 @@ vec2 emission_map_space(int i, vec2 uv, float facing, float time) {
 // Rim light `i` over the surface: `tex` is its colour under its mask, and `reads` holds its bias and how far the surface
 // faces the view. The light map reads `light_map` there, and the normal and the light give the half lambert `lambert`.
 void rim(int i, vec4 tex, vec2 reads, float light_map, float lambert, inout vec3 base, inout vec3 glow) {
-	float v = pow(rim_invert[i] != 0 ? 1.0 - reads.y : reads.y, rim_power[i]);
+	float v = pow(rim_invert[i] != 0 ? max(1.0 - reads.y, 0.0) : reads.y, rim_power[i]);
 #ifdef RIM_SHADOWED
 	v += (1.0 - lambert) * 3.0 * rim_shadow[i].z;
 #endif
@@ -1118,6 +1119,8 @@ void fragment() {
 		discard;
 	}
 #endif
+	// Godot interpolates a mesh's normals and leaves their length; Poiyomi and lilToon restore it.
+	NORMAL = normalize(NORMAL);
 #ifdef POST
 	// The base pass's ambient light, scaled as its directional light is; a Realistic record's takes the light's own terms.
 #ifdef LAMBERT

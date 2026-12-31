@@ -798,6 +798,23 @@ fn an_exported_panel_of_transparent_ui_blends_as_unity_draws_it() {
     ]);
 }
 
+/// `fixtures/unity-glass.glb` exports the fixture with a panel of a tinted shader that draws the grabbed screen, compiled
+/// for other graphics APIs than the export ran on, and one of a texture imported with alpha as transparency, green where
+/// opaque, whose source file is magenta where clear (`reference/Editor/Glass.cs`).
+#[test]
+fn an_export_clears_grabbed_glass_and_holds_a_texture_as_unity_imported_it() {
+    let avatar = read(&std::fs::read(path("fixtures/unity-glass.glb")).unwrap()).unwrap();
+    let material = |name: &str| avatar.gltf["materials"].as_array().unwrap().iter().find(|m| m["name"] == name).unwrap();
+    let glass = material("Glass");
+    assert_eq!((&glass["pbrMetallicRoughness"]["baseColorFactor"], &glass["alphaMode"], &glass["extras"]), (&json!([0, 0, 0, 0]), &json!("BLEND"), &json!({ "clear": true })));
+    let texture = material("Edged")["pbrMetallicRoughness"]["baseColorTexture"]["index"].as_u64().unwrap() as usize;
+    let image = avatar.gltf["textures"][texture]["source"].as_u64().unwrap() as usize;
+    let mut reader = png::Decoder::new(std::io::Cursor::new(avatar.image(image).unwrap())).read_info().unwrap();
+    let mut texels = vec![0; reader.output_buffer_size().unwrap()];
+    reader.next_frame(&mut texels).unwrap();
+    assert_eq!((&texels[7 * 4..8 * 4], &texels[8 * 4..9 * 4]), (&[0, 255, 0, 255][..], &[0, 255, 0, 0][..]));
+}
+
 /// Unity's `anisoLevel` under each Anisotropic Textures setting: forced lifts 1 to 9 to 9 and leaves 0 unfiltered; a
 /// Point texture takes none.
 #[test]

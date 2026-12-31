@@ -148,7 +148,14 @@ namespace AvatarWorkshop.Exporter
             pbr.Add("metallicFactor", 0f);
             fallback.Add("pbrMetallicRoughness", pbr);
             if (state.cull == "off") fallback.Add("doubleSided", true);
-            if (state.blend != null) fallback.Add("alphaMode", "BLEND");
+            // What a shader that grabs the screen draws is the scene behind it, bent or tinted.
+            bool clear = family == "unknown" && GrabsScreen(shader) && !Painted(m);
+            if (clear)
+            {
+                pbr["baseColorFactor"] = new[] { 0f, 0f, 0f, 0f };
+                fallback.Add("extras", new Obj { { "clear", true } });
+            }
+            if (state.blend != null || clear) fallback.Add("alphaMode", "BLEND");
             return (record, fallback);
         }
 
@@ -319,7 +326,7 @@ namespace AvatarWorkshop.Exporter
             if (parsed == null || !parsed.isArray) return null;
             string Mode(int i) => subshader.GetPass(i).FindTagValue(new ShaderTagId("LightMode")).name;
             // A grab pass draws nothing; its state is unset, so taking it reads depth test always and no blend.
-            bool Grab(int i) => i < parsed.arraySize && parsed.GetArrayElementAtIndex(i).FindPropertyRelative("m_Type")?.intValue == GrabPass;
+            bool Grab(int i) => i < parsed.arraySize && Grabs(parsed.GetArrayElementAtIndex(i));
             var passes = Enumerable.Range(0, subshader.PassCount).Where(i => !Grab(i));
             bool Is(int i, params string[] modes) => modes.Any(m => string.Equals(Mode(i), m, System.StringComparison.OrdinalIgnoreCase));
             int chosen = passes.Where(i => Is(i, "ForwardBase", "UniversalForward")).DefaultIfEmpty(
@@ -329,6 +336,24 @@ namespace AvatarWorkshop.Exporter
             var pass = Used(parsed.GetArrayElementAtIndex(chosen), 0);
             return pass?.FindPropertyRelative("m_State.culling") != null ? pass : null;
         }
+
+        // The editor's graphics API may leave a shader to its fallback where the player's does not: then every subshader of its
+        // own counts, and otherwise the one Unity draws.
+        static bool GrabsScreen(Shader shader)
+        {
+            var subshaders = new SerializedObject(shader).FindProperty("m_ParsedForm.m_SubShaders");
+            if (subshaders == null) return false;
+            int active = ShaderUtil.GetShaderData(shader).ActiveSubshaderIndex;
+            var drawn = active >= 0 && active < subshaders.arraySize ? new[] { active } : Enumerable.Range(0, subshaders.arraySize);
+            return drawn.Select(i => subshaders.GetArrayElementAtIndex(i).FindPropertyRelative("m_Passes"))
+                .Any(passes => Enumerable.Range(0, passes.arraySize).Any(i => Grabs(passes.GetArrayElementAtIndex(i))));
+        }
+
+        static bool Grabs(SerializedProperty pass) => pass.FindPropertyRelative("m_Type")?.intValue == GrabPass;
+
+        // Whether the material holds a texture other than a normal map.
+        static bool Painted(Material m) => m.GetTexturePropertyNames().Select(m.GetTexture).Any(t => t != null
+            && !(AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(t)) is TextureImporter { textureType: TextureImporterType.NormalMap }));
 
         const int UsePass = 1, GrabPass = 2;
 
@@ -369,7 +394,7 @@ namespace AvatarWorkshop.Exporter
             if (linear && !(importer != null && importer.textureType == TextureImporterType.NormalMap))
                 Drop("linear (non-sRGB) texture");
             int image;
-            if ((ext == ".png" || ext == ".jpg" || ext == ".jpeg") && File.Exists(path) && AssetDatabase.IsMainAsset(t) && !(importer != null && importer.convertToNormalmap) && ImportKeepsSize(importer, t))
+            if ((ext == ".png" || ext == ".jpg" || ext == ".jpeg") && File.Exists(path) && AssetDatabase.IsMainAsset(t) && !(importer != null && importer.convertToNormalmap) && ImportKeepsSize(importer, t) && !ImportBleedsColour(importer))
                 image = gltf.Image(File.ReadAllBytes(path), ext == ".png" ? "image/png" : "image/jpeg", t.name);
             else
                 image = gltf.Image(Encode(t), "image/png", t.name);
@@ -429,6 +454,11 @@ namespace AvatarWorkshop.Exporter
             return w == t.width && h == t.height;
         }
 
+        // An import that takes alpha as transparency spreads the opaque pixels' colour under the transparent ones, which
+        // filtering then mixes in at an edge; the source file may hold any colour there.
+        static bool ImportBleedsColour(TextureImporter importer) => importer.alphaIsTransparency
+            && importer.textureType != TextureImporterType.NormalMap && importer.DoesSourceTextureHaveAlpha();
+
         // An imported normal map holds x in alpha (or red) and y in green; Unity's UnpackNormal rebuilds z.
         static Color32[] Unpacked(Color32[] packed)
         {
@@ -445,7 +475,7 @@ namespace AvatarWorkshop.Exporter
 
         static int Wrap(TextureWrapMode w) => w switch { TextureWrapMode.Clamp => 33071, TextureWrapMode.Mirror => 33648, _ => 10497 };
 
-        // A texture with no PNG or JPEG source file is stored as PNG: a readable 8-bit RGBA one as its own bytes, which
+        // A texture whose source file is not what Unity draws is stored as PNG: a readable 8-bit RGBA one as its own bytes, which
         // a texture of packed data (a plug's bake) needs exact, any other drawn into an 8-bit render target.
         byte[] Encode(Texture2D t)
         {

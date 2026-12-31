@@ -117,6 +117,8 @@ func run() -> void:
 
 	var glow := {"_EnableEmission": f(1), "_EmissionStrength": f(0.5), "_EmissionColorThemeIndex": f(1), "_GlobalThemeColor0": colour(Color(0, 0.5, 0)), "_GlobalThemeHueSpeed0": f(1)}
 	check(close(centre(await draw(glow)), plus(base, Color(0, 0.25, 0.5), 0.5)), "a theme colour turning once in twenty seconds is a quarter round after five, green towards blue")
+	var themed_ball := {"_MatcapReplace": f(1), "_MatcapColor": colour(Color.WHITE), "_MatcapColorThemeIndex": f(1), "_GlobalThemeColor0": colour(Color(0, 0.5, 0)), "_GlobalThemeHueSpeed0": f(1)}
+	check(close(centre(await draw(themed_ball, false, [], null, Basis(), ["POI_MATCAP0"])), Color(0, 0.25, 0.5)), "and so is a matcap's")
 
 	var layer := {"_UseMain2ndTex": f(1), "_Color2nd": colour(lilac, 0.5)}
 	check(close(centre(await draw(layer, false, [], null, front, [], [], Basis(), 0.5, 0.0, lil)), base.lerp(lilac, 0.5) * 0.5), "lilToon's second layer replaces the main colour by its alpha")

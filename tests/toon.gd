@@ -216,6 +216,11 @@ func _init() -> void:
 	check(code(Toon.material(sped, textures, null, 0, false)).contains("#define THEME_HUE"), "or one a clip sets turning")
 	var others := Toon.material({"shader": "poiyomi", "keywords": ["_CUBEMAP", "_SUNDISK_SIMPLE"], "declared": {"_CubeMapColorThemeIndex": f(1), "_GlitterColorThemeIndex": f(2), "_GlobalThemeHueSpeed0": f(3), "_GlobalThemeHueSpeed1": f(5)}}, textures, null, 0, false)
 	check(others.get_shader_parameter("cubemap_hue_speed") == 3.0 and others.get_shader_parameter("glitter_hue_speed") == 5.0 and code(others).contains("#define THEME_HUE"), "the CubeMap and the glitter turn as the theme colours they pick")
+	var capped := {"shader": "poiyomi", "keywords": ["COLOR_GRADING_HDR_3D"], "declared": {"_Matcap2Enable": f(1), "_Matcap2ColorThemeIndex": f(1), "_Matcap2Color": {"color": [1.0, 1.0, 1.0, 0.25]}, "_GlobalThemeColor0": c(1, 0, 0), "_GlobalThemeSaturation0": f(-1), "_GlobalThemeHueSpeed0": f(3)}}
+	var theme_matcap := Toon.material(capped, textures, null, 0, false)
+	check(theme_matcap.get_shader_parameter("matcap_color")[1] == Vector4(1, 1, 1, 0.25) and theme_matcap.get_shader_parameter("matcap_hue_speed")[1] == 3.0 and code(theme_matcap).contains("#define THEME_HUE"), "a matcap takes the theme colour it picks, its saturation taken away, at its own alpha, and turns with it")
+	var bright := Toon.material(capped.merged({"declared": capped.declared.merged({"_GlobalThemeSaturation0": f(0)}, true)}, true), textures, null, 0, false)
+	check(bright.get_shader_parameter("matcap_color")[1] == Vector4(1, 0, 0, 0.25), "or with its saturation kept")
 	var kept := held.merged({"live": ["_GlobalThemeColor0"]}, true)
 	var clip := {"_GlobalThemeColor0": {1: 0.25}}
 	check(near(emission.call(kept), Vector3(0, half, 1)) and near(emission.call(RenderState.animated(kept, clip)), Vector3(0, Color(0.25, 0.25, 0.25).srgb_to_linear().r, 1)), "one the locker keeps live under its own name is linear, at rest and under a clip")

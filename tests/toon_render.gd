@@ -40,6 +40,17 @@ func _initialize() -> void:
 	run.call_deferred()
 
 
+## A square whose normals lean 45 degrees left on its left edge and right on its right.
+func ridge() -> ArrayMesh:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for corner: Vector2 in [Vector2(-1, -1), Vector2(1, 1), Vector2(1, -1), Vector2(-1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+		tool.set_normal(Vector3(corner.x, 0.0, 1.0).normalized())
+		tool.set_uv(corner * 0.5 + Vector2.ONE * 0.5)
+		tool.add_vertex(Vector3(corner.x, corner.y, 0.0))
+	return tool.commit()
+
+
 ## The image `declared` draws on a quad filling the view, or on `mesh`, with `textures` and `cubemaps` by index, its
 ## shader compiled with `keywords`, turned by `turn`. `energy` scales the light, and `ambient` is the scene's linear ambient light.
 ## `extra` adds to the record.
@@ -180,6 +191,7 @@ func run() -> void:
 	check(close(centre(await draw(red.merged({"_RimLightingInvert": f(1)}))), Color.RED) and close(centre(await draw(red)), base), "an inverted rim light replaces a surface facing the view, an upright one leaves it")
 	var image := Image.create(1, 1, false, Image.FORMAT_RGBA8)
 	image.fill(Color(0.25, 0.5, 0.75, 1.0))
+	check(close(centre(await draw(red.merged({"_RimLightingInvert": f(1), "_RimWidth": f(0.25), "_RimSharpness": f(0)}), false, [], ridge())), Color.RED), "a normal interpolated between two leaning apart is of unit length")
 	var masked := await draw(red.merged({"_RimLightingInvert": f(1), "_RimMask": {"texture": {"texture": 0, "tiling": [1, 1], "offset": [0, 0]}}, "_RimMaskChannel": f(2), "_RimMaskInvert": f(1)}), false, [ImageTexture.create_from_image(image)])
 	check(close(centre(masked), base.lerp(Color.RED, 0.25)), "its mask's blue, inverted, scales it")
 	# Grey 0.5 is 0.214 decoded from sRGB, which leaves alpha alone.
