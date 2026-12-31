@@ -135,7 +135,7 @@ natively, as a Godot extension, or compiled to WebAssembly. A runtime does not r
   the hips' position as Unity's humanoid Avatar does.
 - Particle systems: Unity's particle systems simulated from their serialized modules, in Unity's axes; see
   "Particle systems" below.
-- Output per frame: node local transforms, blendshape weights, node active and renderer enabled states, material
+- Output per frame: node local transforms, blendshape weights held to 0-100 as VRChat draws them, node active and renderer enabled states, material
   property overrides and slot choices, the particle system properties clips bind, each particle system's live
   particles, and each plug's bend. Renderers apply it; they hold no avatar logic.
 - Order per frame, as `avatar_core::evaluate::Evaluator` runs it: animator and the humanoid pose, constraints that read nothing a

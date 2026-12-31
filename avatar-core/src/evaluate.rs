@@ -556,6 +556,8 @@ impl Evaluator {
     fn write_bound(&mut self) {
         let values = self.animator.values();
         refill(&mut self.output.blendshapes, &self.blendshapes, values);
+        // VRChat's SDK turns on Unity's legacyClampBlendShapeWeights.
+        self.output.blendshapes.iter_mut().for_each(|(.., w)| *w = w.clamp(0.0, 100.0));
         refill(&mut self.output.materials, &self.materials, values);
         refill(&mut self.output.particles, &self.particle_bindings, values);
         self.output.slots = self.slots.iter().filter(|(i, ..)| values[*i] >= 0.0).map(|(i, n, s)| (*n, *s, values[*i] as u32)).collect();

@@ -4,6 +4,7 @@ mod reference;
 
 use std::path::Path;
 
+use avatar_core::animator::motion::Target;
 use avatar_core::evaluate::{Animated, Evaluator, Input};
 use avatar_core::physbones::{Toucher, Transform};
 
@@ -389,4 +390,26 @@ fn clipped_properties_follow_a_renderer_and_its_swaps() {
     model.renderers[1].materials = vec![MaterialIndex(2)];
     let clipped = clipped_properties(&model);
     assert_eq!((0..clipped.len()).filter(|i| clipped[*i].contains("_Tint")).collect::<Vec<_>>(), [0, 1]);
+}
+
+#[test]
+fn a_blendshape_past_its_ends_draws_at_them() {
+    use avatar_core::model::Binding;
+    for (scale, end) in [(1000.0, 100.0), (-1000.0, 0.0)] {
+        let mut avatar = fixture();
+        let curves = avatar.model.clips.iter_mut().flat_map(|c| &mut c.curves);
+        for key in curves.filter(|c| matches!(c.binding, Binding::BlendShape { .. })).flat_map(|c| &mut c.curve.keys) {
+            key.value *= scale;
+        }
+        let mut ev = Evaluator::new(&avatar).unwrap();
+        let (mut past, mut drawn) = (false, vec![]);
+        for _ in 0..120 {
+            ev.evaluate(&input(1.0 / 60.0));
+            let shapes = ev.animator().targets().iter().zip(ev.animator().values()).filter(|(t, _)| matches!(t, Target::BlendShape(..)));
+            past |= shapes.into_iter().any(|(_, v)| (v - end) * scale > 0.0);
+            drawn.extend(ev.output().blendshapes.iter().map(|(.., w)| *w));
+        }
+        assert!(past, "no clip holds a weight past {end}");
+        assert!(drawn.contains(&end) && drawn.iter().all(|w| (0.0..=100.0).contains(w)), "drawn past {end}");
+    }
 }
