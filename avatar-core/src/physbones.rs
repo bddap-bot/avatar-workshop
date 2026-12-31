@@ -195,14 +195,12 @@ struct Bone {
     shown: Vec3,
     /// The bone's length over its rest length, less one, after the last step.
     strain: f32,
-    /// The bone has not moved by its own step since the chain was reset (see [`STEP_FROM_REST`]).
-    resting: bool,
 }
 
 impl Bone {
     /// The bone `share` of the way from `self` to `to`, a later step of it; what a step does not move is `to`'s.
     fn lerp(&self, to: &Bone, share: f32) -> Bone {
-        let Bone { node, rest_local, follows, parent, children, params, position, previous, shown, strain, resting } = to.clone();
+        let Bone { node, rest_local, follows, parent, children, params, position, previous, shown, strain } = to.clone();
         Bone {
             node,
             rest_local,
@@ -214,9 +212,20 @@ impl Bone {
             previous: self.previous.lerp(previous, share),
             shown: self.shown.lerp(shown, share),
             strain: self.strain + (strain - self.strain) * share,
-            resting,
         }
     }
+}
+
+/// Which place in its newest step a chain is drawn at. A chain that has swung and come back to rest is not
+/// [`Drawing::Unmoved`]: a jumping parent leaves a long chain drawn behind far from the SDK's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Drawing {
+    /// Its end, no step having swung, pushed or held a bone since the chain's reset.
+    Unmoved,
+    /// Its end.
+    Newest,
+    /// [`DRAWN_SHARE`] of the way into it: a collider met the chain unmoved with a bone's end inside.
+    Behind,
 }
 
 #[derive(Clone, Debug)]
@@ -250,8 +259,7 @@ struct Chain {
     world: Vec<Transform>,
     /// `world` before the last step, which a chain drawn behind its step (see [`DRAWN_SHARE`]) is drawn from.
     stepped_from: Vec<Transform>,
-    /// Drawn [`DRAWN_SHARE`] of the way into each step since a collider met it at rest with a bone's end inside.
-    drawn_behind: bool,
+    drawing: Drawing,
     /// Where the simulation has put each bone the chain pins to its animated place (its root, and a child that does not
     /// alone drive its parent's aim), relative to the avatar root. `solve` moves a pinned child before `step` puts it
     /// back, so its simulated position does not keep this.
@@ -497,7 +505,6 @@ fn chain(pb: &model::PhysBone, roots: &[usize], nodes: &Nodes) -> Chain {
         previous: Vec3::ZERO,
         shown: Vec3::ZERO,
         strain: 0.0,
-        resting: true,
     };
     let mut bones = vec![fresh(Some(root), None)];
     let mut depth = vec![0.0f32];
@@ -547,7 +554,7 @@ fn chain(pb: &model::PhysBone, roots: &[usize], nodes: &Nodes) -> Chain {
         rest: vec![Transform::IDENTITY; count],
         world: vec![Transform::IDENTITY; count],
         stepped_from: vec![Transform::IDENTITY; count],
-        drawn_behind: false,
+        drawing: Drawing::Unmoved,
         pinned: vec![Vec3::ZERO; count],
         reset_rotations: vec![Quat::IDENTITY; count],
         held: vec![false; count],
@@ -1066,11 +1073,10 @@ impl Chain {
             b.previous = r.translation;
             b.shown = r.translation;
             b.strain = 0.0;
-            b.resting = true;
         }
         self.world = self.rest.clone();
         self.stepped_from = self.rest.clone();
-        self.drawn_behind = false;
+        self.drawing = Drawing::Unmoved;
         let unroot = frame.root.rigid().inverse_rigid();
         self.pinned = self.rest.iter().map(|r| unroot.point(r.translation)).collect();
         self.reset_rotations = self.rest.iter().map(|r| unroot.rotation * r.rotation).collect();
@@ -1093,7 +1099,7 @@ impl Chain {
     fn step_share(&mut self, frame: &Frame, colliders: &[ColliderAt], parent: &[Option<usize>], hands: &[Touch], share: f32) {
         let was = self.clone();
         self.step(frame, colliders, parent, hands);
-        if self.drawn_behind {
+        if self.drawing == Drawing::Behind {
             return;
         }
         for (b, from) in self.bones.iter_mut().zip(&was.bones) {
@@ -1106,7 +1112,6 @@ impl Chain {
 
     fn step(&mut self, frame: &Frame, colliders: &[ColliderAt], parent: &[Option<usize>], hands: &[Touch]) {
         self.stepped_from.clone_from(&self.world);
-        let at_rest = self.bones.iter().all(|b| b.parent.is_none() || b.resting);
         let mut met_inside = false;
         self.animate(frame);
         let avatar = frame.root.rigid();
@@ -1140,6 +1145,9 @@ impl Chain {
             .collect();
         let touches: Vec<Touch> = hands.iter().copied().filter(|h| allowed(&self.collision, h.owner)).collect();
         let scale = self.parent_world(frame).scale.x.abs();
+        if self.posed.is_some() {
+            self.left_rest();
+        }
         if let Some(pose) = &self.posed {
             let root = self.rest[0].rigid();
             for ((w, b), local) in self.world.iter_mut().zip(&mut self.bones).zip(pose) {
@@ -1174,6 +1182,7 @@ impl Chain {
             g.target = g.next;
             self.reach(step);
         }
+        let unmoved = self.drawing == Drawing::Unmoved;
         for p in 0..self.bones.len() {
             for k in 0..self.bones[p].children.len() {
                 let i = self.bones[p].children[k];
@@ -1195,7 +1204,9 @@ impl Chain {
             self.new_contact(&touches, scale);
         }
         self.measure();
-        self.drawn_behind |= at_rest && met_inside;
+        if unmoved && met_inside {
+            self.drawing = Drawing::Behind;
+        }
     }
 
     /// A collider still overlapping at release cannot undo its own pose. Another finger can.
@@ -1281,8 +1292,14 @@ impl Chain {
             self.bones[b].previous = x;
             self.bones[b].shown = x + lag;
             self.bones[b].strain = if rest > 0.0 { length / rest - 1.0 } else { 0.0 };
-            self.bones[b].resting = false;
             self.held[b] = true;
+            self.left_rest();
+        }
+    }
+
+    fn left_rest(&mut self) {
+        if self.drawing == Drawing::Unmoved {
+            self.drawing = Drawing::Newest;
         }
     }
 
@@ -1396,13 +1413,6 @@ impl Chain {
             IntegrationType::Simplified => velocity * q.spring + pull * (1.0 - q.spring),
             IntegrationType::Advanced => (velocity * q.spring * advanced_damping(q) + pull) * (1.0 - q.stiffness),
         };
-        // From rest the SDK leaves a bone where it is until its step first passes this, so a chain under a weak pull can
-        // rest along its rest direction where gravity alone would bend it.
-        if bone.resting && bone.position.distance(start) < rest_length * STEP_FROM_REST {
-            bone.position = start;
-        } else {
-            bone.resting = false;
-        }
         // Simplified integration's next velocity is this step's own move: keeping the return to the bone's length and
         // limits in it, as advanced integration does, misses the SDK's traces at spring 0.6 to 0.95 several times over.
         // Version 1.0 gravity along the bone leaves it too, or the bent gravity probes miss by over half as much again.
@@ -1438,7 +1448,9 @@ impl Chain {
             (false, Some(turned)) => ((frame.root.rigid().rotation * turned) * self.rest[0].rotation.inverse()).normalize(),
             _ => Quat::IDENTITY,
         };
-        let direction = limit(offset.normalize_or(rest_direction), local.translation, lag * parent.rotation, q.limit);
+        let swung = limit(offset.normalize_or(rest_direction), local.translation, lag * parent.rotation, q.limit);
+        let at = lag * rest_direction;
+        let direction = if swung.distance_squared(at) < AT_REST { at } else { swung };
         bone.position = origin + direction * length;
         let from = parent.translation;
         // Where the drawn bone points, kept within the limit; the colliders' and hands' pushes below move it as they
@@ -1487,6 +1499,9 @@ impl Chain {
             bone.previous = bone.position - momentum;
         }
         bone.shown = from + (bone.position + drawn - from).normalize_or(direction) * bone.position.distance(origin);
+        if direction != at || pushed_any {
+            self.left_rest();
+        }
         met_inside
     }
 
@@ -1548,7 +1563,7 @@ impl Chain {
     /// that a root aimed at its child that turns over in one step is not drawn where neither step held it.
     fn drawn(&self) -> Vec<Transform> {
         let mut drawn = self.world.clone();
-        if !self.drawn_behind {
+        if self.drawing != Drawing::Behind {
             return drawn;
         }
         for i in 0..drawn.len() {
@@ -1608,9 +1623,10 @@ fn advanced_carry(q: Params) -> f32 {
     1.0 - (1.0 - q.stiffness).powf(1.0 + CARRY_PER_SPRING * q.spring)
 }
 const CARRY_PER_SPRING: f32 = 1.4;
-/// The smallest step of its own, over the bone's length, that frees a bone held since its chain's reset: fitted to the chains
-/// resting under a tilted parent, where 0.0012 leaves a chain the SDK holds bending and 0.0017 holds one the SDK bends.
-const STEP_FROM_REST: f32 = 0.0015;
+/// The SDK puts a bone on its rest direction when a step, within its limit, ends with a cosine above 1 - 1e-6 to it. This
+/// is that bound as a squared distance between unit vectors, 2(1 - cos), as an `f32` cosine this near 1 is coarse. No
+/// recorded bone settles nearer without lying on it.
+const AT_REST: f32 = 2e-6;
 
 /// The steps after an avatar loads that no hand collider takes part in: the SDK's step at the file's pose and its
 /// first frame's, which come before the hand colliders a recording adds on that frame join.
@@ -1670,7 +1686,7 @@ const PULL_DAMPING_STIFFNESS_EXPONENT: i32 = 15;
 /// turns that bone's momentum through so wide an angle that the share must be this one, not a rounding of it. Every chain
 /// those cases hold is version 1.1; a version 1.0 chain takes the change at once, as VRM's springs do.
 const FOLLOW: f32 = 5.0 / 6.0;
-/// How far into its newest step the SDK draws a chain that a sphere or capsule met at rest with a bone's end inside, from
+/// How far into its newest step the SDK draws a chain that a sphere or capsule met unmoved with a bone's end inside, from
 /// then on: the probe's chains a collider is brought onto at rest, or whose first bone starts wholly inside one, lie this
 /// share of the way from the core's previous step to its newest, while chains swung against a collider, met at load only
 /// along their segments, or under a jumping parent lie at their newest.

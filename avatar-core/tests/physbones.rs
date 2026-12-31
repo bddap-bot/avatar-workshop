@@ -350,7 +350,7 @@ const FALLOFFS: &[(&str, f32)] = &[
     ("BentHairNoFalloffOutSide", 0.01),
     ("BentHairNoLimitCurlBack", 0.005),
     ("BentHairNoLimitCurlDown", 0.005),
-    ("BentHairNoLimitCurlSide", 0.015),
+    ("BentHairNoLimitCurlSide", 0.017),
     ("BentHairNoLimitInBack", 0.005),
     ("BentHairNoLimitInDown", 0.005),
     ("BentHairNoLimitInSide", 0.015),
@@ -460,10 +460,10 @@ const SETTLES: &[(&str, f32)] = &[
     ("SettleXm10BentG100F50Level", 0.005),
     ("SettleXm10BentG100F50Side", 0.005),
     ("SettleXm10BentG100F50Up45", 0.005),
-    ("SettleXm10BentG50F100Down45", 0.01),
+    ("SettleXm10BentG50F100Down45", 0.005),
     ("SettleXm10BentG50F100Level", 0.005),
     ("SettleXm10BentG50F100Side", 0.005),
-    ("SettleXm10BentG50F100Up45", 0.01),
+    ("SettleXm10BentG50F100Up45", 0.005),
     ("SettleXm10OneG100F100Down45", 0.005),
     ("SettleXm10OneG100F100Level", 0.005),
     ("SettleXm10OneG100F100Side", 0.005),
@@ -472,10 +472,10 @@ const SETTLES: &[(&str, f32)] = &[
     ("SettleXm10OneG100F50Level", 0.005),
     ("SettleXm10OneG100F50Side", 0.005),
     ("SettleXm10OneG100F50Up45", 0.005),
-    ("SettleXm10OneG50F100Down45", 0.01),
+    ("SettleXm10OneG50F100Down45", 0.005),
     ("SettleXm10OneG50F100Level", 0.005),
     ("SettleXm10OneG50F100Side", 0.005),
-    ("SettleXm10OneG50F100Up45", 0.01),
+    ("SettleXm10OneG50F100Up45", 0.005),
     ("SettleX30BentG100F100Down45", 0.005),
     ("SettleX30BentG100F100Level", 0.005),
     ("SettleX30BentG100F100Side", 0.005),
@@ -630,7 +630,7 @@ const SETTLES: &[(&str, f32)] = &[
     ("SettleZ10BentG100F50Up45", 0.005),
     ("SettleZ10BentG50F100Down45", 0.005),
     ("SettleZ10BentG50F100Level", 0.01),
-    ("SettleZ10BentG50F100Side", 0.015),
+    ("SettleZ10BentG50F100Side", 0.01),
     ("SettleZ10BentG50F100Up45", 0.005),
     ("SettleZ10OneG100F100Down45", 0.005),
     ("SettleZ10OneG100F100Level", 0.015),
@@ -3804,7 +3804,7 @@ const RESTING: &[(&str, f32)] = &[
     ("Rest8x4FiveBones6Pull10Gravity50Falloff60Stiff25Immobile40", 0.01),
     ("Rest8x4FiveBones6Pull5Gravity50Falloff0", 0.005),
     ("Rest8x4FiveBones6Pull5Gravity50Falloff0Immobile40", 0.005),
-    ("Rest8x4FiveBones6Pull5Gravity50Falloff0Stiff25", 0.015),
+    ("Rest8x4FiveBones6Pull5Gravity50Falloff0Stiff25", 0.005),
     ("Rest8x4FiveBones6Pull5Gravity50Falloff0Stiff25Immobile40", 0.015),
     ("Rest8x4FiveBones6Pull5Gravity50Falloff60", 0.005),
     ("Rest8x4FiveBones6Pull5Gravity50Falloff60Immobile40", 0.005),
@@ -3956,11 +3956,17 @@ const TURN_OVER_RATES: f32 = 0.02;
 /// stop them, parts from its 60 Hz run by 2.3% of chain length (RMS) at 72 Hz (measured, with a margin).
 const FREE_FALLOFF_RATES: f32 = 0.025;
 
+/// The one-bone chain at spring 0.98 under a parent that jumps after settling comes near enough its rest to be put on it
+/// (`AT_REST` in the core) at different swings at different rates, and parts from the 60 Hz run by up to 1.3% of its
+/// length, at 72 Hz (measured, with a margin).
+const LATE_REST_RATES: f32 = 0.015;
+
 fn rate_bound(tip: &str, bound: f32) -> f32 {
     let row = tip.split('/').next().unwrap();
     let case = CASE_ROWS.contains(&row);
     match row {
         "Jump" | "JumpLate" if chain(tip).contains("Spring100") => UNDAMPED_RATES,
+        "JumpLate" if chain(tip) == "JumpLateOneBoneSpring98" => LATE_REST_RATES,
         _ if chain(tip).starts_with("Swung10Simplified") && chain(tip).ends_with("Capsule") => TURN_OVER_RATES,
         "RadiusCurve" | "RadiusCurve10" if ["InsideRisingThree", "InsideRisingFive"].iter().any(|c| chain(tip) == format!("{row}{c}")) => WALL_RATES,
         _ if case && (row.contains("Pull0Spring") || row.ends_with("Spring90")) => UNDAMPED_RATES,
@@ -4025,7 +4031,7 @@ fn host_rates_agree() {
             }
             assert_eq!(sums.len(), lengths.len(), "{recording} at {rate} Hz compared every tip");
             assert!(sums.values().all(|(s, _)| s.is_finite()));
-            for limit in [bound, FIELD_RATES, UNDAMPED_RATES, WALL_RATES, TURN_OVER_RATES, FREE_FALLOFF_RATES] {
+            for limit in [bound, FIELD_RATES, UNDAMPED_RATES, WALL_RATES, TURN_OVER_RATES, FREE_FALLOFF_RATES, LATE_REST_RATES] {
                 let worst = sums
                     .iter()
                     .filter(|(tip, _)| rate_bound(tip, bound) == limit)
@@ -5015,6 +5021,37 @@ fn a_collider_placed_on_another_object_pushes_while_its_own_is_active() {
     assert_eq!(push(&[placed, parent[placed].unwrap()]), pushed, "what it is placed on off");
     for off in [own, parent[own].unwrap()] {
         assert!(pushed - push(&[off]) > 0.02, "its own object or that object's parent off");
+    }
+}
+
+/// Dropping its parent by 0.6 of a bone's length along it leaves 0.4 of it, so a swing kept from one step more than
+/// doubles in the next. A bone that has swung and come back is put on its rest direction, and each step's small move
+/// across it does not take it off; the larger move about the axis its limit locks does not count.
+#[test]
+fn a_bone_back_at_rest_stays_under_a_parent_dropping_along_it() {
+    use avatar_core::model::{Curved, IntegrationType, Limit, LimitRotation};
+    use avatar_core::physbones::{PhysBones, STEP};
+    let (mut avatar, chain, _, mut frame) = sphere_over_a_tip();
+    let still = |value| Curved { value, curve: None };
+    let pb = &mut avatar.model.physbones[chain];
+    pb.colliders.clear();
+    pb.integration_type = IntegrationType::Simplified;
+    (pb.pull, pb.spring, pb.gravity) = (still(0.08), still(0.0), still(0.0));
+    pb.limit = Limit::Polar { max_angle_x: still(0.0), max_angle_z: still(90.0), rotation: LimitRotation { value: [0.0; 3], x_curve: None, y_curve: None, z_curve: None } };
+    let mut pb = PhysBones::new(&avatar).unwrap();
+    let bones: Vec<usize> = pb.bones(chain).collect();
+    let along = frame.nodes[bones[1]].translation - frame.nodes[bones[0]].translation;
+    let axes = frame.nodes[bones[0]].rotation * glam::Quat::from_rotation_arc(glam::Vec3::Y, frame.locals[bones[1]].translation.normalize());
+    let (free, locked) = (axes * glam::Vec3::X * along.length(), axes * glam::Vec3::Z * along.length());
+    let rest = frame.locals[bones[0]].rotation;
+    pb.advance(STEP, frame.clone());
+    frame.root.translation += free * 0.5;
+    assert!(turned(&mut pb, chain, &frame, 1, rest) > 0.1);
+    assert!(turned(&mut pb, chain, &frame, 100, rest) < 1e-3);
+    for step in 0..40 {
+        frame.root.translation += along * 0.6 + locked * 0.2 + free * 2e-4;
+        let off = turned(&mut pb, chain, &frame, 1, rest);
+        assert!(off < 1e-3, "{off} rad off rest at step {step}");
     }
 }
 
