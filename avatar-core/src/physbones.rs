@@ -1120,7 +1120,6 @@ impl Chain {
         self.animate(frame);
         let avatar = frame.root.rigid();
         let before = self.last_root.unwrap_or(avatar);
-        let root_motion = avatar.mul(&before.inverse_rigid());
         self.last_root = Some(avatar);
         let reference = self.reference_frame(frame);
         let moved = match self.immobile_type {
@@ -1190,7 +1189,7 @@ impl Chain {
         for p in 0..self.bones.len() {
             for k in 0..self.bones[p].children.len() {
                 let i = self.bones[p].children[k];
-                met_inside |= self.solve(p, i, frame, moved, root_motion, &places, &touches, scale, &settled);
+                met_inside |= self.solve(p, i, frame, moved, &places, &touches, scale, &settled);
             }
             let driving = self.aim(p, frame);
             for k in 0..self.bones[p].children.len() {
@@ -1309,7 +1308,7 @@ impl Chain {
 
     #[allow(clippy::too_many_arguments)]
     /// Steps bone `i`, a child of `p`, and returns whether a sphere or capsule met it with its end inside.
-    fn solve(&mut self, p: usize, i: usize, frame: &Frame, moved: Transform, root_motion: Transform, places: &[(ColliderAt, Transform)], touches: &[Touch], scale: f32, settled: &[Vec3]) -> bool {
+    fn solve(&mut self, p: usize, i: usize, frame: &Frame, moved: Transform, places: &[(ColliderAt, Transform)], touches: &[Touch], scale: f32, settled: &[Vec3]) -> bool {
         if self.held[i] {
             return false;
         }
@@ -1358,64 +1357,23 @@ impl Chain {
             }
         };
         let child = self.bones[p].parent.is_some();
-        let carry = origin - settled[p];
-        let world_carry = root_motion.point(settled[p]) - settled[p];
-        // All-motion immobile carries its share of a change of pose below, so stiffness carries a share of the rest.
-        let carried_by_immobile = if matches!(self.immobile_type, ImmobileType::AllMotion) { q.immobile } else { 0.0 };
-        // A child's carry leaves out the share of its parent's turn that immobile gave the parent, which immobile gives the
-        // child itself below: carried again, a chain under a parent turned in one step bends at its second bone where the
-        // SDK's does not.
-        let parent_immobile_turn = match (self.bones[p].parent, self.immobile_type) {
-            (Some(g), ImmobileType::AllMotion) => {
-                let qp = self.bones[p].params;
-                immobile_turn(moved, settled[g], settled[p], qp.immobile * (1.0 - qp.stiffness))
-            }
-            _ => Vec3::ZERO,
-        };
-        let own_carry = carry - world_carry - parent_immobile_turn;
-        let pose_change = moved.point(origin) - origin - world_carry - parent_immobile_turn;
-        let snapped = moved.rotation.angle_between(root_motion.rotation) > SNAP;
-        let posed = pose_change.lerp(own_carry, if snapped { 1.0 } else { SWING_AS_POSE });
-        let pose_carry = own_carry - posed * carried_by_immobile;
-        let (carried, into_velocity) = match self.integration {
-            IntegrationType::Simplified => (Vec3::ZERO, Vec3::ZERO),
-            IntegrationType::Advanced => {
-                let share = advanced_carry(q);
-                // The share of itself velocity loses each step: over all later steps it brings `late`. Without stiffness it
-                // can lose none, and `min` passes over the 0 / 0.
-                let lost = 1.0 - q.spring * advanced_damping(q) * (1.0 - q.stiffness);
-                let late = share.min(q.stiffness * POSE_CARRY_IN_VELOCITY / lost);
-                (world_carry * share + pose_carry * (share - late), pose_carry * late * lost)
-            }
-        };
-        let bone = &mut self.bones[i];
-        bone.position += carried;
-        bone.previous += carried;
-        match self.integration {
-            IntegrationType::Simplified => {
-                bone.position += (moved.point(bone.position) - bone.position) * q.immobile;
-                bone.previous += (moved.point(bone.previous) - bone.previous) * q.immobile;
-            }
-            IntegrationType::Advanced => {
-                let shift = (moved.point(origin) - origin) * q.immobile;
-                let share = q.immobile * (1.0 - q.stiffness);
-                let (position, previous) = (immobile_turn(moved, origin, bone.position, share), immobile_turn(moved, origin, bone.previous, share));
-                bone.position += shift + position;
-                bone.previous += shift + previous;
-            }
-        }
-        let velocity = bone.position - bone.previous;
-        bone.previous = bone.position;
-        bone.position += into_velocity;
         let weight = match self.version {
             PhysBoneVersion::V1_0 => Vec3::NEG_Y * (gravity * rest_length),
             PhysBoneVersion::V1_1 => Vec3::ZERO,
         };
-        let pull = (target - bone.position) * q.pull * if matches!(self.integration, IntegrationType::Advanced) { child_pull_share(q, child) } else { 1.0 } + weight;
-        let start = bone.position;
-        bone.position += match self.integration {
-            IntegrationType::Simplified => velocity * q.spring + pull * (1.0 - q.spring),
-            IntegrationType::Advanced => (velocity * q.spring * advanced_damping(q) + pull) * (1.0 - q.stiffness),
+        let bone = &mut self.bones[i];
+        let carried = |x: Vec3| x + (moved.point(x) - x) * q.immobile;
+        let start = carried(bone.position);
+        let velocity = start - carried(bone.previous);
+        bone.previous = start;
+        bone.position = match self.integration {
+            IntegrationType::Simplified => start + velocity * q.spring + ((target - start) * q.pull + weight) * (1.0 - q.spring),
+            // The probe's recordings fit a hold that moves with the parent's end but does not turn with it, and whose move
+            // stays in the next step's velocity, but for immobile's part.
+            IntegrationType::Advanced => {
+                let free = (start + velocity * q.spring).lerp(target, q.pull) + weight;
+                free.lerp(settled[i] + (origin - settled[p]), q.stiffness)
+            }
         };
         // Simplified integration's next velocity is this step's own move: keeping the return to the bone's length and
         // limits in it, as advanced integration does, misses the SDK's traces at spring 0.6 to 0.95 several times over.
@@ -1620,13 +1578,6 @@ impl Chain {
     }
 }
 
-/// The share of its parent's movement advanced integration carries a bone along with: stiffness alone without spring, and
-/// more of the rest the more spring there is. `CARRY_PER_SPRING` is fitted to the probe chains at stiffness 0.2 to 0.8 and
-/// spring 0.2 to 0.8.
-fn advanced_carry(q: Params) -> f32 {
-    1.0 - (1.0 - q.stiffness).powf(1.0 + CARRY_PER_SPRING * q.spring)
-}
-const CARRY_PER_SPRING: f32 = 1.4;
 /// The SDK puts a bone on its rest direction when a step, within its limit, ends with a cosine above 1 - 1e-6 to it. This
 /// is that bound as a squared distance between unit vectors, 2(1 - cos), as an `f32` cosine this near 1 is coarse. No
 /// recorded bone settles nearer without lying on it.
@@ -1644,46 +1595,6 @@ const UNTOUCHED_STEPS: u32 = 2;
 /// ahead of one that takes a whole step.
 const FIRST_FRAME_CARRY: f32 = 0.2;
 
-/// The share of a parent's own swing (its movement beyond what the change of pose gave it) that all-motion immobile takes from what
-/// stiffness carries of it. With all of it taken, the switch probe's long stiff chains under a swinging parent are 5 to 8%
-/// off; the probe's chains miss least at 0.1, by 20% less than at 0.
-const SWING_AS_POSE: f32 = 0.1;
-
-/// The turn in one step, in radians (5°), past which all of a parent's movement counts as its change of pose, which a
-/// chain's limit or pull keeps it from following whole: the probe's limited chains whose parent turns 45° in one step are 1.3%
-/// off on the next frame without it. 2° measures the same.
-const SNAP: f32 = 0.0873;
-
-/// What all-motion immobile leaves of a change of its parent's pose, apart from the avatar's own motion, carries a bone by
-/// the same share in the end, stiffness times this of it through velocity and the rest in place. Fitted to the stiffness
-/// jump cases at stiffness 0.1 and 0.3, with and without immobile: all of it in place leaves the short bones behind a
-/// swinging bone too still, and all of it in velocity throws 2 cm bones under the 20 cm jump most of their length.
-const POSE_CARRY_IN_VELOCITY: f32 = 0.5;
-/// The share of its pull an advanced bone below another simulated bone keeps: with stiffness the SDK's second and third
-/// bones of a chain returning from a turn of its parent trail their parent's return further than the full pull leaves
-/// them. Fitted to the turn rows at stiffness 0.133 and 0.3 (spring 0.727, pull 0.053), and held near 1 by the jump cases
-/// at pull 0.1 and the probes at pull 0.2, which the full pull fits. Without it the turn rows' third bones miss by up to
-/// 1.7% over the return.
-fn child_pull_share(q: Params, child: bool) -> f32 {
-    if !child || q.stiffness <= 0.0 {
-        return 1.0;
-    }
-    let hump = q.stiffness * (1.0 - q.stiffness).powi(CHILD_PULL_STIFFNESS_EXPONENT);
-    1.0 - CHILD_PULL_LOSS * q.spring * hump * (1.0 - q.pull / CHILD_PULL_FULL_AT).max(0.0)
-}
-const CHILD_PULL_LOSS: f32 = 2.6;
-const CHILD_PULL_STIFFNESS_EXPONENT: i32 = 6;
-const CHILD_PULL_FULL_AT: f32 = 0.15;
-
-/// The share of a bone's momentum advanced integration keeps after its pull. Without stiffness the SDK moves the bone
-/// by its momentum and then toward its target by pull, so pull takes its share of the momentum too and a chain at
-/// spring 1 settles. With stiffness the stretch share above, fitted without this damping, already stands in for it: the
-/// full damping misses the probes at stiffness 0.2 to 0.8. `PULL_DAMPING_STIFFNESS_EXPONENT` fades it out, fitted to the jump rows at
-/// stiffness 0, 0.1, 0.15 and 0.3 and the probes at 0 to 0.8.
-fn advanced_damping(q: Params) -> f32 {
-    1.0 - q.pull * (1.0 - q.stiffness).powi(PULL_DAMPING_STIFFNESS_EXPONENT)
-}
-const PULL_DAMPING_STIFFNESS_EXPONENT: i32 = 15;
 /// The share of what remains of a pinned bone's change of place that the simulation takes each step: the one that leaves
 /// it a fifth of a step behind a steady change of pose. It fits the jump cases at pull 0 and spring 0, where only the
 /// projection onto a bone's length moves a bone, and at spring 0.9 a jump that leaves a bone's old tip near its new root
@@ -1830,8 +1741,3 @@ fn touch_segment(origin: Vec3, position: Vec3, (at_origin, at_end): (f32, f32), 
 
 /// Metres beyond a capsule's reach past which a bone counts as clear of it without measuring, well above rounding.
 const FAR_MARGIN: f32 = 1e-3;
-
-/// How far immobile's `share` of the turn in `moved` carries `x` about `origin`.
-fn immobile_turn(moved: Transform, origin: Vec3, x: Vec3, share: f32) -> Vec3 {
-    (moved.rotation * (x - origin) - (x - origin)) * share
-}

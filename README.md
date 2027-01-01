@@ -44,12 +44,12 @@ enabled flag. A chain runs while its component is enabled and active in the hier
 
 The semantics were measured against the SDK's own simulation through the reference harness, not taken from its
 binaries. Simplified integration blends velocity toward pull by spring, and putting a bone back at its length or
-within its limits leaves its velocity unchanged, but for the length stretch motion holds back; advanced keeps momentum
-and pull, both scaled down by stiffness, the momentum at low stiffness also scaled down by pull, as if
-the bone moved and then toward its target, so a chain at spring 1 still settles, and carries each bone with its parent's movement by a share that grows with
-stiffness, about one and a half times it at low stiffness and nearing all of it as stiffness nears 1. Version 1.1
-gravity turns the rest direction toward down; version 1.0 gravity is a force that joins the pull, so each integration
-scales it as it scales pull, and under simplified integration its share along the bone stays out of the velocity.
+within its limits leaves its velocity unchanged, but for the length stretch motion holds back; advanced moves the bone
+by spring times its velocity, then toward its target by pull, so a chain at spring 1 still settles, and then back by
+stiffness toward where it hung from its parent a step before, in the world's directions, whatever immobile is. Version
+1.1 gravity turns the rest direction toward down; version 1.0 gravity is a force added after the pull, which
+simplified integration scales by what spring leaves and advanced by what stiffness leaves, and under simplified
+integration its share along the bone stays out of the velocity.
 Falloff takes away its share of gravity times how closely the bone keeps its animated tilt from horizontal.
 Under version 1.1 stretch motion moves a bone's length away from its rest length, each step, by its share of the way to
 where the motion carries it, that share scaled down by most of stiffness under advanced integration, and back toward rest at
