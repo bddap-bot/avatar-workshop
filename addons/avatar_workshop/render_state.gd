@@ -246,7 +246,9 @@ static func apply(record: Dictionary, source: BaseMaterial3D, priority: int) -> 
 	var clear: bool = extras is Dictionary and extras.get("clear") == true
 	if c != null and not clear:
 		out.albedo_color = c
-	if record.get("shaderName") == "Standard":
+	# A material keeps a saved `_Metallic` when its shader changes to the specular setup, which declares none.
+	var declared: Variant = record.get("declared")
+	if record.get("shader") == "standard" and declared is Dictionary and declared.has("_Metallic"):
 		var alpha := out.albedo_color.a
 		out.albedo_color = (out.albedo_color.srgb_to_linear() * DIELECTRIC_DIFFUSE).linear_to_srgb()
 		out.albedo_color.a = alpha

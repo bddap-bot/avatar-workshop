@@ -798,6 +798,20 @@ fn an_exported_panel_of_transparent_ui_blends_as_unity_draws_it() {
     ]);
 }
 
+/// `fixtures/unity-standard-copy.glb` exports the fixture with four two-sided materials: one of a copy of Unity's
+/// Standard shader that adds a culling setting, and one each of that copy with a vertex function, with a pass and with a
+/// second forward pass of its own (`reference/Editor/StandardCopy.cs`).
+#[test]
+fn an_exported_copy_of_standard_is_standard_and_a_shader_that_draws_by_more_is_not() {
+    use avatar_core::model::{Cull, ShaderFamily};
+    let avatar = read(&std::fs::read(path("fixtures/unity-standard-copy.glb")).unwrap()).unwrap();
+    let material = |name: &str| avatar.model.materials.iter().find(|m| m.shader_name == name).unwrap();
+    let all = ["Copied Surface", "Swollen Copy", "Hulled Copy", "Twice Drawn Copy"].map(|name| material(&format!("Reference/{name}")));
+    assert!(all[1..].iter().all(|m| m.declared.keys().eq(all[0].declared.keys())), "they share every property");
+    assert_eq!(all.map(|m| m.shader), [ShaderFamily::Standard, ShaderFamily::Unknown, ShaderFamily::Unknown, ShaderFamily::Unknown]);
+    assert_eq!((all[0].cull, material("Standard").cull), (Cull::Off, Cull::Back));
+}
+
 /// `fixtures/unity-glass.glb` exports the fixture with a panel of a tinted shader that draws the grabbed screen, compiled
 /// for other graphics APIs than the export ran on, and one of a texture imported with alpha as transparency, green where
 /// opaque, whose source file is magenta where clear (`reference/Editor/Glass.cs`).

@@ -354,6 +354,10 @@ those passes' render state. A state bound to a property the shader does not decl
 `avatar-core/fixtures/unity-panel.glb` is the fixture exported with a panel of `UI/Unlit/Transparent`, which needs both
 rules, and `cargo test --test contract` holds its record against what Unity draws of that shader
 (`reference/Editor/PanelShader.cs` writes both, run as `MipLevels` is).
+A shader under another name whose source draws by Unity's Standard shader's own includes alone is recorded as `standard`,
+with its own render state. `avatar-core/fixtures/unity-standard-copy.glb` is the fixture exported with such a copy, two-sided,
+and with that copy given a vertex function, a pass or a second forward pass of its own, and `cargo test --test contract` checks them
+(`reference/Editor/StandardCopy.cs` writes it, run as `MipLevels` is).
 `avatar-core/fixtures/unity-synthetic.glb` is the `avatar.glb` of a [reference harness](#reference-harness)
 recording of the fixture, and `cargo test` reads it. `cargo run --example read -- <file.glb>...`, run in `avatar-core/`, reads exports and prints
 their sections and their `unsupported` report. Like every tool here that reads an avatar or its recording, it

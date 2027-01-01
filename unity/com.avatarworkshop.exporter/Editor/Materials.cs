@@ -49,16 +49,42 @@ namespace AvatarWorkshop.Exporter
             return gltf.Materials.Count - 1;
         }
 
-        static string Family(string shader)
+        static string Family(Shader drawn)
         {
+            var shader = drawn.name;
             var s = shader.ToLowerInvariant();
             if (s.Contains("poiyomi")) return "poiyomi";
             if (s.Contains("liltoon")) return "liltoon";
             if (s.StartsWith("vrchat/mobile/")) return "vrchat-mobile";
             if (s.Contains("mtoon")) return "mtoon";
-            if (shader == "Standard" || shader == "Standard (Specular setup)") return "standard";
+            if (shader == "Standard" || shader == "Standard (Specular setup)" || CopiesStandard(drawn)) return "standard";
             if (shader.StartsWith("Particles/") || shader.StartsWith("Legacy Shaders/Particles/") || shader.StartsWith("Mobile/Particles/")) return "particles";
             return "unknown";
+        }
+
+        static readonly Regex Comment = new Regex(@"//[^\n]*|/\*.*?\*/", RegexOptions.Singleline);
+        static readonly Regex Program = new Regex(@"\b(?:CG|HLSL)(PROGRAM|INCLUDE)\b(.*?)\bEND(?:CG|HLSL)\b", RegexOptions.Singleline);
+        static readonly Regex Pass = new Regex(@"\b(?:Pass\s*\{|UsePass\b)", RegexOptions.IgnoreCase);
+        static readonly Regex StandardLine = new Regex(@"^\s*(?:#pragma\b.*|#include\s+""(UnityStandard(?:CoreForward|Core|Shadow|Meta)\.cginc)""|#define\s+UNITY_SETUP_BRDF_INPUT\s+MetallicSetup)?\s*$");
+        static readonly Regex StandardSetup = new Regex(@"^\s*#define\b", RegexOptions.Multiline);
+        static readonly Regex StandardPass = new Regex(@"^\s*#pragma\s+fragment\s+fragBase\s*$", RegexOptions.Multiline);
+        static readonly Regex SubShader = new Regex(@"\bSubShader\b", RegexOptions.IgnoreCase);
+
+        // Whether a shader under another name draws by the code of Unity's Standard shader and none of its own.
+        static bool CopiesStandard(Shader shader)
+        {
+            var path = AssetDatabase.GetAssetPath(shader);
+            if (!File.Exists(path)) return false;
+            var source = Comment.Replace(File.ReadAllText(path), " ");
+            var programs = Program.Matches(source).Cast<Match>().ToList();
+            // A pass without a program draws by ShaderLab's own commands or another shader's.
+            if (Pass.Matches(source).Count != programs.Count(m => m.Groups[1].Value == "PROGRAM")) return false;
+            var code = string.Join("\n", programs.Select(m => m.Groups[2].Value)).Replace("\r", "");
+            // Standard draws its surface once.
+            if (StandardPass.Matches(code).Count != SubShader.Matches(source).Count || !StandardSetup.IsMatch(code)) return false;
+            // An include of Unity's name beside the shader is compiled in place of Unity's.
+            return code.Split('\n').Select(line => StandardLine.Match(line)).All(line => line.Success
+                && !(line.Groups[1].Success && File.Exists(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path), line.Groups[1].Value))));
         }
 
         (Obj record, Obj fallback) MaterialRecord(Material m)
@@ -67,7 +93,7 @@ namespace AvatarWorkshop.Exporter
             var shaderName = shader != null ? shader.name : "";
             if (shader == null || shaderName == "Hidden/InternalErrorShader")
                 throw new InvalidOperationException($"Missing shader on material {m.name}. Install its shader package before exporting.");
-            var family = Family(shaderName);
+            var family = Family(shader);
             Shaders.Add($"{shaderName} ({family})");
             if (family == "unknown") Drop("unknown shader " + shaderName);
             var saved = new SerializedObject(m).FindProperty("m_SavedProperties");
