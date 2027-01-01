@@ -14,6 +14,7 @@ pub struct Constraints {
     parent: Vec<Option<usize>>,
     order: Vec<usize>,
     after: Vec<bool>,
+    kept: Vec<usize>,
     /// Each constraint's target pose in the world while frozen.
     frozen: Vec<Option<Transform>>,
     /// Whether each constraint ran in the previous frame: one enabled this frame first runs in the next.
@@ -166,7 +167,8 @@ impl Constraints {
                 break;
             }
         }
-        Ok(Constraints { model, parent: nodes.parent, order, after, frozen: vec![None; count], running: vec![true; count] })
+        let kept = model.iter().map(|c| c.target.0 as usize).filter(|&n| !moved[n]).collect();
+        Ok(Constraints { model, parent: nodes.parent, order, after, kept, frozen: vec![None; count], running: vec![true; count] })
     }
 
     pub fn model(&self) -> &[model::Constraint] {
@@ -236,6 +238,11 @@ impl Constraints {
                 }
             }
         }
+    }
+
+    /// The targets outside every PhysBone chain, which keep the pose a frame left them in until something writes them.
+    pub fn kept(&self) -> &[usize] {
+        &self.kept
     }
 
     /// Whether a constraint runs after PhysBones: it reads a node a PhysBone moves, or one under it, directly or

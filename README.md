@@ -133,7 +133,7 @@ also decides which receivers run), drives grabs (`grab`, `hold`, `release`), and
 the seconds since the last frame, the avatar root in the world, the root-space poses of the bones it moves
 (tracked or IK-solved, in any order) and the senders outside the avatar. The frame runs the animator (not on a
 frame with no time passed), applies its node transforms and the humanoid bones its human stream poses, active flags, PhysBone enabled flags and constraint and
-contact fields over the rest pose, places the host's poses, solves the constraints before PhysBones, advances
+contact fields over the rest pose, or over the last frame's pose on a constraint's target outside every PhysBone chain, places the host's poses, solves the constraints before PhysBones, advances
 PhysBones (a stopped chain's bones hold the pose its last step left where animation does not pose them, or return to
 animation if it resets when disabled; a chain switched back on takes its bones' current pose as its rest, so one that
 hung stays hung, and its first step is 1.2 steps long; a chain the file has off stands still the first frame it is on; on

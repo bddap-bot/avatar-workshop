@@ -30,6 +30,10 @@ impl Transform {
         }
     }
 
+    pub fn is_finite(&self) -> bool {
+        self.translation.is_finite() && self.rotation.is_finite() && self.scale.is_finite()
+    }
+
     pub fn point(&self, local: Vec3) -> Vec3 {
         self.translation + self.rotation * (self.scale * local)
     }

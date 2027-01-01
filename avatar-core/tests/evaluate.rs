@@ -7,6 +7,7 @@ use std::path::Path;
 use avatar_core::animator::motion::Target;
 use avatar_core::evaluate::{Animated, Evaluator, Input};
 use avatar_core::physbones::{Toucher, Transform};
+use glam::{Quat, Vec3};
 
 fn fixture() -> avatar_core::Avatar {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -310,6 +311,137 @@ fn a_disabled_chain_holds_its_last_pose() {
     for &n in &bones {
         assert!(near(&after[29][n], &rest[n]), "node {n} kept its swing through a reset on disable");
     }
+}
+
+/// The probe's clip freezes a position and a parent constraint that have followed a hand for a second: each holds where
+/// it stood in the world from then on, while its source and the avatar's root move.
+#[test]
+fn a_constraint_a_clip_freezes_holds_its_last_solved_pose() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let avatar = avatar_core::read(&std::fs::read(root.join("fixtures/unity-dynamics.glb")).unwrap()).unwrap();
+    let names = avatar.gltf["nodes"].as_array().unwrap();
+    let node = |name: &str| names.iter().position(|n| n["name"] == name).unwrap();
+    let (hand, parent) = (node("LeftHand"), node("Constraints"));
+    for (name, turns) in [("Position freeze keep", false), ("Parent freeze keep", true)] {
+        let mut ev = Evaluator::new(&avatar).unwrap();
+        let target = node(name);
+        let constraint = ev.constraints().model().iter().position(|c| c.target.0 as usize == target).unwrap();
+        let rest = ev.output().locals[target].translation;
+        let mut solved = ev.output().locals[target];
+        let mut frozen: Option<Transform> = None;
+        let mut held = 0;
+        for k in 0..120 {
+            let t = k as f32 / 60.0;
+            let at = Transform { translation: Vec3::new(0.3 * t, 1.0 + 0.2 * t, 0.1), rotation: Quat::from_rotation_y(0.4 * t), scale: Vec3::ONE };
+            let root = Transform { translation: Vec3::new(0.0, 0.0, 0.5 * t), rotation: Quat::from_rotation_y(0.3 * t), scale: Vec3::ONE };
+            ev.evaluate(&Input { root, poses: &[(hand, at)], ..input(1.0 / 60.0) });
+            let (local, world) = (ev.output().locals[target], root.mul(&ev.output().space[target]));
+            if !ev.constraints().model()[constraint].freeze_to_world {
+                (solved, frozen) = (local, None);
+                continue;
+            }
+            let hold = *frozen.get_or_insert_with(|| {
+                assert!(k > 1, "the clip freezes {name} before it has solved");
+                assert!((solved.translation - rest).length() > 0.1, "{name} has not followed the hand");
+                root.mul(&ev.output().space[parent]).mul(&solved)
+            });
+            assert!((world.translation - hold.translation).length() < 1e-4, "{name}, frame {k}: {:?}, frozen at {:?}", world.translation, hold.translation);
+            assert!(!turns || world.rotation.angle_between(hold.rotation) < 2e-3, "{name}, frame {k}: turned from where it froze");
+            held += 1;
+        }
+        assert!(held > 30, "{name} froze for {held} frames");
+    }
+}
+
+/// The probe's clip switching a position constraint on while it otherwise freezes it, its parent at `scale`
+/// while it is on and the clip writing `x` to the target, if given: the target's rest, then whether the
+/// constraint was on and the target's local position, by frame.
+fn switched(scale: Vec3, x: Option<f32>) -> (Vec3, Vec<(bool, Vec3)>) {
+    use avatar_core::model::{Axis, Binding, NodeIndex, TransformProperty};
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/unity-dynamics.glb");
+    let mut avatar = avatar_core::read(&std::fs::read(path).unwrap()).unwrap();
+    let names = avatar.gltf["nodes"].as_array().unwrap();
+    let node = |name: &str| names.iter().position(|n| n["name"] == name).unwrap();
+    let (hand, parent, target) = (node("LeftHand"), node("Constraints"), node("Position freeze keep"));
+    let constraint = avatar.model.constraints.iter().position(|c| c.target.0 as usize == target).unwrap();
+    let freezes = |b: &Binding| matches!(b, Binding::Constraint { index, field } if index.0 as usize == constraint && field == "FreezeToWorld");
+    let clip = avatar.model.clips.iter_mut().find(|c| c.curves.iter().any(|c| freezes(&c.binding))).unwrap();
+    let curve = clip.curves.iter_mut().find(|c| freezes(&c.binding)).unwrap();
+    if let Binding::Constraint { field, .. } = &mut curve.binding {
+        *field = "m_Enabled".into();
+    }
+    if let Some(x) = x {
+        let mut bound = curve.clone();
+        bound.binding = Binding::Transform { node: NodeIndex(target as u32), property: TransformProperty::Translation, component: Axis::X };
+        bound.curve.keys.truncate(1);
+        bound.curve.keys[0].value = x;
+        clip.curves.push(bound);
+    }
+    let mut ev = Evaluator::new(&avatar).unwrap();
+    let rest = ev.output().locals[target].translation;
+    let mut on = false;
+    let frames = (0..170)
+        .map(|k| {
+            let t = k as f32 / 60.0;
+            let hand = (hand, Transform { translation: Vec3::new(0.3 * t, 1.0 + 0.2 * t, 0.1), ..Transform::IDENTITY });
+            let parent = (parent, Transform { translation: Vec3::new(0.0, 0.1 * t, 0.0), scale: if on { scale } else { Vec3::ONE }, ..Transform::IDENTITY });
+            ev.evaluate(&Input { poses: &[hand, parent], ..input(1.0 / 60.0) });
+            on = ev.constraints().model()[constraint].enabled;
+            (on, ev.output().locals[target].translation)
+        })
+        .collect();
+    (rest, frames)
+}
+
+#[test]
+fn a_constraint_switched_off_leaves_its_target_where_it_solved() {
+    let (rest, frames) = switched(Vec3::ONE, None);
+    let last = frames.iter().rposition(|f| f.0).unwrap();
+    let solved = frames[last].1;
+    assert!(solved.distance(rest) > 0.1, "the constraint never moved its target");
+    assert!(frames.len() - last > 10, "the constraint stayed on");
+    assert!(frames[last..].iter().all(|f| f.1 == solved), "the target left {solved}: {:?}", &frames[last..]);
+}
+
+#[test]
+fn a_clip_writes_over_the_pose_a_constraint_left() {
+    let (_, frames) = switched(Vec3::ONE, Some(-0.7));
+    let last = frames.iter().rposition(|f| f.0).unwrap();
+    assert!((frames[last].1.x + 0.7).abs() > 0.1, "the constraint never moved its target");
+    assert!(frames[last + 1..].iter().all(|f| f.1.x == -0.7), "{:?}", &frames[last..]);
+}
+
+/// A chain that rests on its bones' animated poses would take its own swing for one.
+#[test]
+fn a_chain_swings_the_same_under_a_constraint_that_is_off() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/unity-dynamics.glb");
+    let mut avatar = avatar_core::read(&std::fs::read(path).unwrap()).unwrap();
+    avatar.model.physbones.truncate(1);
+    avatar.model.physbones[0].is_animated = true;
+    avatar.model.constraints.truncate(1);
+    let bones: Vec<usize> = avatar_core::physbones::PhysBones::new(&avatar).unwrap().bones(0).collect();
+    avatar.model.constraints[0].target.0 = bones[1] as u32;
+    avatar.model.constraints[0].enabled = false;
+    let swing = |avatar: &avatar_core::Avatar| {
+        let mut ev = Evaluator::new(avatar).unwrap();
+        for k in 0..90 {
+            let root = Transform { translation: Vec3::new(0.0, 0.0, 0.05 * k as f32), ..Transform::IDENTITY };
+            ev.evaluate(&Input { root, ..input(1.0 / 60.0) });
+        }
+        let rest = Evaluator::new(avatar).unwrap().output().locals[bones[1]].rotation;
+        (ev.output().locals[bones[1]].rotation, rest)
+    };
+    let (constrained, rest) = swing(&avatar);
+    assert!(constrained.angle_between(rest) > 0.01, "the chain did not swing");
+    avatar.model.constraints.clear();
+    assert_eq!(constrained, swing(&avatar).0);
+}
+
+#[test]
+fn a_target_solved_under_a_parent_scaled_to_zero_returns() {
+    let (rest, frames) = switched(Vec3::ZERO, None);
+    assert!(frames.iter().any(|f| f.0 && !f.1.is_finite()), "no solve under the scaled parent");
+    assert_eq!(frames.last(), Some(&(false, rest)));
 }
 
 #[test]

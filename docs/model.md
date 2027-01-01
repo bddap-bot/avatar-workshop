@@ -345,9 +345,12 @@ standard senders. What the recordings showed:
   and parent constraints blend their sources' rotations normalised by the total; scale constraints take the
   weighted geometric mean of the sources' world scales. The global weight blends from the at-rest value: linearly
   for position and scale, by a normalised linear blend for rotation. Offsets apply before that blend.
-- An axis a constraint does not affect keeps the target's animated value. Masking passes rotations through Euler
-  angles in Unity's order, and a rotation whose X angle's sine lies within 2e-6 of one loses its flip at the
-  gimbal lock.
+- A target outside every PhysBone chain keeps, from frame to frame, each channel that no clip, human pose or host
+  writes, so a constraint frozen or switched off after it solved leaves its target where it solved. A pose that is
+  not finite, as one solved under a parent scaled to zero, is not kept.
+- An axis a constraint does not affect keeps the value the target had before it solved. Masking passes rotations
+  through Euler angles in Unity's order, and a rotation whose X angle's sine lies within 2e-6 of one loses its flip
+  at the gimbal lock.
 - Aim with no world up turns the aim axis by the shortest arc from the world's axis; look-at's up object gives the
   up direction toward its position.
 - Freeze to world holds the affected channels at their world pose from the frame it froze; a position or parent

@@ -39,7 +39,7 @@ pub struct Input<'a> {
 
 /// What animation leaves, given by a host that does not run the core's animator on this avatar.
 pub struct Animated<'a> {
-    /// Every node's local pose.
+    /// Every node's local pose; one animation does not set stands where the last frame's output left it.
     pub locals: &'a [Transform],
     /// Every node's own active flag.
     pub active: &'a [bool],
@@ -399,6 +399,10 @@ impl Evaluator {
         }
         let values = self.animator.values();
         let mut locals = self.nodes.rest.clone();
+        // A pose solved under a parent scaled to zero is not finite, and carried it would stay so.
+        for &n in self.constraints.kept().iter().filter(|&&n| self.output.locals[n].is_finite()) {
+            locals[n] = self.output.locals[n];
+        }
         for (n, t) in &self.transforms {
             let r = &mut locals[*n];
             for a in 0..3 {
