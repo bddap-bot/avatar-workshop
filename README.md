@@ -537,8 +537,10 @@ its strength, smoothness, reflection and specular maps, masks and tints, both da
 share, each saturated on its own, so several lights can carry it past one where Poiyomi saturates the sum. Poiyomi's metallic and
 specular layer (its `MOCHIE_PBR`) darkens the lit colour by its metallic share and adds past it two GGX highlights and its
 fallback cube's reflection, by its packed maps, the same way, but the reflection takes the light as the surface's shading
-leaves it (under Realistic, without the ambient light); the environment's own reflection, where no cube is bound, is not
-drawn. Its glitter scatters round grains in the cells of its frequency, by the hash its version draws from (9.3, told by
+leaves it (under Realistic, without the ambient light), at its version's fresnel: up to 9.1 it rises with the
+smoothness, weighed by a share for front and one for back faces. The clear coat draws 9.2's fresnel in every version.
+A clear coat or metallic layer that names no fallback cube reflects the grey Unity reads from an unassigned one; the
+world's own reflection is never drawn. Its glitter scatters round grains in the cells of its frequency, by the hash its version draws from (9.3, told by
 `_Anisotropy`, changed it), each glinting as its leaning normal meets the view, into the emission. Matcaps, rim lights
 and glitter that hide in shadow do so by the light map of the lighting mode, from the directional light alone; Poiyomi 6's and 7's do not hide.
 The post-processing emission multiplier scales a matcap's light add too, which Poiyomi adds past it.

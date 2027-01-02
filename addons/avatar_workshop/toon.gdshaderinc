@@ -249,7 +249,11 @@ uniform sampler2D global_mask1 : SRGB_global_mask1 hint_default_white, FILTER_gl
 uniform sampler2D global_mask2 : SRGB_global_mask2 hint_default_white, FILTER_global_mask2, repeat_enable;
 uniform sampler2D global_mask3 : SRGB_global_mask3 hint_default_white, FILTER_global_mask3, repeat_enable;
 uniform vec4 global_mask_st[4];
-uniform samplerCube cubemap_texture : hint_default_black, filter_linear_mipmap;
+// What Unity returns, decoded, for a cube texture the material leaves unassigned (camera.json's `unassigned_cube`).
+const vec3 UNASSIGNED_CUBE = vec3(0.21763764082);
+#ifdef CUBEMAP_TEXTURE
+uniform samplerCube cubemap_texture : filter_linear_mipmap;
+#endif
 uniform sampler2D cubemap_mask : SRGB_cubemap_mask hint_default_white, FILTER_cubemap_mask, repeat_enable;
 uniform vec4 cubemap_mask_st = vec4(1.0, 1.0, 0.0, 0.0);
 uniform vec4 cubemap_mask_channel = vec4(1.0, 0.0, 0.0, 0.0);
@@ -262,7 +266,9 @@ uniform vec4 cubemap_strengths = vec4(1.0, 0.0, 0.0, 1.0);
 // mask's UV set and whether it is inverted.
 uniform ivec4 cubemap_modes = ivec4(1, 0, 0, 0);
 uniform ivec2 cubemap_global = ivec2(0, 2);
-uniform samplerCube clearcoat_fallback : hint_default_black, filter_linear_mipmap;
+#ifdef CLEARCOAT_TEXTURE
+uniform samplerCube clearcoat_fallback : filter_linear_mipmap;
+#endif
 uniform sampler2D clearcoat_maps : SRGB_clearcoat_maps hint_default_white, FILTER_clearcoat_maps, repeat_enable;
 uniform vec4 clearcoat_maps_st = vec4(1.0, 1.0, 0.0, 0.0);
 // The coat's strength, smoothness, reflection and specular strengths, each scaled by its channel of the maps.
@@ -281,7 +287,9 @@ uniform vec2 clearcoat_gsaa = vec2(0.15, 0.1);
 // 1 where the fallback reflection is lit by the light, 0 where it shows as it is.
 uniform float clearcoat_lit_fallback = 1.0;
 #ifdef SURFACE
-uniform samplerCube surface_fallback : hint_default_black, filter_linear_mipmap;
+#ifdef SURFACE_TEXTURE
+uniform samplerCube surface_fallback : filter_linear_mipmap;
+#endif
 uniform sampler2D surface_maps : SRGB_surface_maps hint_default_white, FILTER_surface_maps, repeat_enable;
 uniform vec4 surface_maps_st = vec4(1.0, 1.0, 0.0, 0.0);
 // Its metallic, smoothness, reflection and specular strengths, each scaled by its channel of the maps, 4 for none.
@@ -292,7 +300,12 @@ uniform ivec4 surface_invert = ivec4(0);
 uniform vec2 surface_second = vec2(1.0, 0.0);
 uniform vec3 surface_specular_tint = vec3(1.0);
 uniform vec3 surface_reflection_tint = vec3(1.0);
+#ifdef SURFACE_FRESNEL_9_0
+// The fresnel's share on front and back faces, as Poiyomi takes it up to 9.1.
+uniform vec2 surface_fresnel_sides = vec2(1.0);
+#else
 uniform float surface_fresnel = 0.5;
+#endif
 uniform vec2 surface_gsaa = vec2(0.15, 0.1);
 uniform float surface_lit_fallback = 1.0;
 // How far it turns from the mesh's normal to the normal map's.
@@ -1293,7 +1306,7 @@ void fragment() {
 #ifdef CUBEMAP_TEXTURE
 		vec4 cube = textureLod(cubemap_texture, vec3(-along.x, along.yz), cubemap_strengths.z);
 #else
-		vec4 cube = vec4(0.21763764082, 0.21763764082, 0.21763764082, 0.5);
+		vec4 cube = vec4(UNASSIGNED_CUBE, 0.5);
 #endif
 		cube.rgb *= themed(cubemap_color, cubemap_hue_speed, CLOCK);
 		float cube_mask = masked(channel(aw_sample(cubemap_mask, SAMPLING_cubemap_mask, unity_space(cubemap_modes.z == 1 ? UV2 : UV, cubemap_mask_st)), cubemap_mask_channel, 0), cubemap_global.x, cubemap_global.y, UV);
@@ -1483,13 +1496,23 @@ void fragment() {
 		float rough2 = gsaa_rough(du, dv, 1.0 - smooth2, surface_gsaa);
 		surface_f0 = vec4(mix(vec3(0.04), base.rgb, strength.x), max(rough * rough, 0.002));
 		surface_shine = vec4(surface_specular_tint * strength.w * occlusion, max(rough2 * rough2, 0.002));
+#ifdef SURFACE_TEXTURE
 		// Unity's world X is glTF's negated; Unity's lowest of seven reflection mips is the roughest.
 		vec3 mirrored = (INV_VIEW_MATRIX * vec4(mix(reflect(-VIEW, NORMAL), reflect(-VIEW, mapped), surface_normal_share), 0.0)).xyz;
 		vec3 environment = textureLod(surface_fallback, vec3(-mirrored.x, mirrored.yz), rough * 6.0).rgb;
+#else
+		vec3 environment = UNASSIGNED_CUBE;
+#endif
 		vec3 f0 = surface_f0.rgb;
-		vec3 f90 = f0 + mix(f0, vec3(1.0), surface_fresnel) * surface_fresnel;
 		float grazing = pow(1.0 - min(abs(dot(surface_normal, VIEW)), 1.0), 5.0);
-		surface_reflection = environment * mix(f0, f90, grazing) / (surface_f0.a * surface_f0.a + 1.0) * surface_reflection_tint * strength.z * occlusion;
+#ifdef SURFACE_FRESNEL_9_0
+		vec3 f90 = vec3(clamp(strength.y + mix(0.04, 1.0, strength.x), 0.0, 1.0));
+		vec3 reflectance = mix(vec3(1.0), mix(f0, f90, grazing), FRONT_FACING ? surface_fresnel_sides.x : surface_fresnel_sides.y);
+#else
+		vec3 f90 = f0 + mix(f0, vec3(1.0), surface_fresnel) * surface_fresnel;
+		vec3 reflectance = mix(f0, f90, grazing);
+#endif
+		surface_reflection = environment * reflectance / (surface_f0.a * surface_f0.a + 1.0) * surface_reflection_tint * strength.z * occlusion;
 		EMISSION += surface_reflection * (1.0 - surface_lit_fallback);
 		// Poiyomi dims the lit colour by what the surface reflects.
 		float matte = mix(1.0, 0.96 * (1.0 - strength.x), strength.z);
@@ -1513,9 +1536,13 @@ void fragment() {
 	rough = gsaa_rough(dFdx(coat_normal), dFdy(coat_normal), rough, clearcoat_gsaa);
 	float brdf = max(rough * rough, 0.002);
 	float facing = abs(dot(NORMAL, VIEW));
+#ifdef CLEARCOAT_TEXTURE
 	// Unity's world X is glTF's negated; Unity's lowest of seven reflection mips is the roughest.
 	vec3 mirrored = reflect(-(INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz, normalize(coat_normal));
 	vec3 environment = textureLod(clearcoat_fallback, vec3(-mirrored.x, mirrored.yz), rough * 6.0).rgb;
+#else
+	vec3 environment = UNASSIGNED_CUBE;
+#endif
 	float f90 = CLEARCOAT_F0 + mix(CLEARCOAT_F0, 1.0, clearcoat_fresnel) * clearcoat_fresnel;
 	float grazing = pow(1.0 - facing, 5.0);
 	vec3 coat_reflection = environment * mix(CLEARCOAT_F0, f90, grazing) / (brdf * brdf + 1.0) * clearcoat_reflection_tint * strength.z * occlusion;

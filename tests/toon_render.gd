@@ -350,12 +350,14 @@ func run() -> void:
 	var f90 := f0 + lerpf(f0, 1.0, 0.5) * 0.5
 	var glancing := lerpf(f0, f90, pow(1.0 - cos(PI / 4), 5.0))
 	check(close(centre(await draw(coat, false, [], null, aside, ["POI_CLEARCOAT"], [sides], Basis(Vector3.UP, PI / 4))), plus(base, Color(0.5, 0, 0), glancing * 0.5)), "turned toward +X it reflects Unity's -X face, its reflectance raised toward the fresnel's")
+	var grey_cube := Color(0.21763764082, 0.21763764082, 0.21763764082)
+	check(close(centre(await draw({}, false, [], null, aside, ["POI_CLEARCOAT"], [])), plus(base, grey_cube, f0)), "with no fallback cube bound the coat reflects an unassigned cube's grey")
 	# Smoothness 0.5 is a BRDF roughness of 0.25: at the mirror direction GGX is 0.25 * 16 / PI and the fresnel F0.
-	var shine := await draw({"_ClearCoatSmoothness": f(0.5), "_ClearCoatGSAAEnabled": f(0)}, false, [], null, Basis(), ["POI_CLEARCOAT"], [])
+	var shine := await draw({"_ClearCoatReflectionStrength": f(0), "_ClearCoatSmoothness": f(0.5), "_ClearCoatGSAAEnabled": f(0)}, false, [], null, Basis(), ["POI_CLEARCOAT"], [])
 	var spec := 0.25 * 16.0 / PI * f0
 	check(close(centre(shine), plus(base, Color(1, 1, 1), spec)), "a light behind the view adds its GGX highlight at the fresnel's reflectance: %s" % centre(shine))
 	# Smoothness 0.8 makes that highlight about 11; Poiyomi masks it by the coat's strength before saturating it.
-	var masked_shine := await draw({"_ClearCoatSmoothness": f(0.8), "_ClearCoatStrength": f(0.5), "_ClearCoatGSAAEnabled": f(0)}, false, [], null, Basis(), ["POI_CLEARCOAT"], [])
+	var masked_shine := await draw({"_ClearCoatReflectionStrength": f(0), "_ClearCoatSmoothness": f(0.8), "_ClearCoatStrength": f(0.5), "_ClearCoatGSAAEnabled": f(0)}, false, [], null, Basis(), ["POI_CLEARCOAT"], [])
 	check(close(centre(masked_shine), Color(1, 1, 1)), "a highlight past one is masked by the coat's strength, then saturated: %s" % centre(masked_shine))
 	# Poiyomi's ambient occlusion maps darken the reflection and the highlight by the least of their channels, each weighed
 	# by its strength.
@@ -365,7 +367,7 @@ func run() -> void:
 	var occluded := coat.merged(ao, true).merged({"_ClearCoatStrength": f(1)}, true)
 	check(close(centre(await draw(occluded, false, shaded, null, aside, ["POI_CLEARCOAT"], [bright])), plus(base, Color(0, 0, 2), f0 * 0.5)), "the red channel at strength 1 halves the reflection")
 	check(close(centre(await draw(occluded.merged({"_LightDataAOStrengthG": f(1)}, true), false, shaded, null, aside, ["POI_CLEARCOAT"], [bright])), plus(base, Color(0, 0, 2), f0 * 0.25)), "with the green channel weighed in, the darker channel sets it")
-	var occluded_shine := await draw({"_ClearCoatSmoothness": f(0.5), "_ClearCoatGSAAEnabled": f(0)}.merged(ao), false, shaded, null, Basis(), ["POI_CLEARCOAT"], [])
+	var occluded_shine := await draw({"_ClearCoatReflectionStrength": f(0), "_ClearCoatSmoothness": f(0.5), "_ClearCoatGSAAEnabled": f(0)}.merged(ao), false, shaded, null, Basis(), ["POI_CLEARCOAT"], [])
 	check(close(centre(occluded_shine), plus(base, Color(1, 1, 1), spec * 0.5)), "and halves the highlight: %s" % centre(occluded_shine))
 
 	# Poiyomi's CubeMap, worked from its applyCubemap: the cube seen in the mirrored view times its brightness, blended into
@@ -385,7 +387,7 @@ func run() -> void:
 	check(close(centre(await draw(cubed.merged(cube_mask), false, faint, null, Basis(), ["_CUBEMAP"], [white])), plus(base.lerp(gray * 0.5, 0.25), gray * 0.5, 2.0 * 0.25)), "its mask weighs both the blend and the glow")
 	check(close(centre(await draw(cubed.merged(cube_mask).merged({"_CubeMapMaskInvert": f(1)}), false, faint, null, Basis(), ["_CUBEMAP"], [white])), plus(base.lerp(gray * 0.5, 0.75), gray * 0.5, 2.0 * 0.75)), "inverted, the mask weighs them by its complement")
 	# With no cube texture bound Poiyomi draws a constant grey at alpha one half.
-	var constant := Color(0.21763764082, 0.21763764082, 0.21763764082) * 0.5
+	var constant := grey_cube * 0.5
 	check(close(centre(await draw(cubed, false, [], null, Basis(), ["_CUBEMAP"], [])), plus(base.lerp(constant, 0.5), constant, 2.0 * 0.5)), "with no cube bound it blends Poiyomi's constant grey")
 
 	var ball := SphereMesh.new()

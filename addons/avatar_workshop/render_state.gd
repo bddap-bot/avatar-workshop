@@ -447,6 +447,14 @@ static func _values(record: Dictionary, name: String) -> Array:
 	return out
 
 
+## Whether `record`'s shader declares property `name`, or, for a shader missing at export, the material saved it. A
+## material also saves what its earlier shaders declared.
+static func declares(record: Dictionary, name: String) -> bool:
+	if record.get("declared"):
+		return record.declared.has(read_under(record, name))
+	return record.get("properties") is Dictionary and record.properties.has(name)
+
+
 static func read_under(record: Dictionary, name: String) -> String:
 	var renamed: Variant = record.get(RENAMED)
 	return renamed.get(name, name) if renamed is Dictionary else name

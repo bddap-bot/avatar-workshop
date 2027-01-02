@@ -308,6 +308,17 @@ func run() -> void:
 	var blue := cube([Color.BLACK, Color.BLACK, Color.BLACK, Color.BLACK, Color(1, 0.5, 0.5), Color.BLACK])
 	check(close(centre(await draw(mirror, false, [], null, front, ["MOCHIE_PBR"], [blue])), times(base, Color(1, 0.5, 0.5))), "a mirror of metal shows its fallback cube in its own colour, and no lit colour")
 	check(close(centre(await draw(mirror, false, [], null, front, ["MOCHIE_PBR"], [blue], Basis(), 0.5)), times(base, Color(1, 0.5, 0.5)) * 0.5), "lit by the light")
+	var unbound := mirror.merged({"_MochieReflCube": {"texture": {"tiling": [1, 1], "offset": [0, 0]}}}, true)
+	var grey_cube := Color(0.21763764082, 0.21763764082, 0.21763764082)
+	check(close(centre(await draw(unbound, false, [], null, front, ["MOCHIE_PBR"])), times(base, grey_cube)), "with no fallback cube bound it mirrors an unassigned cube's grey")
+	# Poiyomi 9.0's and 9.1's fresnel, seen 80 degrees aside on a smooth dielectric: from 0.04 to white.
+	var dielectric := unbound.merged({"_MochieMetallicMultiplier": f(0), "_RefSpecFresnel": f(1)}, true)
+	var aside := Basis(Vector3.UP, deg_to_rad(80))
+	check(close(centre(await draw(dielectric, false, [], null, front, ["MOCHIE_PBR"], [], aside)), plus(base * 0.96, grey_cube, lerpf(0.04, 1.0, pow(1.0 - cos(deg_to_rad(80)), 5.0)))), "its 9.0 fresnel rises to white on a smooth surface")
+	check(close(centre(await draw(dielectric.merged({"_RefSpecFresnel": f(0)}, true), false, [], null, front, ["MOCHIE_PBR"], [], aside)), plus(base * 0.96, grey_cube, 1.0)), "and at no share reflects the cube whole")
+	var half_smooth := dielectric.merged({"_MochieRoughnessMultiplier": f(0.5), "_MochieGSAAEnabled": f(0), "_RefSpecFresnelBack": f(0)}, true)
+	check(close(centre(await draw(half_smooth, false, [], null, front, ["MOCHIE_PBR"], [], aside)), plus(base * 0.96, grey_cube, lerpf(0.04, 0.54, pow(1.0 - cos(deg_to_rad(80)), 5.0)) / (1.0 + pow(0.5, 4)))), "on a rougher one to its smoothness")
+	check(close(centre(await draw(half_smooth, false, [], null, front, ["MOCHIE_PBR"], [], Basis(Vector3.UP, deg_to_rad(100)), 1.0, 0.0, {"cull": "off"})), plus(base * 0.96, grey_cube, 1.0 / (1.0 + pow(0.5, 4)))), "and a back face by its own share")
 
 	var realistic := {"_LightingMode": f(6)}
 	check(close(centre(await draw(mirror.merged(realistic), false, [], null, front, ["MOCHIE_PBR"], [blue])), times(base, Color(1, 0.5, 0.5))) and close(centre(await draw(mirror.merged(realistic), false, [], null, behind, ["MOCHIE_PBR"], [blue])), Color.BLACK), "as the surface's own shading leaves it")

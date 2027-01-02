@@ -627,16 +627,21 @@ static func _matcaps(record: Dictionary, textures: Array, u: Dictionary, defines
 		u.matcap_light_mix = light_mixes
 
 
+## Binds the cube texture `property` names; without one the shader reads `UNASSIGNED_CUBE`.
+static func _bind_cube(record: Dictionary, cubemaps: Array, u: Dictionary, defines: Array[String], property: String, uniform: String, define: String) -> void:
+	var cube := RenderState.cubemap(record, property)
+	if cube >= 0 and cube < cubemaps.size() and cubemaps[cube] is Cubemap:
+		defines.append(define)
+		u[uniform] = cubemaps[cube]
+
+
 ## Poiyomi's CubeMap (README.md, "lilToon and Poiyomi"): its cube texture, sampled along the reflection, view or
 ## normal, blended into the base colour and added to the emission, as applyCubemap does.
 static func _cubemap(record: Dictionary, textures: Array, cubemaps: Array, u: Dictionary, defines: Array[String]) -> void:
 	if not _compiled(record, "_CUBEMAP", "_CubeMapEnabled"):
 		return
 	defines.append("CUBEMAP")
-	var cube := RenderState.cubemap(record, "_CubeMap")
-	if cube >= 0 and cube < cubemaps.size() and cubemaps[cube] is Cubemap:
-		defines.append("CUBEMAP_TEXTURE")
-		u.cubemap_texture = cubemaps[cube]
+	_bind_cube(record, cubemaps, u, defines, "_CubeMap", "cubemap_texture", "CUBEMAP_TEXTURE")
 	RenderState.bind(record, textures, u, "_CubeMapMask", "cubemap_mask")
 	var c := _themed(record, "_CubeMapColor", "_CubeMapColorThemeIndex") * RenderState.number_or(record, "_CubeMapIntensity", 1.0)
 	u.cubemap_color = Vector3(c.r, c.g, c.b)
@@ -648,14 +653,12 @@ static func _cubemap(record: Dictionary, textures: Array, cubemaps: Array, u: Di
 	u.cubemap_global = Vector2i(int(RenderState.number_or(record, "_CubeMapMaskGlobalMask", 0.0)), int(RenderState.number_or(record, "_CubeMapMaskGlobalMaskBlendType", 2.0)))
 
 
-## Poiyomi's clear coat (README.md, "lilToon and Poiyomi"), reflecting its fallback cube texture.
+## Poiyomi's clear coat (README.md, "lilToon and Poiyomi"), reflecting its fallback cube texture or an unassigned one's grey.
 static func _clearcoat(record: Dictionary, textures: Array, cubemaps: Array, u: Dictionary, defines: Array[String]) -> void:
 	if not _compiled(record, "POI_CLEARCOAT", "_ClearCoatBRDF"):
 		return
 	defines.append("CLEARCOAT")
-	var cube := RenderState.cubemap(record, "_ClearCoatFallback")
-	if cube >= 0 and cube < cubemaps.size() and cubemaps[cube] is Cubemap:
-		u.clearcoat_fallback = cubemaps[cube]
+	_bind_cube(record, cubemaps, u, defines, "_ClearCoatFallback", "clearcoat_fallback", "CLEARCOAT_TEXTURE")
 	RenderState.bind(record, textures, u, "_ClearCoatMaps", "clearcoat_maps")
 	u.clearcoat_strengths = Vector4(RenderState.number_or(record, "_ClearCoatStrength", 1.0), RenderState.number_or(record, "_ClearCoatSmoothness", 1.0), RenderState.number_or(record, "_ClearCoatReflectionStrength", 1.0), RenderState.number_or(record, "_ClearCoatSpecularStrength", 1.0))
 	var names := ["ClearCoatMask", "Roughness", "ReflectionMask", "SpecularMask"]
@@ -683,14 +686,12 @@ static func _clearcoat(record: Dictionary, textures: Array, cubemaps: Array, u: 
 	_occlusion(record, textures, u, defines)
 
 
-## Poiyomi's metallic and specular layer (README.md, "lilToon and Poiyomi"), reflecting its fallback cube texture.
+## Poiyomi's metallic and specular layer (README.md, "lilToon and Poiyomi"), reflecting its fallback cube texture or an unassigned one's grey.
 static func _surface(record: Dictionary, textures: Array, cubemaps: Array, u: Dictionary, defines: Array[String]) -> void:
 	if not _compiled(record, "MOCHIE_PBR", "_MochieBRDF"):
 		return
 	defines.append("SURFACE")
-	var cube := RenderState.cubemap(record, "_MochieReflCube")
-	if cube >= 0 and cube < cubemaps.size() and cubemaps[cube] is Cubemap:
-		u.surface_fallback = cubemaps[cube]
+	_bind_cube(record, cubemaps, u, defines, "_MochieReflCube", "surface_fallback", "SURFACE_TEXTURE")
 	RenderState.bind(record, textures, u, "_MochieMetallicMaps", "surface_maps")
 	u.surface_strengths = _floats(record, ["_MochieMetallicMultiplier", "_MochieRoughnessMultiplier", "_MochieReflectionStrength", "_MochieSpecularStrength"], [0.0, 1.0, 1.0, 1.0])
 	var channels := Vector4i()
@@ -705,7 +706,13 @@ static func _surface(record: Dictionary, textures: Array, cubemaps: Array, u: Di
 	var reflection := _tint(record, "_MochieReflectionTint", Color.WHITE)
 	u.surface_specular_tint = Vector3(shine.x, shine.y, shine.z)
 	u.surface_reflection_tint = Vector3(reflection.x, reflection.y, reflection.z)
-	u.surface_fresnel = RenderState.number_or(record, "_RefSpecFresnelStrength", 0.5)
+	var front: Variant = RenderState.number(record, "_RefSpecFresnel")
+	# A material brought to 9.2 still saves the property 9.1 read.
+	if front != null and not RenderState.declares(record, "_RefSpecFresnelStrength"):
+		defines.append("SURFACE_FRESNEL_9_0")
+		u.surface_fresnel_sides = Vector2(front, RenderState.number_or(record, "_RefSpecFresnelBack", front))
+	else:
+		u.surface_fresnel = RenderState.number_or(record, "_RefSpecFresnelStrength", 0.5)
 	u.surface_gsaa = Vector2(RenderState.number_or(record, "_PoiGSAAVariance", 0.15) if _on(record, "_MochieGSAAEnabled", 1.0) else -1.0, RenderState.number_or(record, "_PoiGSAAThreshold", 0.1))
 	u.surface_lit_fallback = RenderState.number_or(record, "_MochieLitFallback", 1.0)
 	u.surface_normal_share = RenderState.number_or(record, "_PBRNormalSelect", 1.0)
