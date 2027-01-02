@@ -57,6 +57,18 @@ func crossing() -> ArrayMesh:
 	return tool.commit()
 
 
+## A square whose tangent leans 0.8 on its normal.
+func skewed() -> ArrayMesh:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for corner: Vector2 in [Vector2(-1, -1), Vector2(1, 1), Vector2(1, -1), Vector2(-1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+		tool.set_normal(Vector3.BACK)
+		tool.set_tangent(Plane(0.6, 0.0, 0.8, 1.0))
+		tool.set_uv(corner)
+		tool.add_vertex(Vector3(corner.x, corner.y, 0.0))
+	return tool.commit()
+
+
 ## Two halves of a square side by side: on UV set `set_index`, the left lies in tile (0, 0) and the right in (1, 2).
 func tiled(set_index: int) -> ArrayMesh:
 	var arrays := []
@@ -202,6 +214,27 @@ func run() -> void:
 	var round_about := Basis(Vector3.UP, PI)
 	check(close(centre(await draw(banded, false, [], null, front, [], [], round_about, 1.0, 0.0, both_faces)), unlit), "a back face is lit by its own normal")
 	check(close(centre(await draw(banded.merged({"_FlipNormal": f(1)}), false, [], null, front, [], [], round_about, 1.0, 0.0, both_faces)), base), "or by the one turned toward the view where the record asks")
+	# A back face turned over leans to the side its front would, and up where its front would lean down; a mirrored mesh the reverse.
+	var poi_ball := {"_BumpMap": texture(0), "_MatcapEnable": f(1), "_Matcap": texture(1), "_MatcapReplace": f(0), "_MatcapAdd": f(1)}
+	var top_lit := Image.create(1, 2, false, Image.FORMAT_RGBA8)
+	top_lit.set_pixel(0, 0, Color.BLUE)
+	for lean: Array in [[leaning(0.8), leaning(-0.8), two_sided], [solid(Color(0.5, 0.9, 1.0)), solid(Color(0.5, 0.1, 1.0)), ImageTexture.create_from_image(top_lit)]]:
+		var toward := centre(await draw(poi_ball, false, [lean[0], lean[2]], null, front, ["POI_MATCAP0"]))
+		var away := centre(await draw(poi_ball, false, [lean[1], lean[2]], null, front, ["POI_MATCAP0"]))
+		check(not close(toward, away), "Poiyomi's matcap follows the normal map")
+		for cull in ["off", "front"]:
+			check(close(centre(await draw(poi_ball, false, [lean[0], lean[2]], null, front, ["POI_MATCAP0"], [], round_about, 1.0, 0.0, {"cull": cull})), toward if lean[2] == two_sided else away), "and a back face turns it over, culling %s" % cull)
+		for cull in ["back", "off"]:
+			var mirrored := centre(await draw(poi_ball, false, [lean[0], lean[2]], null, front, ["POI_MATCAP0"], [], Basis.from_scale(Vector3(-1, 1, 1)), 1.0, 0.0, {"cull": cull}))
+			check(close(mirrored, away if lean[2] == two_sided else toward), "a mirrored mesh mirrors its lean, culling %s" % cull)
+	var lil_ball := {"_UseMatCap": f(1), "_MatCapTex": texture(1)}.merged(bump)
+	var ball_lit := await lil_at(lil_ball, [leaning(0.8), two_sided])
+	check(not close(ball_lit, base) and close(await lil_at(lil_ball.merged({"_FlipNormal": f(1)}), [leaning(0.8), two_sided], front, 1.0, false, round_about, {"cull": "off"}), ball_lit), "lilToon turns the map over where the record asks")
+	check(close(await lil_at(lil_ball, [leaning(0.8), two_sided], front, 1.0, false, round_about, {"cull": "off"}), base), "and leaves it where it does not")
+	# A tangent 0.8 along the normal leaves a bitangent 0.6 long: the map's lean of 0.8 up becomes 0.48 beside 0.6, a fresnel of 0.22.
+	var up := [solid(Color(0.5, 0.9, 1.0))]
+	var low_rim := rim.merged(bump).merged({"_RimBorder": f(0.3)}, true)
+	check(close(centre(await draw(low_rim, false, up, null, front, [], [], Basis(), 1.0, 0.0, lil)), plus(base, lilac)) and close(centre(await draw(low_rim, false, up, skewed(), front, [], [], Basis(), 1.0, 0.0, lil)), base), "a tangent that leans on the normal shortens the bitangent")
 	var shade := {"_UseRimShade": f(1), "_RimShadeColor": colour(lilac), "_RimShadeBorder": f(0.2), "_RimShadeBlur": f(0)}
 	check(close(centre(await draw(shade.merged(bump), false, bent, null, front, [], [], Basis(), 1.0, 0.0, lil)), times(base, lilac)), "its rim shade multiplies by its colour there")
 	check(close(centre(await draw(shade, false, bent, null, front, [], [], Basis(), 1.0, 0.0, lil)), base), "and nowhere else")

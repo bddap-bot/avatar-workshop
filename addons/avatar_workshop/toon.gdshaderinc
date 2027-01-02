@@ -1201,7 +1201,18 @@ void fragment() {
 #ifdef NORMAL_MAPPED
 	// Unity's UnpackScaleNormal: x and y scaled, z rebuilt.
 	vec2 bump = (aw_sample(normal_map, SAMPLING_normal_map, unity_space(UV, normal_map_st)).xy * 2.0 - 1.0) * normal_scale;
-	vec3 bent = TANGENT * bump.x + BINORMAL * bump.y + NORMAL * sqrt(clamp(1.0 - dot(bump, bump), 0.0, 1.0));
+	// A back face turned over turns its tangents too, which Godot leaves. Godot takes a mirrored mesh's front faces for
+	// back ones.
+	bool back = FRONT_FACING == (determinant(mat3(MODEL_MATRIX)) < 0.0);
+#ifdef LILTOON
+	bump = back && lil_flip_normal ? -bump : bump;
+#else
+	bump = back ? -bump : bump;
+#endif
+	// Unity's bitangent, shorter than one where the tangent leans on the normal; Godot's gives its side.
+	vec3 bitangent = cross(NORMAL, TANGENT);
+	bitangent = dot(bitangent, BINORMAL) < 0.0 ? -bitangent : bitangent;
+	vec3 bent = TANGENT * bump.x + bitangent * bump.y + NORMAL * sqrt(clamp(1.0 - dot(bump, bump), 0.0, 1.0));
 	mapped = dot(TANGENT, TANGENT) > 0.0 ? normalize(bent) : NORMAL;
 #endif
 #endif
